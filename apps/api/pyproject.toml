@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling==1.32.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "geofishing-api"
+version = "0.1.0"
+description = "Portable FastAPI backend for GeoFishingAssociacion"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "argon2-cffi==25.1.0",
+  "email-validator==2.3.0",
+  "fastapi==0.141.1",
+  "pydantic==2.10.6",
+  "pydantic-settings==2.15.0",
+  "PyJWT==2.13.0",
+  "python-multipart==0.0.32",
+]
+
+[project.optional-dependencies]
+local = ["aiosqlite==0.22.1", "uvicorn==0.52.2"]
+s3 = ["boto3==1.43.70"]
+
+[dependency-groups]
+dev = [
+  "aiosqlite==0.22.1",
+  "httpx==0.28.1",
+  "pytest==9.1.1",
+  "pytest-asyncio==1.4.0",
+  "ruff==0.16.2",
+  "workers-py==1.16.2",
+  "workers-runtime-sdk==1.6.13",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/geofishing_api"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+exclude = [".venv", ".venv-workers", "python_modules"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+ignore = [
+  "ASYNC240", # Migration/bootstrap path access is intentionally synchronous and bounded.
+  "B008",     # FastAPI dependency metadata is declared with Query/File in signatures.
+  "E501",     # Ruff format does not reflow SQL strings; readability wins for the portable SQL.
+]

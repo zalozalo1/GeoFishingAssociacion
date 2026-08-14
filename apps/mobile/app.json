@@ -1,0 +1,65 @@
+{
+  "expo": {
+    "name": "GeoFishingAssociacion",
+    "slug": "geofishing-associacion",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/geofishing-icon.png",
+    "scheme": "geofishing",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "ge.geofishing.association",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "GeoFishing uses your location to record fishing trips and catches.",
+        "NSPhotoLibraryUsageDescription": "GeoFishing lets you attach photos to catches and trips.",
+        "NSCameraUsageDescription": "GeoFishing lets you photograph catches while outdoors."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#082F49",
+        "foregroundImage": "./assets/images/geofishing-icon.png"
+      },
+      "package": "ge.geofishing.association",
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "CAMERA"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-sqlite",
+      "expo-background-task",
+      "expo-task-manager",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow GeoFishing to record the location of your fishing trips and catches."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow GeoFishing to attach photos to your fishing journal.",
+          "cameraPermission": "Allow GeoFishing to photograph your catches."
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#208AEF",
+          "image": "./assets/images/geofishing-icon.png",
+          "imageWidth": 180
+        }
+      ],
+      "@react-native-community/datetimepicker"
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}

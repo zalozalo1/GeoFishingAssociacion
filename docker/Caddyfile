@@ -1,0 +1,29 @@
+{$ADMIN_SITE} {
+	encode zstd gzip
+
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+	}
+
+	reverse_proxy admin:3000
+}
+
+{$API_SITE} {
+	encode zstd gzip
+
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+
+	request_body {
+		max_size 32MB
+	}
+
+	reverse_proxy api:8000
+}

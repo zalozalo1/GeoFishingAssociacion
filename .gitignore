@@ -1,0 +1,66 @@
+# Dependencies
+node_modules/
+.npm/
+
+# JavaScript / TypeScript output
+.next/
+out/
+dist/
+dist-native/
+coverage/
+*.tsbuildinfo
+
+# Expo / React Native
+.expo/
+.expo-shared/
+web-build/
+android/
+ios/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+.venv-workers/
+venv/
+htmlcov/
+python_modules/
+
+# Local databases and uploads
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+apps/api/.data/
+apps/api/uploads/
+backups/
+
+# Local environment and Cloudflare state
+.env
+.env.*
+!.env.example
+!.env.docker.production.example
+.dev.vars
+.wrangler/
+apps/api/wrangler.toml
+
+# Editors / operating systems
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*

@@ -1,0 +1,137 @@
+name: geofishing
+
+services:
+  api:
+    image: geofishing-api:0.1.0
+    build:
+      context: ./apps/api
+    init: true
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      APP_DATABASE_PATH: /data/geofishing.db
+      APP_PHOTO_BACKEND: ${APP_PHOTO_BACKEND:-local}
+      APP_LOCAL_PHOTO_PATH: /data/photos
+      APP_JWT_SECRET: ${APP_JWT_SECRET:?Set APP_JWT_SECRET in .env.docker.production}
+      APP_JWT_ISSUER: ${APP_JWT_ISSUER:-geofishing-api}
+      APP_JWT_AUDIENCE: ${APP_JWT_AUDIENCE:-geofishing-clients}
+      APP_ACCESS_TOKEN_MINUTES: ${APP_ACCESS_TOKEN_MINUTES:-15}
+      APP_REFRESH_TOKEN_DAYS: ${APP_REFRESH_TOKEN_DAYS:-30}
+      APP_ALLOWED_ORIGINS: '${APP_ALLOWED_ORIGINS:?Set APP_ALLOWED_ORIGINS in .env.docker.production}'
+      APP_MAX_PHOTO_BYTES: ${APP_MAX_PHOTO_BYTES:-10485760}
+      APP_R2_ENDPOINT_URL: ${APP_R2_ENDPOINT_URL:-}
+      APP_R2_ACCESS_KEY_ID: ${APP_R2_ACCESS_KEY_ID:-}
+      APP_R2_SECRET_ACCESS_KEY: ${APP_R2_SECRET_ACCESS_KEY:-}
+      APP_R2_BUCKET: ${APP_R2_BUCKET:-}
+    expose:
+      - "8000"
+    volumes:
+      - api_data:/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 30s
+
+  admin:
+    image: geofishing-admin:0.1.0
+    build:
+      context: .
+      dockerfile: apps/admin/Dockerfile
+    init: true
+    restart: unless-stopped
+    environment:
+      FASTAPI_BASE_URL: http://api:8000
+      AUTH_COOKIE_SECURE: "true"
+      TRUST_PROXY_HEADERS: "true"
+    expose:
+      - "3000"
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/login').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 30s
+
+  caddy:
+    image: caddy:2.11.4-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
+    init: true
+    restart: unless-stopped
+    environment:
+      ADMIN_SITE: ${ADMIN_SITE:?Set ADMIN_SITE in .env.docker.production}
+      API_SITE: ${API_SITE:?Set API_SITE in .env.docker.production}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+      admin:
+        condition: service_healthy
+        restart: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    stop_grace_period: 30s
+
+  backup:
+    profiles:
+      - tools
+    image: geofishing-api:0.1.0
+    build:
+      context: ./apps/api
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    entrypoint: ["python", "/app/scripts/backup_data.py"]
+    volumes:
+      - api_data:/data:ro
+      - ./backups:/backups
+    tmpfs:
+      - /tmp:mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: "no"
+
+volumes:
+  api_data:
+  caddy_data:
+  caddy_config:

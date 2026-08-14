@@ -1,0 +1,35 @@
+from typing import Any
+
+from geofishing_api.storage.base import StoredObject
+
+
+class R2BindingPhotoStorage:
+    """Adapter for Cloudflare's injected R2 Worker binding."""
+
+    def __init__(self, binding: Any) -> None:
+        self.binding = binding
+
+    async def put(self, key: str, body: bytes, content_type: str) -> None:
+        # R2 accepts an ArrayBuffer-compatible Python bytes object through Pyodide FFI.
+        options = {"httpMetadata": {"contentType": content_type}}
+        try:
+            from js import Object
+            from pyodide.ffi import to_js
+
+            options = to_js(options, dict_converter=Object.fromEntries)
+        except ImportError:  # pragma: no cover - only the Worker imports js/pyodide
+            pass
+        await self.binding.put(key, body, options)
+
+    async def get(self, key: str) -> StoredObject | None:
+        obj = await self.binding.get(key)
+        if obj is None:
+            return None
+        buffer = await obj.arrayBuffer()
+        body = bytes(buffer.to_py()) if hasattr(buffer, "to_py") else bytes(buffer)
+        metadata = getattr(obj, "httpMetadata", None)
+        content_type = getattr(metadata, "contentType", None) or "application/octet-stream"
+        return StoredObject(body, content_type)
+
+    async def delete(self, key: str) -> None:
+        await self.binding.delete(key)

@@ -1,0 +1,22 @@
+# Configuration template only. Copy to wrangler.toml and replace placeholders manually.
+# No resource creation or deployment is performed by this project.
+name = "geofishing-api"
+main = "src/worker.py"
+compatibility_date = "2026-08-13"
+compatibility_flags = ["python_workers"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "geofishing"
+database_id = "REPLACE_MANUALLY"
+
+[[r2_buckets]]
+binding = "PHOTO_BUCKET"
+bucket_name = "geofishing-photos"
+
+[vars]
+APP_ENV = "production"
+APP_JWT_ISSUER = "geofishing-api"
+APP_JWT_AUDIENCE = "geofishing-clients"
+APP_ALLOWED_ORIGINS = "[\"https://admin.example.com\"]"
+# Set APP_JWT_SECRET as a Worker secret, never here.
