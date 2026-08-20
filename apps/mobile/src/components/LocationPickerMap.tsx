@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -7,6 +7,7 @@ import {
   type OpenFreeMapHandle,
   type OpenFreeMapMarker,
 } from '@/components/OpenFreeMapView';
+import { ExpandableMapFrame } from '@/components/ExpandableMapFrame';
 import { colors, radii, spacing } from '@/constants/colors';
 
 export interface LocationCoordinates {
@@ -29,7 +30,7 @@ export function LocationPickerMap({
   height = 260,
   editable = true,
 }: LocationPickerMapProps) {
-  const mapRef = useRef<OpenFreeMapHandle>(null);
+  const [expanded, setExpanded] = useState(false);
   const coordinate = useMemo(
     () => latitude == null || longitude == null ? null : { latitude, longitude },
     [latitude, longitude],
@@ -43,37 +44,43 @@ export function LocationPickerMap({
     selected: true,
   }] : [], [coordinate, editable]);
 
-  useEffect(() => {
-    if (coordinate) mapRef.current?.focusCoordinates([coordinate], 14);
-  }, [coordinate]);
+  return <ExpandableMapFrame
+    expanded={expanded}
+    height={height}
+    onExpandedChange={setExpanded}
+    renderMap={(isExpanded) => <>
+      <LocationMapCanvas coordinate={coordinate} editable={editable} markers={markers} onLocationChange={onLocationChange} />
+      <View pointerEvents="none" style={[styles.hint, !isExpanded && styles.compactHint]}>
+        <Ionicons color={colors.primaryDark} name="locate" size={16} />
+        <Text style={styles.hintText}>{editable
+          ? coordinate ? 'Tap or drag the pin to adjust' : 'Tap the map to place your fishing spot'
+          : 'Saved fishing location'}</Text>
+      </View>
+    </>}
+    title={editable ? 'Choose fishing spot' : 'Fishing spot'}
+  />;
+}
 
-  return <View style={[styles.frame, { height }]}>
-    <OpenFreeMapView
-      ref={mapRef}
-      accessibilityLabel={editable
-        ? 'Fishing spot map. Tap anywhere to choose a location.'
-        : 'Map showing the saved fishing spot.'}
-      markers={markers}
-      onMapPress={editable ? onLocationChange : undefined}
-      onMarkerDragEnd={editable ? (_id, nextCoordinate) => onLocationChange(nextCoordinate) : undefined}
-    />
-    <View pointerEvents="none" style={styles.hint}>
-      <Ionicons color={colors.primaryDark} name="locate" size={16} />
-      <Text style={styles.hintText}>{editable
-        ? coordinate ? 'Tap or drag the pin to adjust' : 'Tap the map to place your fishing spot'
-        : 'Saved fishing location'}</Text>
-    </View>
-  </View>;
+function LocationMapCanvas({ coordinate, editable, markers, onLocationChange }: {
+  coordinate: LocationCoordinates | null;
+  editable: boolean;
+  markers: OpenFreeMapMarker[];
+  onLocationChange: (coords: LocationCoordinates) => void;
+}) {
+  const mapRef = useRef<OpenFreeMapHandle>(null);
+  useEffect(() => { if (coordinate) mapRef.current?.focusCoordinates([coordinate], 14); }, [coordinate]);
+  return <OpenFreeMapView
+    ref={mapRef}
+    accessibilityLabel={editable
+      ? 'Fishing spot map. Tap anywhere to choose a location.'
+      : 'Map showing the saved fishing spot.'}
+    markers={markers}
+    onMapPress={editable ? onLocationChange : undefined}
+    onMarkerDragEnd={editable ? (_id, nextCoordinate) => onLocationChange(nextCoordinate) : undefined}
+  />;
 }
 
 const styles = StyleSheet.create({
-  frame: {
-    overflow: 'hidden',
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: '#DCEEEA',
-  },
   hint: {
     position: 'absolute',
     top: spacing.sm,
@@ -88,5 +95,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 7,
   },
+  compactHint: { right: 68, justifyContent: 'flex-start' },
   hintText: { color: colors.ink, fontSize: 13, fontWeight: '700' },
 });

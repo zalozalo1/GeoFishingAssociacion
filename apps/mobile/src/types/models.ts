@@ -10,7 +10,6 @@ export interface User {
 }
 
 export type FishingMode = 'shore' | 'boat';
-export type TripStatus = 'active' | 'finished';
 
 export interface Trip {
   id: string;
@@ -23,8 +22,11 @@ export interface Trip {
   initialBait: string;
   currentBait: string;
   waterTemperature: number | null;
+  airTemperatureC: number | null;
+  windSpeedKph: number | null;
   airPressureHpa: number | null;
   weatherSummary: string | null;
+  weatherDescription: string | null;
   weatherSource: string | null;
   weatherObservedAt: string | null;
   catchRating: number | null;
@@ -33,8 +35,7 @@ export interface Trip {
   latitude: number;
   longitude: number;
   startedAt: string;
-  endedAt: string | null;
-  status: TripStatus;
+  endedAt: string;
   updatedAt: string;
   version: number;
   catchCount?: number;
@@ -102,7 +103,7 @@ export interface TripDetails {
   photos: PhotoRecord[];
 }
 
-export interface StartTripInput {
+export interface TripInput {
   spotName: string;
   fishingMode: FishingMode;
   participants: string;
@@ -110,8 +111,11 @@ export interface StartTripInput {
   equipment: string;
   bait: string;
   waterTemperature?: number | null;
+  airTemperatureC?: number | null;
+  windSpeedKph?: number | null;
   airPressureHpa?: number | null;
   weatherSummary?: string | null;
+  weatherDescription?: string | null;
   weatherSource?: string | null;
   weatherObservedAt?: string | null;
   catchRating?: number | null;
@@ -121,7 +125,7 @@ export interface StartTripInput {
   longitude: number;
 }
 
-export interface FinishedTripInput extends StartTripInput {
+export interface FinishedTripInput extends TripInput {
   startedAt: string;
   endedAt: string;
 }

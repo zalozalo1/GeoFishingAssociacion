@@ -2,13 +2,13 @@ import { randomUUID } from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as SQLite from 'expo-sqlite';
 
-import type { CatchRecord, DeleteTripResult, FinishedTripInput, PhotoRecord, StartTripInput, Trip,
+import type { CatchRecord, DeleteTripResult, FinishedTripInput, PhotoRecord, Trip, TripInput,
   TripDetails, TripEvent, TripFeedItem } from '@/types/models';
 import type { EntityKind, OutboxMutation, PhotoSyncPayload, SyncChange } from '@/types/sync';
 import { conflictRebaseVersion, replacementOperationId } from '@/services/sync-ack';
 
 const DATABASE_NAME = 'geofishing.db';
-const CURRENT_SCHEMA_VERSION = 3;
+const CURRENT_SCHEMA_VERSION = 6;
 let databasePromise: Promise<SQLite.SQLiteDatabase> | undefined;
 
 const migrationV1 = `
@@ -68,6 +68,24 @@ ALTER TABLE trips ADD COLUMN catch_review TEXT
   CHECK (catch_review IS NULL OR length(catch_review) <= 2000);
 `;
 
+const migrationV4 = `
+UPDATE trips
+SET ended_at = COALESCE(ended_at, started_at), status = 'finished'
+WHERE ended_at IS NULL OR status = 'active';
+`;
+
+const migrationV5 = `
+ALTER TABLE trips ADD COLUMN air_temperature_c REAL
+  CHECK (air_temperature_c IS NULL OR air_temperature_c BETWEEN -100 AND 70);
+ALTER TABLE trips ADD COLUMN wind_speed_kph REAL
+  CHECK (wind_speed_kph IS NULL OR wind_speed_kph BETWEEN 0 AND 500);
+`;
+
+const migrationV6 = `
+ALTER TABLE trips ADD COLUMN weather_description TEXT
+  CHECK (weather_description IS NULL OR length(weather_description) <= 1000);
+`;
+
 async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
   const result = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   let version = result?.user_version ?? 0;
@@ -108,6 +126,42 @@ async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
       throw error;
     }
   }
+  if (version < 4) {
+    await db.execAsync('BEGIN IMMEDIATE');
+    try {
+      await db.execAsync(migrationV4);
+      await db.execAsync('PRAGMA user_version = 4');
+      await db.execAsync('COMMIT');
+      version = 4;
+    } catch (error) {
+      await db.execAsync('ROLLBACK');
+      throw error;
+    }
+  }
+  if (version < 5) {
+    await db.execAsync('BEGIN IMMEDIATE');
+    try {
+      await db.execAsync(migrationV5);
+      await db.execAsync('PRAGMA user_version = 5');
+      await db.execAsync('COMMIT');
+      version = 5;
+    } catch (error) {
+      await db.execAsync('ROLLBACK');
+      throw error;
+    }
+  }
+  if (version < 6) {
+    await db.execAsync('BEGIN IMMEDIATE');
+    try {
+      await db.execAsync(migrationV6);
+      await db.execAsync('PRAGMA user_version = 6');
+      await db.execAsync('COMMIT');
+      version = 6;
+    } catch (error) {
+      await db.execAsync('ROLLBACK');
+      throw error;
+    }
+  }
   // Add future `if (version < N)` ALTER-only migrations here. Never wipe the journal.
 }
 
@@ -131,8 +185,10 @@ const tripPayload = (trip: Trip) => ({
   latitude: trip.latitude, longitude: trip.longitude, participants: listFromText(trip.participants),
   target_species: listFromText(trip.targetSpecies), equipment: trip.equipment,
   initial_bait: trip.initialBait, current_bait: trip.currentBait,
-  water_temperature: trip.waterTemperature, air_pressure_hpa: trip.airPressureHpa,
-  weather_summary: trip.weatherSummary, weather_source: trip.weatherSource,
+  water_temperature: trip.waterTemperature, air_temperature_c: trip.airTemperatureC,
+  wind_speed_kph: trip.windSpeedKph, air_pressure_hpa: trip.airPressureHpa,
+  weather_summary: trip.weatherSummary, weather_description: trip.weatherDescription,
+  weather_source: trip.weatherSource,
   weather_observed_at: trip.weatherObservedAt, catch_rating: trip.catchRating,
   catch_review: trip.catchReview, notes: trip.notes || null,
   started_at: trip.startedAt, finished_at: trip.endedAt,
@@ -176,23 +232,26 @@ async function enqueue(db: SQLite.SQLiteDatabase, userId: string, entityId: stri
 async function upsertTrip(db: SQLite.SQLiteDatabase, trip: Trip): Promise<void> {
   await db.runAsync(`INSERT INTO trips
     (id,user_id,spot_name,fishing_mode,participants,target_species,equipment,initial_bait,current_bait,
-      water_temperature,notes,latitude,longitude,started_at,ended_at,status,updated_at,version,
-      air_pressure_hpa,weather_summary,weather_source,weather_observed_at,catch_rating,catch_review)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      water_temperature,air_temperature_c,wind_speed_kph,notes,latitude,longitude,started_at,ended_at,status,updated_at,version,
+      air_pressure_hpa,weather_summary,weather_description,weather_source,weather_observed_at,catch_rating,catch_review)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id,spot_name=excluded.spot_name,
     fishing_mode=excluded.fishing_mode,participants=excluded.participants,target_species=excluded.target_species,
     equipment=excluded.equipment,initial_bait=excluded.initial_bait,current_bait=excluded.current_bait,
-    water_temperature=excluded.water_temperature,notes=excluded.notes,latitude=excluded.latitude,
+    water_temperature=excluded.water_temperature,air_temperature_c=excluded.air_temperature_c,
+    wind_speed_kph=excluded.wind_speed_kph,notes=excluded.notes,latitude=excluded.latitude,
     longitude=excluded.longitude,started_at=excluded.started_at,ended_at=excluded.ended_at,
     status=excluded.status,updated_at=excluded.updated_at,version=excluded.version,
     air_pressure_hpa=excluded.air_pressure_hpa,weather_summary=excluded.weather_summary,
+    weather_description=excluded.weather_description,
     weather_source=excluded.weather_source,weather_observed_at=excluded.weather_observed_at,
     catch_rating=excluded.catch_rating,catch_review=excluded.catch_review
     WHERE excluded.version>=trips.version`, trip.id, trip.userId, trip.spotName, trip.fishingMode,
     trip.participants, trip.targetSpecies, trip.equipment, trip.initialBait, trip.currentBait,
-    trip.waterTemperature, trip.notes, trip.latitude, trip.longitude, trip.startedAt, trip.endedAt,
-    trip.status, trip.updatedAt, trip.version, trip.airPressureHpa, trip.weatherSummary,
-    trip.weatherSource, trip.weatherObservedAt, trip.catchRating, trip.catchReview);
+    trip.waterTemperature, trip.airTemperatureC, trip.windSpeedKph, trip.notes,
+    trip.latitude, trip.longitude, trip.startedAt, trip.endedAt,
+    'finished', trip.updatedAt, trip.version, trip.airPressureHpa, trip.weatherSummary,
+    trip.weatherDescription, trip.weatherSource, trip.weatherObservedAt, trip.catchRating, trip.catchReview);
 }
 
 function normalizedIsoDate(value: string, fieldName: string): string {
@@ -201,7 +260,7 @@ function normalizedIsoDate(value: string, fieldName: string): string {
   return new Date(timestamp).toISOString();
 }
 
-function validateTripInput(input: StartTripInput): void {
+function validateTripInput(input: TripInput): void {
   const participants = listFromText(input.participants); const targets = listFromText(input.targetSpecies);
   if (!input.spotName.trim() || input.spotName.trim().length > 200) throw new Error('Spot name must be 1-200 characters');
   if (participants.length > 50) throw new Error('Use no more than 50 participants');
@@ -211,33 +270,30 @@ function validateTripInput(input: StartTripInput): void {
   if (input.notes.length > 5000) throw new Error('Notes must be at most 5,000 characters');
   if (!Number.isFinite(input.latitude) || !Number.isFinite(input.longitude) || input.latitude < -90 || input.latitude > 90 || input.longitude < -180 || input.longitude > 180) throw new Error('GPS coordinates are outside valid ranges');
   if (input.waterTemperature != null && (!Number.isFinite(input.waterTemperature) || input.waterTemperature < -5 || input.waterTemperature > 60)) throw new Error('Water temperature must be between -5 and 60 C');
+  if (input.airTemperatureC != null && (!Number.isFinite(input.airTemperatureC) || input.airTemperatureC < -100 || input.airTemperatureC > 70)) throw new Error('Air temperature must be between -100 and 70 C');
+  if (input.windSpeedKph != null && (!Number.isFinite(input.windSpeedKph) || input.windSpeedKph < 0 || input.windSpeedKph > 500)) throw new Error('Wind speed must be between 0 and 500 km/h');
   if (input.airPressureHpa != null && (!Number.isFinite(input.airPressureHpa) || input.airPressureHpa < 800 || input.airPressureHpa > 1100)) throw new Error('Air pressure must be between 800 and 1,100 hPa');
   if (input.weatherSummary != null && input.weatherSummary.length > 500) throw new Error('Weather summary must be at most 500 characters');
+  if (input.weatherDescription != null && input.weatherDescription.length > 1000) throw new Error('Weather description must be at most 1,000 characters');
   if (input.weatherSource != null && input.weatherSource.length > 200) throw new Error('Weather source must be at most 200 characters');
   if (input.weatherObservedAt != null) normalizedIsoDate(input.weatherObservedAt, 'Weather observation time');
   if (input.catchRating != null && (!Number.isInteger(input.catchRating) || input.catchRating < 1 || input.catchRating > 5)) throw new Error('Catch rating must be an integer from 1 to 5');
   if (input.catchReview != null && input.catchReview.length > 2000) throw new Error('Catch review must be at most 2,000 characters');
 }
 
-function buildTrip(userId: string, input: StartTripInput, startedAt: string, endedAt: string | null): Trip {
+function buildTrip(userId: string, input: TripInput, startedAt: string, endedAt: string): Trip {
   const updatedAt = new Date().toISOString();
   return { id: randomUUID(), userId, spotName: input.spotName.trim(), fishingMode: input.fishingMode,
     participants: input.participants.trim(), targetSpecies: input.targetSpecies.trim(), equipment: input.equipment.trim(),
     initialBait: input.bait.trim(), currentBait: input.bait.trim(), waterTemperature: input.waterTemperature ?? null,
+    airTemperatureC: input.airTemperatureC ?? null, windSpeedKph: input.windSpeedKph ?? null,
     airPressureHpa: input.airPressureHpa ?? null, weatherSummary: input.weatherSummary?.trim() || null,
+    weatherDescription: input.weatherDescription?.trim() || null,
     weatherSource: input.weatherSource?.trim() || null,
     weatherObservedAt: input.weatherObservedAt == null ? null : normalizedIsoDate(input.weatherObservedAt, 'Weather observation time'),
     catchRating: input.catchRating ?? null, catchReview: input.catchReview?.trim() || null,
     notes: input.notes.trim(), latitude: input.latitude, longitude: input.longitude, startedAt, endedAt,
-    status: endedAt == null ? 'active' : 'finished', updatedAt, version: 1 };
-}
-
-export async function createTrip(userId: string, input: StartTripInput): Promise<Trip> {
-  validateTripInput(input);
-  const db = await getDatabase(); const now = new Date().toISOString();
-  const trip = buildTrip(userId, input, now, null);
-  await db.withTransactionAsync(async () => { await upsertTrip(db, trip); await enqueue(db, userId, trip.id, trip.version, tripPayload(trip)); });
-  return trip;
+    updatedAt, version: 1 };
 }
 
 export async function createFinishedTrip(userId: string, input: FinishedTripInput): Promise<Trip> {
@@ -255,19 +311,56 @@ export async function createFinishedTrip(userId: string, input: FinishedTripInpu
   return trip;
 }
 
+export async function updateFinishedTrip(id: string, userId: string, input: FinishedTripInput): Promise<Trip> {
+  validateTripInput(input);
+  const startedAt = normalizedIsoDate(input.startedAt, 'Start time');
+  const endedAt = normalizedIsoDate(input.endedAt, 'End time');
+  if (Date.parse(endedAt) < Date.parse(startedAt)) throw new Error('End time must be on or after start time');
+  if (Date.parse(endedAt) > Date.now()) throw new Error('End time cannot be in the future');
+  const db = await getDatabase();
+  const existing = await getTrip(id, userId);
+  if (!existing) throw new Error('Trip not found');
+  const updated: Trip = {
+    ...existing,
+    spotName: input.spotName.trim(), fishingMode: input.fishingMode,
+    participants: input.participants.trim(), targetSpecies: input.targetSpecies.trim(),
+    equipment: input.equipment.trim(), initialBait: input.bait.trim(), currentBait: input.bait.trim(),
+    waterTemperature: input.waterTemperature ?? null, airTemperatureC: input.airTemperatureC ?? null,
+    windSpeedKph: input.windSpeedKph ?? null, airPressureHpa: input.airPressureHpa ?? null,
+    weatherSummary: input.weatherSummary?.trim() || null,
+    weatherDescription: input.weatherDescription?.trim() || null,
+    weatherSource: input.weatherSource?.trim() || null,
+    weatherObservedAt: input.weatherObservedAt == null
+      ? null
+      : normalizedIsoDate(input.weatherObservedAt, 'Weather observation time'),
+    catchRating: input.catchRating ?? null, catchReview: input.catchReview?.trim() || null,
+    notes: input.notes.trim(), latitude: input.latitude, longitude: input.longitude,
+    startedAt, endedAt, updatedAt: new Date().toISOString(), version: existing.version + 1,
+  };
+  await db.withTransactionAsync(async () => {
+    await upsertTrip(db, updated);
+    await enqueue(db, userId, updated.id, updated.version, tripPayload(updated));
+  });
+  return updated;
+}
+
 type TripRow = { id:string;user_id:string;spot_name:string;fishing_mode:'shore'|'boat';participants:string;
   target_species:string;equipment:string;initial_bait:string;current_bait:string;water_temperature:number|null;
-  air_pressure_hpa:number|null;weather_summary:string|null;weather_source:string|null;weather_observed_at:string|null;
+  air_temperature_c:number|null;wind_speed_kph:number|null;
+  air_pressure_hpa:number|null;weather_summary:string|null;weather_description:string|null;
+  weather_source:string|null;weather_observed_at:string|null;
   catch_rating:number|null;catch_review:string|null;
-  notes:string;latitude:number;longitude:number;started_at:string;ended_at:string|null;status:'active'|'finished';
+  notes:string;latitude:number;longitude:number;started_at:string;ended_at:string;status:string;
   updated_at:string;version:number;catch_count?:number;bite_count?:number;cover_photo_uri?:string|null;
   photo_count?:number };
 const mapTrip = (r: TripRow): Trip => ({ id:r.id,userId:r.user_id,spotName:r.spot_name,fishingMode:r.fishing_mode,
   participants:r.participants,targetSpecies:r.target_species,equipment:r.equipment,initialBait:r.initial_bait,
-  currentBait:r.current_bait,waterTemperature:r.water_temperature,airPressureHpa:r.air_pressure_hpa,
-  weatherSummary:r.weather_summary,weatherSource:r.weather_source,weatherObservedAt:r.weather_observed_at,
+  currentBait:r.current_bait,waterTemperature:r.water_temperature,airTemperatureC:r.air_temperature_c,
+  windSpeedKph:r.wind_speed_kph,airPressureHpa:r.air_pressure_hpa,
+  weatherSummary:r.weather_summary,weatherDescription:r.weather_description,
+  weatherSource:r.weather_source,weatherObservedAt:r.weather_observed_at,
   catchRating:r.catch_rating,catchReview:r.catch_review,notes:r.notes,latitude:r.latitude,
-  longitude:r.longitude,startedAt:r.started_at,endedAt:r.ended_at,status:r.status,updatedAt:r.updated_at,
+  longitude:r.longitude,startedAt:r.started_at,endedAt:r.ended_at,updatedAt:r.updated_at,
   version:r.version,catchCount:r.catch_count??0,biteCount:r.bite_count??0 });
 const tripSelect = `SELECT t.*,(SELECT COUNT(*) FROM catches c WHERE c.trip_id=t.id) catch_count,
   (SELECT COUNT(*) FROM trip_events e WHERE e.trip_id=t.id AND e.type='bite') bite_count FROM trips t`;
@@ -286,15 +379,7 @@ export async function listTripFeedItems(userId: string): Promise<TripFeedItem[]>
   return rows.map((row) => ({ ...mapTrip(row), coverPhotoUri: row.cover_photo_uri ?? null,
     photoCount: row.photo_count ?? 0 }));
 }
-export async function getActiveTrip(userId: string): Promise<Trip|null> {
-  const row=await (await getDatabase()).getFirstAsync<TripRow>(`${tripSelect} WHERE t.user_id=? AND status='active' ORDER BY started_at DESC LIMIT 1`,userId);
-  return row?mapTrip(row):null;
-}
 export async function getTrip(id:string,userId:string):Promise<Trip|null>{const row=await(await getDatabase()).getFirstAsync<TripRow>(`${tripSelect} WHERE t.id=? AND t.user_id=?`,id,userId);return row?mapTrip(row):null;}
-
-export async function finishTrip(id:string,userId:string):Promise<void>{const db=await getDatabase();const trip=await getTrip(id,userId);if(!trip)throw new Error('Trip not found');
-  const now=new Date().toISOString();const updated={...trip,status:'finished' as const,endedAt:now,updatedAt:now,version:trip.version+1};
-  await db.withTransactionAsync(async()=>{await upsertTrip(db,updated);await enqueue(db,userId,id,updated.version,tripPayload(updated));});}
 
 export async function deleteTrip(id: string, userId: string): Promise<DeleteTripResult> {
   const db = await getDatabase();
@@ -353,24 +438,6 @@ export async function deleteTrip(id: string, userId: string): Promise<DeleteTrip
   return result;
 }
 
-export async function addCatch(tripId:string,userId:string,input:{species:string;weight:number|null;length:number|null;photoId:string|null}):Promise<CatchRecord>{
-  if (!input.species.trim() || input.species.trim().length > 200) throw new Error('Species must be 1–200 characters');
-  if (input.weight != null && (!Number.isFinite(input.weight) || input.weight < 0 || input.weight > 1000)) throw new Error('Weight must be between 0 and 1,000 kg');
-  if (input.length != null && (!Number.isFinite(input.length) || input.length < 0 || input.length > 2000)) throw new Error('Length must be between 0 and 2,000 cm');
-  const db=await getDatabase();const trip=await getTrip(tripId,userId);if(!trip||trip.status!=='active')throw new Error('No active trip');const now=new Date().toISOString();
-  const item:CatchRecord={id:randomUUID(),tripId,species:input.species.trim(),weight:input.weight,length:input.length,
-    bait:trip.currentBait,equipment:trip.equipment,latitude:trip.latitude,longitude:trip.longitude,photoId:input.photoId,
-    occurredAt:now,updatedAt:now,version:1};
-  await db.withTransactionAsync(async()=>{await db.runAsync(`INSERT INTO catches VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,item.id,item.tripId,item.species,item.weight,item.length,item.bait,item.equipment,item.latitude,item.longitude,item.photoId,item.occurredAt,item.updatedAt,item.version);await enqueue(db,userId,item.id,item.version,catchPayload(item));});return item;}
-
-export async function addTripEvent(tripId:string,userId:string,type:TripEvent['type'],value=''):Promise<TripEvent>{const db=await getDatabase();const trip=await getTrip(tripId,userId);if(!trip||trip.status!=='active')throw new Error('No active trip');
-  if (type === 'bait_change' && (!value.trim() || value.trim().length > 200)) throw new Error('Bait must be 1–200 characters');
-  if (type === 'note' && value.length > 5000) throw new Error('Note must be at most 5,000 characters');
-  const event:TripEvent={id:randomUUID(),tripId,type,value:value.trim(),latitude:trip.latitude,longitude:trip.longitude,occurredAt:new Date().toISOString(),version:1};
-  await db.withTransactionAsync(async()=>{await db.runAsync(`INSERT INTO trip_events VALUES (?,?,?,?,?,?,?,?)`,event.id,event.tripId,event.type,event.value,event.latitude,event.longitude,event.occurredAt,event.version);
-    if(type==='bait_change'){const now=new Date().toISOString();const updated={...trip,currentBait:event.value,updatedAt:now,version:trip.version+1};await upsertTrip(db,updated);await enqueue(db,userId,tripId,updated.version,tripPayload(updated));}
-    if(type!=='photo')await enqueue(db,userId,event.id,event.version,eventPayload(event));});return event;}
-
 export async function savePhoto(userId:string,photo:PhotoRecord):Promise<void>{const db=await getDatabase();await db.withTransactionAsync(async()=>{
   await db.runAsync(`INSERT INTO photos VALUES (?,?,?,?,?,?,?,?,?,?)`,photo.id,photo.tripId,photo.catchId,photo.localUri,photo.mimeType,photo.byteSize,photo.remoteKey,photo.uploadStatus,photo.createdAt,photo.version);
   await enqueue(db,userId,photo.id,photo.version,photoPayload(photo));});}
@@ -417,7 +484,7 @@ export async function rebaseConflicts(items: { operation_id: string; server_vers
 
 export async function applyRemoteChanges(changes:SyncChange[],userId:string):Promise<void>{const db=await getDatabase();await db.withTransactionAsync(async()=>{for(const change of changes){const p=change.payload;const kind=p.kind;
     if(change.deleted){const table=kind==='trip'?'trips':kind==='catch'?'catches':kind==='event'?'trip_events':'photos';await db.runAsync(`DELETE FROM ${table} WHERE id=?`,change.entity_id);continue;}
-    if(kind==='trip'){const finished=p.finished_at==null?null:String(p.finished_at);await upsertTrip(db,{id:change.entity_id,userId,spotName:String(p.spot_name),fishingMode:p.fishing_mode as Trip['fishingMode'],participants:Array.isArray(p.participants)?p.participants.join(', '):'',targetSpecies:Array.isArray(p.target_species)?p.target_species.join(', '):'',equipment:String(p.equipment),initialBait:String(p.initial_bait),currentBait:String(p.current_bait),waterTemperature:p.water_temperature==null?null:Number(p.water_temperature),airPressureHpa:p.air_pressure_hpa==null?null:Number(p.air_pressure_hpa),weatherSummary:p.weather_summary==null?null:String(p.weather_summary),weatherSource:p.weather_source==null?null:String(p.weather_source),weatherObservedAt:p.weather_observed_at==null?null:String(p.weather_observed_at),catchRating:p.catch_rating==null?null:Number(p.catch_rating),catchReview:p.catch_review==null?null:String(p.catch_review),notes:p.notes==null?'':String(p.notes),latitude:Number(p.latitude),longitude:Number(p.longitude),startedAt:String(p.started_at),endedAt:finished,status:finished?'finished':'active',updatedAt:change.changed_at,version:change.version});}
+    if(kind==='trip'){const started=String(p.started_at);const finished=p.finished_at==null?started:String(p.finished_at);await upsertTrip(db,{id:change.entity_id,userId,spotName:String(p.spot_name),fishingMode:p.fishing_mode as Trip['fishingMode'],participants:Array.isArray(p.participants)?p.participants.join(', '):'',targetSpecies:Array.isArray(p.target_species)?p.target_species.join(', '):'',equipment:String(p.equipment),initialBait:String(p.initial_bait),currentBait:String(p.current_bait),waterTemperature:p.water_temperature==null?null:Number(p.water_temperature),airTemperatureC:p.air_temperature_c==null?null:Number(p.air_temperature_c),windSpeedKph:p.wind_speed_kph==null?null:Number(p.wind_speed_kph),airPressureHpa:p.air_pressure_hpa==null?null:Number(p.air_pressure_hpa),weatherSummary:p.weather_summary==null?null:String(p.weather_summary),weatherDescription:p.weather_description==null?null:String(p.weather_description),weatherSource:p.weather_source==null?null:String(p.weather_source),weatherObservedAt:p.weather_observed_at==null?null:String(p.weather_observed_at),catchRating:p.catch_rating==null?null:Number(p.catch_rating),catchReview:p.catch_review==null?null:String(p.catch_review),notes:p.notes==null?'':String(p.notes),latitude:Number(p.latitude),longitude:Number(p.longitude),startedAt:started,endedAt:finished,updatedAt:change.changed_at,version:change.version});}
     if(kind==='catch')await db.runAsync(`INSERT INTO catches VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET species=excluded.species,weight=excluded.weight,length=excluded.length,bait=excluded.bait,equipment=excluded.equipment,latitude=excluded.latitude,longitude=excluded.longitude,occurred_at=excluded.occurred_at,updated_at=excluded.updated_at,version=excluded.version WHERE excluded.version>=catches.version`,change.entity_id,String(p.trip_id),String(p.species),p.weight_kg==null?null:Number(p.weight_kg),p.length_cm==null?null:Number(p.length_cm),String(p.bait),String(p.equipment),Number(p.latitude),Number(p.longitude),null,String(p.caught_at),change.changed_at,change.version);
     if(kind==='event'){const details=(p.details??{}) as Record<string,unknown>;const type=p.event_type as TripEvent['type'];const value=type==='bait_change'?String(details.bait??''):type==='note'?String(details.text??''):'';await db.runAsync(`INSERT INTO trip_events VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET type=excluded.type,value=excluded.value,latitude=excluded.latitude,longitude=excluded.longitude,occurred_at=excluded.occurred_at,version=excluded.version WHERE excluded.version>=trip_events.version`,change.entity_id,String(p.trip_id),type,value,Number(p.latitude??0),Number(p.longitude??0),String(p.occurred_at),change.version);}
     if(kind==='photo')await db.runAsync(`INSERT INTO photos VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET trip_id=excluded.trip_id,catch_id=excluded.catch_id,remote_key=excluded.remote_key,created_at=excluded.created_at,version=excluded.version WHERE excluded.version>=photos.version`,change.entity_id,String(p.trip_id),p.catch_id==null?null:String(p.catch_id),'','image/jpeg',null,change.entity_id,'uploaded',String(p.captured_at),change.version);

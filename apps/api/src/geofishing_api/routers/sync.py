@@ -29,8 +29,10 @@ def payload_from_row(entity_type: EntityType, row: dict):
             target_species=json.loads(row["target_species_json"]), equipment=row["equipment"],
             initial_bait=row["initial_bait"], current_bait=row["current_bait"],
             water_temperature=row["water_temperature"],
+            air_temperature_c=row["air_temperature_c"], wind_speed_kph=row["wind_speed_kph"],
             air_pressure_hpa=row["air_pressure_hpa"],
-            weather_summary=row["weather_summary"], weather_source=row["weather_source"],
+            weather_summary=row["weather_summary"],
+            weather_description=row["weather_description"], weather_source=row["weather_source"],
             weather_observed_at=(
                 parse_datetime(row["weather_observed_at"])
                 if row["weather_observed_at"]

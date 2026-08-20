@@ -68,11 +68,77 @@ test('migration v3 preserves existing trip data and constrains optional catch re
   db.close();
 });
 
+test('migration v4 closes legacy active trips without deleting journal data', () => {
+  const db = v1Database();
+  db.exec(templateLiteral('migrationV2'));
+  db.exec(templateLiteral('migrationV3'));
+  insertTrip(db);
+  db.prepare("UPDATE trips SET ended_at=NULL,status='active' WHERE id=?").run('trip-1');
+
+  db.exec(templateLiteral('migrationV4'));
+
+  const row = db.prepare('SELECT spot_name,started_at,ended_at,status,version FROM trips WHERE id=?')
+    .get('trip-1');
+  assert.deepEqual({ ...row }, {
+    spot_name: 'Lake', started_at: '2026-08-01T08:00:00.000Z',
+    ended_at: '2026-08-01T08:00:00.000Z', status: 'finished', version: 3,
+  });
+  db.close();
+});
+
+test('migration v5 preserves trips and adds constrained weather metrics', () => {
+  const db = v1Database();
+  db.exec(templateLiteral('migrationV2'));
+  db.exec(templateLiteral('migrationV3'));
+  insertTrip(db);
+
+  db.exec(templateLiteral('migrationV5'));
+
+  const row = db.prepare('SELECT spot_name,air_temperature_c,wind_speed_kph FROM trips WHERE id=?')
+    .get('trip-1');
+  assert.deepEqual({ ...row }, { spot_name: 'Lake', air_temperature_c: null, wind_speed_kph: null });
+  db.prepare('UPDATE trips SET air_temperature_c=?,wind_speed_kph=? WHERE id=?')
+    .run(18.5, 12.3, 'trip-1');
+  assert.throws(() => db.prepare('UPDATE trips SET air_temperature_c=? WHERE id=?').run(80, 'trip-1'));
+  assert.throws(() => db.prepare('UPDATE trips SET wind_speed_kph=? WHERE id=?').run(-1, 'trip-1'));
+  db.close();
+});
+
+test('migration v6 adds an optional weather description without changing existing weather', () => {
+  const db = v1Database();
+  db.exec(templateLiteral('migrationV2'));
+  db.exec(templateLiteral('migrationV3'));
+  db.exec(templateLiteral('migrationV5'));
+  insertTrip(db);
+  db.prepare('UPDATE trips SET weather_summary=? WHERE id=?').run('Sunny', 'trip-1');
+
+  db.exec(templateLiteral('migrationV6'));
+
+  const row = db.prepare('SELECT weather_summary,weather_description FROM trips WHERE id=?').get('trip-1');
+  assert.deepEqual({ ...row }, { weather_summary: 'Sunny', weather_description: null });
+  assert.throws(() => db.prepare('UPDATE trips SET weather_description=? WHERE id=?')
+    .run('x'.repeat(1001), 'trip-1'));
+  db.close();
+});
+
 test('trip sync serialization and remote mapping include catch review fields', () => {
+  assert.match(source, /air_temperature_c: trip\.airTemperatureC/);
+  assert.match(source, /wind_speed_kph: trip\.windSpeedKph/);
+  assert.match(source, /weather_description: trip\.weatherDescription/);
   assert.match(source, /catch_rating: trip\.catchRating/);
   assert.match(source, /catch_review: trip\.catchReview/);
   assert.match(source, /catchRating:p\.catch_rating==null\?null:Number\(p\.catch_rating\)/);
   assert.match(source, /catchReview:p\.catch_review==null\?null:String\(p\.catch_review\)/);
+});
+
+test('editing a trip increments its version and queues the replacement payload', () => {
+  const updateSource = source.slice(
+    source.indexOf('export async function updateFinishedTrip'),
+    source.indexOf('type TripRow'),
+  );
+  assert.match(updateSource, /version: existing\.version \+ 1/);
+  assert.match(updateSource, /await upsertTrip\(db, updated\)/);
+  assert.match(updateSource, /await enqueue\(db, userId, updated\.id, updated\.version, tripPayload\(updated\)\)/);
 });
 
 test('trip feed query counts all photos and selects the latest usable local cover', () => {

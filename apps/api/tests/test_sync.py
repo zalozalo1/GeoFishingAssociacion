@@ -32,8 +32,11 @@ async def test_sync_is_idempotent_and_returns_cursor_changes(context):
     assert first.json()["acknowledgements"][0]["status"] == "applied"
     returned_payload = first.json()["changes"][0]["payload"]
     assert returned_payload["kind"] == "trip"
+    assert returned_payload["air_temperature_c"] is None
+    assert returned_payload["wind_speed_kph"] is None
     assert returned_payload["air_pressure_hpa"] is None
     assert returned_payload["weather_summary"] is None
+    assert returned_payload["weather_description"] is None
     assert returned_payload["weather_source"] is None
     assert returned_payload["weather_observed_at"] is None
     assert returned_payload["catch_rating"] is None
@@ -71,7 +74,9 @@ async def test_sync_round_trips_and_updates_trip_weather_context(context):
         "kind": "trip", "spot_name": "Lake", "fishing_mode": "shore",
         "latitude": 41.7151, "longitude": 44.8271, "equipment": "Spinning",
         "initial_bait": "Worm", "current_bait": "Worm", "started_at": changed_at,
+        "air_temperature_c": 14.2, "wind_speed_kph": 11.5,
         "air_pressure_hpa": 1008.4, "weather_summary": "Light rain, gentle breeze",
+        "weather_description": "  A sudden bank of fog moved across the lake.  ",
         "weather_source": "Open-Meteo", "weather_observed_at": observed_at,
         "catch_rating": 5, "catch_review": "  Plenty of trout near the reeds.  ",
     }
@@ -96,8 +101,11 @@ async def test_sync_round_trips_and_updates_trip_weather_context(context):
 
     created = await push(1, payload)
     returned = created["changes"][0]["payload"]
+    assert returned["air_temperature_c"] == 14.2
+    assert returned["wind_speed_kph"] == 11.5
     assert returned["air_pressure_hpa"] == 1008.4
     assert returned["weather_summary"] == "Light rain, gentle breeze"
+    assert returned["weather_description"] == "A sudden bank of fog moved across the lake."
     assert returned["weather_source"] == "Open-Meteo"
     assert datetime.fromisoformat(returned["weather_observed_at"].replace("Z", "+00:00")) == (
         datetime.fromisoformat(observed_at)
@@ -107,22 +115,31 @@ async def test_sync_round_trips_and_updates_trip_weather_context(context):
 
     updated_payload = {
         **payload,
+        "air_temperature_c": 12.8,
+        "wind_speed_kph": 18.2,
         "air_pressure_hpa": 997.2,
         "weather_summary": "Steady rain",
+        "weather_description": None,
         "weather_observed_at": "2026-08-13T10:30:00+00:00",
         "catch_rating": 4,
         "catch_review": None,
     }
     updated = await push(2, updated_payload, created["next_cursor"])
     returned = updated["changes"][0]["payload"]
+    assert returned["air_temperature_c"] == 12.8
+    assert returned["wind_speed_kph"] == 18.2
     assert returned["air_pressure_hpa"] == 997.2
     assert returned["weather_summary"] == "Steady rain"
+    assert returned["weather_description"] is None
     assert returned["catch_rating"] == 4
     assert returned["catch_review"] is None
 
     stored = await services.db.fetch_one("SELECT * FROM trips WHERE id=?", (str(trip_id),))
+    assert stored["air_temperature_c"] == 12.8
+    assert stored["wind_speed_kph"] == 18.2
     assert stored["air_pressure_hpa"] == 997.2
     assert stored["weather_summary"] == "Steady rain"
+    assert stored["weather_description"] is None
     assert stored["weather_source"] == "Open-Meteo"
     assert stored["weather_observed_at"] == "2026-08-13T10:30:00.000Z"
     assert stored["catch_rating"] == 4
@@ -142,6 +159,7 @@ def test_trip_payload_validates_and_normalizes_optional_catch_review():
     assert normalized.catch_rating == 3
     assert normalized.catch_review == "A calm, productive trip."
     assert TripPayload.model_validate({**common, "catch_review": "   "}).catch_review is None
+    assert TripPayload.model_validate({**common, "weather_description": "   "}).weather_description is None
 
     for invalid_rating in (0, 6, 2.5, "3", True):
         with pytest.raises(ValidationError):

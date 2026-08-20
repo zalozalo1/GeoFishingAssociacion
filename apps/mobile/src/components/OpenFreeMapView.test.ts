@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+const source = readFileSync(new URL('./OpenFreeMapView.tsx', import.meta.url), 'utf8');
+
+test('map canvas resizes after its native full-screen container changes size', () => {
+  assert.match(source, /\{ type: 'resize' \}/);
+  assert.match(source, /ResizeObserver/);
+  assert.match(source, /map\.resize\(\)/);
+  assert.match(source, /onLayout=.*sendCommand\(\{ type: 'resize' \}\)/);
+});

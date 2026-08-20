@@ -30,12 +30,12 @@ export default function Trips() {
     ItemSeparatorComponent={() => <View style={styles.separator} />}
     ListHeaderComponent={<View style={styles.header}>
       <View><Text style={styles.eyebrow}>YOUR WATER STORIES</Text><Text style={styles.title}>Journal</Text></View>
-      <Pressable accessibilityRole="button" accessibilityLabel="Log a past trip" onPress={() => router.push('/trip/log')} style={styles.addButton}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Add fishing trip" onPress={() => router.push('/trip/log')} style={styles.addButton}>
         <Ionicons name="add" size={25} color={colors.white} />
       </Pressable>
     </View>}
-    ListEmptyComponent={<EmptyState title="Your journal is waiting" body="Start a live trip or add one you already finished." />}
-    renderItem={({ item }) => <TripPostCard item={item} userName={user.name} onOpen={() => router.push(`/trip/${item.id}`)} onDelete={() => confirmDelete(item)} />}
+    ListEmptyComponent={<EmptyState title="Your journal is waiting" body="Add a fishing trip to start your collection." />}
+    renderItem={({ item }) => <TripPostCard item={item} userName={user.name} onOpen={() => router.push(`/trip/${item.id}`)} onEdit={() => router.push({ pathname: '/trip/edit', params: { id: item.id } })} onDelete={() => confirmDelete(item)} />}
   /></SafeAreaView>;
 }
 

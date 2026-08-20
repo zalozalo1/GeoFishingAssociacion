@@ -208,16 +208,19 @@ class SyncRepository:
         if isinstance(payload, TripPayload):
             sql = (
                 "INSERT INTO trips(id,user_id,spot_name,fishing_mode,latitude,longitude,participants_json,"
-                "target_species_json,equipment,initial_bait,current_bait,water_temperature,notes,started_at,"
-                "finished_at,air_pressure_hpa,weather_summary,weather_source,weather_observed_at,catch_rating,"
-                "catch_review,version,deleted_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                "target_species_json,equipment,initial_bait,current_bait,water_temperature,air_temperature_c,"
+                "wind_speed_kph,notes,started_at,"
+                "finished_at,air_pressure_hpa,weather_summary,weather_description,weather_source,weather_observed_at,catch_rating,"
+                "catch_review,version,deleted_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(id) DO UPDATE SET spot_name=excluded.spot_name,fishing_mode=excluded.fishing_mode,"
                 "latitude=excluded.latitude,longitude=excluded.longitude,participants_json=excluded.participants_json,"
                 "target_species_json=excluded.target_species_json,equipment=excluded.equipment,"
                 "initial_bait=excluded.initial_bait,current_bait=excluded.current_bait,"
-                "water_temperature=excluded.water_temperature,notes=excluded.notes,started_at=excluded.started_at,"
+                "water_temperature=excluded.water_temperature,air_temperature_c=excluded.air_temperature_c,"
+                "wind_speed_kph=excluded.wind_speed_kph,notes=excluded.notes,started_at=excluded.started_at,"
                 "finished_at=excluded.finished_at,air_pressure_hpa=excluded.air_pressure_hpa,"
-                "weather_summary=excluded.weather_summary,weather_source=excluded.weather_source,"
+                "weather_summary=excluded.weather_summary,weather_description=excluded.weather_description,"
+                "weather_source=excluded.weather_source,"
                 "weather_observed_at=excluded.weather_observed_at,catch_rating=excluded.catch_rating,"
                 "catch_review=excluded.catch_review,version=excluded.version,"
                 "deleted_at=excluded.deleted_at,"
@@ -227,9 +230,11 @@ class SyncRepository:
                 entity_id, user_id, payload.spot_name, payload.fishing_mode, payload.latitude,
                 payload.longitude, json.dumps(payload.participants), json.dumps(payload.target_species),
                 payload.equipment, payload.initial_bait, payload.current_bait, payload.water_temperature,
-                payload.notes, isoformat(payload.started_at),
+                payload.air_temperature_c, payload.wind_speed_kph, payload.notes,
+                isoformat(payload.started_at),
                 isoformat(payload.finished_at) if payload.finished_at else None,
-                payload.air_pressure_hpa, payload.weather_summary, payload.weather_source,
+                payload.air_pressure_hpa, payload.weather_summary, payload.weather_description,
+                payload.weather_source,
                 isoformat(payload.weather_observed_at) if payload.weather_observed_at else None,
                 payload.catch_rating, payload.catch_review, version, deleted_at, changed,
             )

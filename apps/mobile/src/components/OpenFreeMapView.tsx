@@ -31,7 +31,8 @@ interface OpenFreeMapViewProps {
 
 type MapCommand =
   | { type: 'focus'; coordinates: MapCoordinate[]; singleMarkerZoom: number }
-  | { type: 'markers'; markers: OpenFreeMapMarker[] };
+  | { type: 'markers'; markers: OpenFreeMapMarker[] }
+  | { type: 'resize' };
 
 type MapMessage =
   | { type: 'error' }
@@ -186,6 +187,7 @@ const MAP_DOCUMENT = `<!doctype html>
       var loadTimer = null;
       var loaded = false;
       var map = null;
+      var resizeObserver = null;
       var mapMarkers = new Map();
       var pendingFocus = null;
       var pendingMarkers = [];
@@ -297,6 +299,11 @@ const MAP_DOCUMENT = `<!doctype html>
         receive: function (command) {
           if (!command || typeof command.type !== 'string') return;
           if (command.type === 'markers') replaceMarkers(command.markers);
+          if (command.type === 'resize' && map) {
+            map.resize();
+            window.setTimeout(function () { if (map) map.resize(); }, 120);
+            window.setTimeout(function () { if (map) map.resize(); }, 360);
+          }
           if (command.type === 'focus') {
             focusCoordinates(command.coordinates, command.singleMarkerZoom);
           }
@@ -324,6 +331,11 @@ const MAP_DOCUMENT = `<!doctype html>
             zoom: 6.2,
           });
           map.touchZoomRotate.disableRotation();
+          window.addEventListener('resize', function () { if (map) map.resize(); });
+          if (window.ResizeObserver) {
+            resizeObserver = new window.ResizeObserver(function () { if (map) map.resize(); });
+            resizeObserver.observe(document.getElementById('map'));
+          }
           map.on('click', function (event) {
             post({ type: 'mapPress', latitude: event.lngLat.lat, longitude: event.lngLat.lng });
           });
@@ -334,6 +346,8 @@ const MAP_DOCUMENT = `<!doctype html>
             if (pendingFocus) {
               focusCoordinates(pendingFocus.coordinates, pendingFocus.singleMarkerZoom);
             }
+            map.resize();
+            window.setTimeout(function () { if (map) map.resize(); }, 120);
             post({ type: 'ready' });
           });
         } catch (_error) {
@@ -462,6 +476,7 @@ export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProp
       setPhase('ready');
       sendCommand({ type: 'markers', markers: markersRef.current });
       if (lastFocusRef.current) sendCommand(lastFocusRef.current);
+      sendCommand({ type: 'resize' });
       return;
     }
     if (message.type === 'error') {
@@ -491,7 +506,7 @@ export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProp
     webViewRef.current?.reload();
   }, []);
 
-  return <View style={StyleSheet.absoluteFill}>
+  return <View onLayout={() => { if (readyRef.current) sendCommand({ type: 'resize' }); }} style={StyleSheet.absoluteFill}>
     <WebView
       ref={webViewRef}
       accessibilityLabel={accessibilityLabel}

@@ -162,9 +162,10 @@ idempotent sync, cursor pull, and stale-version conflicts.
 4. Manually apply every unapplied SQL file in `migrations` to D1 in filename order. For example,
    after reviewing the target, use
    `npx wrangler@4.122.0 d1 execute <database-name> --remote --file migrations/0001_initial.sql`,
-   then repeat for `migrations/0002_trip_weather_context.sql` and
-   `migrations/0003_trip_catch_review.sql`. Existing databases only need the later migrations they
-   have not already applied.
+    then repeat for `migrations/0002_trip_weather_context.sql`,
+    `migrations/0003_trip_catch_review.sql`, `migrations/0004_trip_weather_metrics.sql`, and
+    `migrations/0005_trip_weather_description.sql`.
+    Existing databases only need the later migrations they have not already applied.
 5. Register the first admin through the deployed API, then manually update that known user's
    `role='admin'` and `status='active'` in D1. Review the email and database target carefully.
 6. Set `APP_JWT_SECRET` with at least 32 cryptographically random characters as a Worker secret.

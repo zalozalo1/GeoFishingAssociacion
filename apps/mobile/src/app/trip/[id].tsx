@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { Alert, Image, ImageBackground, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Avatar, Card, EmptyState, IconButton, MetricChip } from '@/components/ui';
@@ -16,13 +16,14 @@ const fallback = require('../../../assets/images/fisherman-hero.jpg');
 export default function Detail() {
   const { id } = useLocalSearchParams<{ id: string }>(); const user = useAuthStore((state) => state.user);
   const [details, setDetails] = useState<TripDetails | null>();
-  useEffect(() => { if (id && user) void getTripDetails(id, user.id).then(async (next) => {
+  const load = useCallback(() => { if (id && user) void getTripDetails(id, user.id).then(async (next) => {
     if (!next) return setDetails(null);
     const photos = await Promise.all(next.photos.map(async (photo) => {
       const localUri = await cacheRemotePhoto(photo); if (localUri && localUri !== photo.localUri) await setPhotoLocalUri(photo.id, localUri);
       return localUri ? { ...photo, localUri } : photo;
     })); setDetails({ ...next, photos });
   }); }, [id, user]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
   if (details === undefined) return null;
   if (!details || !user) return <EmptyState title="Trip not found" body="It may have been deleted or belong to another account." />;
   const { trip } = details;
@@ -30,10 +31,12 @@ export default function Detail() {
   const confirmDelete = () => Alert.alert(`Delete ${trip.spotName}?`, `This removes the trip, ${details.catches.length} catches and ${details.photos.length} photos from your journal and synced devices.`, [
     { text: 'Keep trip', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => { await deleteTrip(trip.id, user.id); router.replace('/(tabs)/trips'); } },
   ]);
-  const duration = trip.endedAt ? Math.max(0, new Date(trip.endedAt).getTime() - new Date(trip.startedAt).getTime()) : null;
-  const durationLabel = duration == null ? 'Active now' : `${Math.floor(duration / 3600000)}h ${Math.floor((duration % 3600000) / 60000)}m`;
+  const duration = Math.max(0, new Date(trip.endedAt).getTime() - new Date(trip.startedAt).getTime());
+  const durationLabel = `${Math.floor(duration / 3600000)}h ${Math.floor((duration % 3600000) / 60000)}m`;
+  const hasWeatherMetrics = Boolean(trip.airPressureHpa || trip.waterTemperature != null
+    || trip.airTemperatureC != null || trip.windSpeedKph != null || trip.weatherSummary);
   return <ScrollView contentContainerStyle={styles.content}>
-    <View style={styles.authorRow}><Avatar name={user.name} /><View style={styles.authorCopy}><Text style={styles.author}>{user.name}</Text><Text style={styles.authorMeta}>{new Date(trip.startedAt).toLocaleString()}</Text></View><IconButton icon="trash-outline" label={`Delete trip at ${trip.spotName}`} color={colors.danger} onPress={confirmDelete} /></View>
+    <View style={styles.authorRow}><Avatar name={user.name} /><View style={styles.authorCopy}><Text style={styles.author}>{user.name}</Text><Text style={styles.authorMeta}>{new Date(trip.startedAt).toLocaleString()}</Text></View><IconButton icon="create-outline" label={`Edit trip at ${trip.spotName}`} color={colors.primaryDark} onPress={() => router.push({ pathname: '/trip/edit', params: { id: trip.id } })} /><IconButton icon="trash-outline" label={`Delete trip at ${trip.spotName}`} color={colors.danger} onPress={confirmDelete} /></View>
     <ImageBackground source={cover ? { uri: cover } : fallback} style={styles.hero} imageStyle={styles.heroImage}>
       {!cover ? <View style={styles.scrim} /> : null}<View style={styles.heroCopy}><Text style={styles.spot}>{trip.spotName}</Text><Text style={styles.date}>{durationLabel} · {trip.fishingMode}</Text></View>
     </ImageBackground>
@@ -43,11 +46,14 @@ export default function Detail() {
 
     <Text style={styles.section}>Trip setup</Text>
     <Card style={styles.infoCard}><InfoRow icon="options-outline" label="Setup" value={trip.equipment} /><InfoRow icon="fish-outline" label="Bait" value={trip.initialBait === trip.currentBait ? trip.initialBait : `${trip.initialBait} → ${trip.currentBait}`} />{trip.targetSpecies ? <InfoRow icon="locate-outline" label="Targets" value={trip.targetSpecies} /> : null}</Card>
-    {(trip.airPressureHpa || trip.waterTemperature != null || trip.weatherSummary) ? <><Text style={styles.section}>Conditions</Text><View style={styles.conditions}>
+    {(hasWeatherMetrics || trip.weatherDescription) ? <><Text style={styles.section}>Conditions</Text>{hasWeatherMetrics ? <View style={styles.conditions}>
+      {trip.airTemperatureC != null ? <Condition icon="thermometer-outline" value={`${trip.airTemperatureC}°C`} label="Air" /> : null}
+      {trip.windSpeedKph != null ? <Condition icon="leaf-outline" value={`${trip.windSpeedKph} km/h`} label="Wind" /> : null}
       {trip.airPressureHpa ? <Condition icon="speedometer-outline" value={`${Math.round(trip.airPressureHpa)} hPa`} label="Pressure" /> : null}
-      {trip.waterTemperature != null ? <Condition icon="thermometer-outline" value={`${trip.waterTemperature}°C`} label="Water" /> : null}
-      {trip.weatherSummary ? <Condition icon="partly-sunny-outline" value={trip.weatherSummary} label={trip.weatherSource ?? 'Weather'} /> : null}
-    </View></> : null}
+      {trip.waterTemperature != null ? <Condition icon="water-outline" value={`${trip.waterTemperature}°C`} label="Water" /> : null}
+      {trip.weatherSummary ? <Condition icon="partly-sunny-outline" value={trip.weatherSummary} label="Weather" /> : null}
+    </View> : null}
+    {trip.weatherDescription ? <Card style={styles.weatherDescriptionCard}><Ionicons name="document-text-outline" size={22} color={colors.primaryDark} /><View style={styles.weatherDescriptionCopy}><Text style={styles.weatherDescriptionLabel}>Weather description</Text><Text style={styles.weatherDescriptionText}>{trip.weatherDescription}</Text></View></Card> : null}</> : null}
 
     {(trip.catchRating || trip.catchReview) ? <><Text style={styles.section}>Catch review</Text><Card style={styles.reviewCard}>
       {trip.catchRating ? <View accessibilityLabel={`${trip.catchRating} out of 5 stars`} style={styles.reviewStars}>{[1, 2, 3, 4, 5].map((star) => <Ionicons key={star} name={star <= trip.catchRating! ? 'star' : 'star-outline'} size={27} color={colors.accent} />)}</View> : null}
@@ -74,7 +80,10 @@ const styles = StyleSheet.create({
   socialRow: { minHeight: 55, paddingHorizontal: 5, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, social: { flexDirection: 'row' }, caption: { color: colors.inkSoft, paddingHorizontal: spacing.md, lineHeight: 21, marginBottom: 12 }, metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, paddingHorizontal: spacing.md },
   section: { color: colors.ink, fontSize: 20, fontWeight: '900', marginTop: spacing.lg, marginBottom: spacing.sm, paddingHorizontal: spacing.md }, count: { color: colors.muted, fontSize: 15 }, infoCard: { marginHorizontal: spacing.md, gap: spacing.md },
   infoRow: { flexDirection: 'row', gap: 11, alignItems: 'flex-start' }, infoCopy: { flex: 1 }, infoLabel: { color: colors.muted, fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.8 }, infoValue: { color: colors.ink, lineHeight: 21, marginTop: 2, fontWeight: '600' },
-  conditions: { flexDirection: 'row', paddingHorizontal: spacing.md, gap: spacing.sm }, condition: { flex: 1, minHeight: 112, borderRadius: radii.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', padding: 9 }, conditionValue: { color: colors.ink, fontSize: 15, fontWeight: '900', textAlign: 'center', marginTop: 7 }, conditionLabel: { color: colors.muted, fontSize: 10, marginTop: 3, textAlign: 'center' },
+  conditions: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: spacing.md, gap: spacing.sm }, condition: { flexGrow: 1, flexBasis: '30%', minHeight: 106, borderRadius: radii.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', padding: 9 }, conditionValue: { color: colors.ink, fontSize: 15, fontWeight: '900', textAlign: 'center', marginTop: 7 }, conditionLabel: { color: colors.muted, fontSize: 10, marginTop: 3, textAlign: 'center' },
+  weatherDescriptionCard: { marginHorizontal: spacing.md, marginTop: spacing.sm, flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, backgroundColor: colors.surface },
+  weatherDescriptionCopy: { flex: 1 }, weatherDescriptionLabel: { color: colors.muted, fontSize: 10, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.7 },
+  weatherDescriptionText: { color: colors.inkSoft, fontSize: 14, lineHeight: 21, marginTop: 4 },
   mapWrap: { marginHorizontal: spacing.md, borderRadius: radii.lg, overflow: 'hidden' }, coordinates: { color: colors.muted, fontSize: 11, textAlign: 'center', marginTop: 7 }, photos: { paddingHorizontal: spacing.md, gap: spacing.sm }, photo: { width: 245, height: 245, borderRadius: radii.lg },
   reviewCard: { marginHorizontal: spacing.md, gap: spacing.sm }, reviewStars: { flexDirection: 'row', gap: 4 }, reviewText: { color: colors.inkSoft, fontSize: 15, lineHeight: 22 },
   catchCard: { marginHorizontal: spacing.md, marginBottom: spacing.sm, flexDirection: 'row', alignItems: 'center' }, fishIcon: { width: 45, height: 45, borderRadius: 15, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' }, catchCopy: { flex: 1, marginLeft: 11 }, catch: { fontWeight: '900', color: colors.ink, fontSize: 16 }, meta: { color: colors.muted, marginTop: 3, fontSize: 12 }, catchTime: { color: colors.muted, fontSize: 11 }, emptyText: { color: colors.muted, paddingHorizontal: spacing.md },

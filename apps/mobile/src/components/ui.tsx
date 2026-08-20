@@ -36,8 +36,12 @@ export function MetricChip({ icon, children }: { icon: keyof typeof Ionicons.gly
     <Text style={styles.metricChipText}>{children}</Text></View>;
 }
 
-export function Field({ label, error, ...props }: ComponentProps<typeof TextInput> & { label: string; error?: string }) {
-  return <View style={styles.fieldWrap}>
+export function Field({ label, error, containerStyle, ...props }: ComponentProps<typeof TextInput> & {
+  label: string;
+  error?: string;
+  containerStyle?: ComponentProps<typeof View>['style'];
+}) {
+  return <View style={[styles.fieldWrap, containerStyle]}>
     <Text style={styles.label}>{label}</Text>
     <TextInput placeholderTextColor={colors.muted} {...props} style={[styles.input, props.multiline && styles.multiline, props.style]} />
     {error ? <Text style={styles.error}>{error}</Text> : null}

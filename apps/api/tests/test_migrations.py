@@ -54,3 +54,19 @@ def test_catch_review_migration_preserves_existing_trip_data():
             connection.execute("UPDATE trips SET catch_review=? WHERE id=?", ("x" * 2001, "trip-1"))
     finally:
         connection.close()
+
+
+def test_weather_metrics_migration_adds_constrained_nullable_columns():
+    migrations = Path(__file__).parents[1] / "migrations"
+    connection = sqlite3.connect(":memory:")
+    try:
+        for name in (
+            "0001_initial.sql", "0002_trip_weather_context.sql",
+            "0003_trip_catch_review.sql", "0004_trip_weather_metrics.sql",
+            "0005_trip_weather_description.sql",
+        ):
+            connection.executescript((migrations / name).read_text(encoding="utf-8"))
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(trips)")}
+        assert {"air_temperature_c", "wind_speed_kph", "weather_description"} <= columns
+    finally:
+        connection.close()

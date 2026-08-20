@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import {
@@ -8,7 +8,8 @@ import {
   type OpenFreeMapHandle,
   type OpenFreeMapMarker,
 } from '@/components/OpenFreeMapView';
-import { colors, radii, spacing } from '@/constants/colors';
+import { ExpandableMapFrame } from '@/components/ExpandableMapFrame';
+import { colors, spacing } from '@/constants/colors';
 import type { Trip } from '@/types/models';
 
 interface TripMapProps {
@@ -25,8 +26,24 @@ function hasValidCoordinates(trip: Trip): boolean {
 }
 
 export function TripMap({ trips, selectedTripId, onSelectTrip, height = 370 }: TripMapProps) {
-  const mapRef = useRef<OpenFreeMapHandle>(null);
+  const [expanded, setExpanded] = useState(false);
   const locatedTrips = useMemo(() => trips.filter(hasValidCoordinates), [trips]);
+
+  return <ExpandableMapFrame
+    expanded={expanded}
+    height={height}
+    onExpandedChange={setExpanded}
+    renderMap={() => <TripMapCanvas locatedTrips={locatedTrips} onSelectTrip={onSelectTrip} selectedTripId={selectedTripId} />}
+    title="Saved fishing spots"
+  />;
+}
+
+function TripMapCanvas({ locatedTrips, selectedTripId, onSelectTrip }: {
+  locatedTrips: Trip[];
+  selectedTripId: string | null;
+  onSelectTrip: (trip: Trip) => void;
+}) {
+  const mapRef = useRef<OpenFreeMapHandle>(null);
   const markers = useMemo<OpenFreeMapMarker[]>(() => locatedTrips.map((trip) => ({
     id: trip.id,
     latitude: trip.latitude,
@@ -57,7 +74,7 @@ export function TripMap({ trips, selectedTripId, onSelectTrip, height = 370 }: T
 
   useEffect(() => { fitAll(); }, [fitAll]);
 
-  return <View style={[styles.frame, { height }]}>
+  return <View style={styles.map}>
     <OpenFreeMapView
       ref={mapRef}
       accessibilityLabel={`Map with ${locatedTrips.length} saved fishing ${locatedTrips.length === 1 ? 'spot' : 'spots'}`}
@@ -90,14 +107,8 @@ export function TripMap({ trips, selectedTripId, onSelectTrip, height = 370 }: T
 }
 
 const styles = StyleSheet.create({
-  frame: {
-    overflow: 'hidden',
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: '#DCEEEA',
-  },
-  controls: { position: 'absolute', top: spacing.sm, right: spacing.sm, gap: spacing.sm },
+  map: { flex: 1 },
+  controls: { position: 'absolute', top: spacing.sm, left: spacing.sm, flexDirection: 'row', gap: spacing.sm },
   control: {
     width: 46,
     height: 46,

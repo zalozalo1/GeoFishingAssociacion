@@ -34,14 +34,16 @@ Sync triggers when connectivity returns, the app becomes active, the user taps *
 The Map tab uses Expo SDK 57's supported `react-native-webview` with MapLibre GL JS and the
 key-free OpenFreeMap tile service. It shows saved trip pins, fit/recenter controls, a selected-trip
 preview, and an accessible list fallback. Trip entry forms let the member tap or drag a pin while
-retaining manual coordinate inputs. No Google Maps SDK key is required. Map tiles and MapLibre CDN
+retaining manual coordinate inputs. Every map can open in a safe-area-aware full-screen modal, and
+the map canvas resizes with the modal and device. No Google Maps SDK key is required. Map tiles and MapLibre CDN
 assets still require internet access, so an accessible list fallback and explicit retry state remain
 available when the map cannot load. OpenFreeMap, OpenMapTiles, and OpenStreetMap attribution is shown
 inside the map.
 
 Current and historical weather suggestions come from Open-Meteo and include mean-sea-level pressure,
-air temperature, wind, precipitation, cloud cover, and a condition summary. A member must explicitly
-accept the suggested pressure; every accepted snapshot keeps its source and observation time. Weather
+air temperature, wind, precipitation, cloud cover, and a condition summary. Weather selection is kept
+separate from an optional member-written description for unusual conditions. A member must explicitly
+accept suggested conditions; accepted air temperature, wind, pressure, summary, source, and observation time are saved. Weather
 failures never block saving. The hosted Open-Meteo free tier is suitable for evaluation and
 noncommercial use and requires attribution; use an appropriate commercial plan or self-hosted service
 before commercial distribution.

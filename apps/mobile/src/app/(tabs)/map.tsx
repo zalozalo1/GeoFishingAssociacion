@@ -89,7 +89,7 @@ export default function MapScreen() {
         {error ? <Card style={styles.errorCard}><Text style={styles.errorText}>{error}</Text></Card> : null}
       </View>}
       ListEmptyComponent={!loading && !error
-        ? <EmptyState title="No fishing spots yet" body="Start or add a trip with a location and its pin will appear here." />
+        ? <EmptyState title="No fishing spots yet" body="Add a fishing trip with a location and its pin will appear here." />
         : null}
       renderItem={({ item, index }) => <Pressable
         accessibilityHint="Selects this pin on the map"

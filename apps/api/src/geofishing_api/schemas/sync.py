@@ -20,8 +20,11 @@ class TripPayload(APIModel):
     initial_bait: str = Field(min_length=1, max_length=200)
     current_bait: str = Field(min_length=1, max_length=200)
     water_temperature: float | None = Field(default=None, ge=-5, le=60)
+    air_temperature_c: float | None = Field(default=None, ge=-100, le=70)
+    wind_speed_kph: float | None = Field(default=None, ge=0, le=500)
     air_pressure_hpa: float | None = Field(default=None, ge=800, le=1100)
     weather_summary: str | None = Field(default=None, max_length=500)
+    weather_description: str | None = Field(default=None, max_length=1000)
     weather_source: str | None = Field(default=None, max_length=200)
     weather_observed_at: datetime | None = None
     catch_rating: int | None = Field(default=None, ge=1, le=5, strict=True)
@@ -30,9 +33,9 @@ class TripPayload(APIModel):
     started_at: datetime
     finished_at: datetime | None = None
 
-    @field_validator("catch_review")
+    @field_validator("catch_review", "weather_description")
     @classmethod
-    def normalize_catch_review(cls, value: str | None) -> str | None:
+    def normalize_optional_description(cls, value: str | None) -> str | None:
         if value is None:
             return None
         normalized = value.strip()

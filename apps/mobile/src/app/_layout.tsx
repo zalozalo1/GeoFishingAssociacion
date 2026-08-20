@@ -25,12 +25,9 @@ export default function RootLayout() {
       </Stack.Protected>
       <Stack.Protected guard={user?.status === 'active'}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="trip/start" options={{ title: 'Start fishing', presentation: 'modal' }} />
-        <Stack.Screen name="trip/log" options={{ title: 'Log a past trip', presentation: 'modal' }} />
-        <Stack.Screen name="trip/active" options={{ headerShown: false, gestureEnabled: false }} />
+        <Stack.Screen name="trip/log" options={{ title: 'Fishing trip', presentation: 'modal' }} />
+        <Stack.Screen name="trip/edit" options={{ title: 'Edit fishing trip', presentation: 'modal' }} />
         <Stack.Screen name="trip/[id]" options={{ title: 'Trip details' }} />
-        <Stack.Screen name="trip/catch" options={{ title: 'Quick catch', presentation: 'modal' }} />
-        <Stack.Screen name="trip/action" options={{ title: 'Log update', presentation: 'modal' }} />
       </Stack.Protected>
     </Stack>
   </>;

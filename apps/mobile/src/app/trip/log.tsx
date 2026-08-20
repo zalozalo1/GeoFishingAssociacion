@@ -7,11 +7,11 @@ export default function LogFinishedTripScreen() {
   return <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
     <View style={styles.hero}>
       <View style={styles.sun} /><View style={styles.waterOne} /><View style={styles.waterTwo} />
-      <Text style={styles.eyebrow}>PAST TRIP</Text>
+      <Text style={styles.eyebrow}>FISHING TRIP</Text>
       <Text style={styles.title}>A good day is worth remembering.</Text>
-      <Text style={styles.subtitle}>Add an already-finished trip without starting the live timer.</Text>
+      <Text style={styles.subtitle}>Keep the place, conditions, setup, and story together in your journal.</Text>
     </View>
-    <TripEntryForm entryMode="finished" />
+    <TripEntryForm />
   </ScrollView>;
 }
 

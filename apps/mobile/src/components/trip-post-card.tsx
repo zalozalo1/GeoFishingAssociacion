@@ -5,18 +5,18 @@ import { Avatar, IconButton, MetricChip } from '@/components/ui';
 import { colors, radii, spacing } from '@/constants/colors';
 import type { TripFeedItem } from '@/types/models';
 
-export function TripPostCard({ item, userName, onOpen, onDelete }: { item: TripFeedItem; userName: string; onOpen: () => void; onDelete: () => void }) {
+export function TripPostCard({ item, userName, onOpen, onEdit, onDelete }: { item: TripFeedItem; userName: string; onOpen: () => void; onEdit: () => void; onDelete: () => void }) {
   const date = new Date(item.startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   return <View style={styles.card}>
     <View style={styles.authorRow}>
       <Avatar name={userName} />
       <View style={styles.authorCopy}><Text style={styles.author}>{userName}</Text><Text style={styles.location} numberOfLines={1}>{item.spotName} · {date}</Text></View>
+      <IconButton icon="create-outline" label={`Edit trip at ${item.spotName}`} color={colors.primaryDark} onPress={onEdit} />
       <IconButton icon="trash-outline" label={`Delete trip at ${item.spotName}`} color={colors.muted} onPress={onDelete} />
     </View>
     {item.coverPhotoUri ? <Pressable accessibilityRole="button" accessibilityLabel={`Open trip at ${item.spotName}`} onPress={onOpen}>
       <ImageBackground source={{ uri: item.coverPhotoUri }} style={styles.media} imageStyle={styles.mediaImage}>
         <View style={styles.catchBadge}><Ionicons name="fish" size={16} color={colors.white} /><Text style={styles.catchBadgeText}>{item.catchCount ?? 0}</Text></View>
-        {item.status === 'active' ? <View style={styles.liveBadge}><View style={styles.dot} /><Text style={styles.liveText}>LIVE</Text></View> : null}
       </ImageBackground>
     </Pressable> : null}
     {item.coverPhotoUri ? <View style={styles.actions}>
@@ -51,8 +51,6 @@ const styles = StyleSheet.create({
   media: { width: '100%', aspectRatio: 4 / 3, justifyContent: 'flex-start', alignItems: 'flex-end', padding: 12 }, mediaImage: { backgroundColor: colors.water },
   catchBadge: { minHeight: 36, paddingHorizontal: 12, borderRadius: radii.pill,
     flexDirection: 'row', gap: 6, alignItems: 'center', backgroundColor: 'rgba(5,43,64,0.85)' }, catchBadgeText: { color: colors.white, fontWeight: '900' },
-  liveBadge: { position: 'absolute', left: 12, top: 12, minHeight: 34, paddingHorizontal: 11, borderRadius: radii.pill, flexDirection: 'row', gap: 6,
-    alignItems: 'center', backgroundColor: colors.white }, dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.coral }, liveText: { color: colors.navy, fontSize: 11, fontWeight: '900' },
   actions: { minHeight: 53, paddingHorizontal: 5, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, socialActions: { flexDirection: 'row' },
   caption: { paddingHorizontal: spacing.md, paddingBottom: spacing.md, paddingTop: spacing.sm }, spot: { color: colors.ink, fontSize: 18, fontWeight: '900' }, notes: { color: colors.inkSoft, lineHeight: 20, marginTop: 4 },
   rating: { flexDirection: 'row', gap: 2, marginTop: 10 }, review: { color: colors.inkSoft, lineHeight: 20, marginTop: 5 },
