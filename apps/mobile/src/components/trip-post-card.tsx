@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import { ImageBackground, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { AuthenticatedImage } from '@/components/authenticated-image';
 import { Avatar, IconButton, MetricChip } from '@/components/ui';
 import { colors, radii, spacing } from '@/constants/colors';
 import type { TripFeedItem } from '@/types/models';
 
-export function TripPostCard({ item, userName, onOpen, onEdit, onDelete }: { item: TripFeedItem; userName: string; onOpen: () => void; onEdit: () => void; onDelete: () => void }) {
+export function TripPostCard({ item, ownerId, userName, onOpen, onEdit, onDelete }: { item: TripFeedItem; ownerId: string; userName: string; onOpen: () => void; onEdit: () => void; onDelete: () => void }) {
   const date = new Date(item.startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   return <View style={styles.card}>
     <View style={styles.authorRow}>
@@ -14,19 +15,13 @@ export function TripPostCard({ item, userName, onOpen, onEdit, onDelete }: { ite
       <IconButton icon="create-outline" label={`Edit trip at ${item.spotName}`} color={colors.primaryDark} onPress={onEdit} />
       <IconButton icon="trash-outline" label={`Delete trip at ${item.spotName}`} color={colors.muted} onPress={onDelete} />
     </View>
-    {item.coverPhotoUri ? <Pressable accessibilityRole="button" accessibilityLabel={`Open trip at ${item.spotName}`} onPress={onOpen}>
-      <ImageBackground source={{ uri: item.coverPhotoUri }} style={styles.media} imageStyle={styles.mediaImage}>
+    {item.coverPhotoId ? <Pressable accessibilityRole="button" accessibilityLabel={`Open trip at ${item.spotName}`} onPress={onOpen}>
+      <View style={styles.media}>
+        <AuthenticatedImage accessibilityLabel={`Fishing trip at ${item.spotName}`} ownerId={ownerId}
+          photoId={item.coverPhotoId} version={item.updatedAt} style={styles.mediaImage} />
         <View style={styles.catchBadge}><Ionicons name="fish" size={16} color={colors.white} /><Text style={styles.catchBadgeText}>{item.catchCount ?? 0}</Text></View>
-      </ImageBackground>
-    </Pressable> : null}
-    {item.coverPhotoUri ? <View style={styles.actions}>
-      <View style={styles.socialActions}>
-        <IconButton icon="heart-outline" label="Like coming soon" disabled accessibilityState={{ disabled: true }} />
-        <IconButton icon="chatbubble-outline" label="Comments coming soon" disabled accessibilityState={{ disabled: true }} />
-        <IconButton icon="paper-plane-outline" label="Share coming soon" disabled accessibilityState={{ disabled: true }} />
       </View>
-      <IconButton icon="bookmark-outline" label="Save post coming soon" disabled accessibilityState={{ disabled: true }} />
-    </View> : null}
+    </Pressable> : null}
     <Pressable accessibilityRole="button" onPress={onOpen} style={styles.caption}>
       <Text style={styles.spot}>{item.spotName}</Text>
       {item.notes ? <Text numberOfLines={3} style={styles.notes}>{item.notes}</Text> : null}
@@ -48,10 +43,10 @@ const styles = StyleSheet.create({
   card: { width: '100%', backgroundColor: colors.surface },
   authorRow: { minHeight: 68, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center' }, authorCopy: { flex: 1, marginLeft: 10 },
   author: { color: colors.ink, fontSize: 15, fontWeight: '900' }, location: { color: colors.muted, fontSize: 12, marginTop: 2 },
-  media: { width: '100%', aspectRatio: 4 / 3, justifyContent: 'flex-start', alignItems: 'flex-end', padding: 12 }, mediaImage: { backgroundColor: colors.water },
+  media: { width: '100%', aspectRatio: 4 / 3, justifyContent: 'flex-start', alignItems: 'flex-end', padding: 12,
+    overflow: 'hidden', backgroundColor: colors.water }, mediaImage: { ...StyleSheet.absoluteFill },
   catchBadge: { minHeight: 36, paddingHorizontal: 12, borderRadius: radii.pill,
     flexDirection: 'row', gap: 6, alignItems: 'center', backgroundColor: 'rgba(5,43,64,0.85)' }, catchBadgeText: { color: colors.white, fontWeight: '900' },
-  actions: { minHeight: 53, paddingHorizontal: 5, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, socialActions: { flexDirection: 'row' },
   caption: { paddingHorizontal: spacing.md, paddingBottom: spacing.md, paddingTop: spacing.sm }, spot: { color: colors.ink, fontSize: 18, fontWeight: '900' }, notes: { color: colors.inkSoft, lineHeight: 20, marginTop: 4 },
   rating: { flexDirection: 'row', gap: 2, marginTop: 10 }, review: { color: colors.inkSoft, lineHeight: 20, marginTop: 5 },
   metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 12 }, view: { color: colors.muted, fontSize: 13, fontWeight: '700', marginTop: 12 },

@@ -1,7 +1,12 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import pytest
 from conftest import login
 
 from geofishing_api.config import Settings
-from geofishing_api.security import SecurityService
+from geofishing_api.security import SecurityService, TokenError
+from geofishing_api.time import isoformat, utc_now
 
 
 async def test_pending_registration_requires_admin_approval(context):
@@ -60,17 +65,121 @@ async def test_admin_state_machine_and_server_authorization(context):
     assert self_suspend.status_code == 409
 
 
-async def test_refresh_rotation_detects_reuse(context):
-    client, _ = context
+async def test_refresh_rotation_reuses_exact_successor_during_grace(context):
+    client, services = context
     first = await login(client, "admin@example.com", "AdminPassword123!")
     rotated = await client.post("/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]})
     assert rotated.status_code == 200
-    reused = await client.post("/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]})
+    retried = await client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]}
+    )
+    assert retried.status_code == 200
+    assert retried.json()["refresh_token"] == rotated.json()["refresh_token"]
+
+    payload = services.security.decode(first["refresh_token"], "refresh")
+    outside_grace = utc_now() - timedelta(
+        seconds=services.settings.refresh_rotation_grace_seconds + 1
+    )
+    await services.db.execute(
+        "UPDATE refresh_tokens SET revoked_at=? WHERE jti=?",
+        (isoformat(outside_grace), payload["jti"]),
+    )
+    reused = await client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]}
+    )
     assert reused.status_code == 401
     family_revoked = await client.post(
         "/api/v1/auth/refresh", json={"refresh_token": rotated.json()["refresh_token"]}
     )
     assert family_revoked.status_code == 401
+
+
+async def test_concurrent_refreshes_return_one_exact_successor(context):
+    client, _ = context
+    first = await login(client, "admin@example.com", "AdminPassword123!")
+
+    left, right = await asyncio.gather(
+        client.post(
+            "/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]}
+        ),
+        client.post(
+            "/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]}
+        ),
+    )
+
+    assert left.status_code == right.status_code == 200
+    assert left.json()["refresh_token"] == right.json()["refresh_token"]
+    successor_works = await client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": left.json()["refresh_token"]}
+    )
+    assert successor_works.status_code == 200
+
+
+async def test_refresh_grace_hash_mismatch_revokes_family(context):
+    client, services = context
+    first = await login(client, "admin@example.com", "AdminPassword123!")
+    rotated = await client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]}
+    )
+    successor = rotated.json()["refresh_token"]
+    successor_payload = services.security.decode(successor, "refresh")
+    await services.db.execute(
+        "UPDATE refresh_tokens SET token_hash=? WHERE jti=?",
+        ("0" * 64, successor_payload["jti"]),
+    )
+
+    rejected = await client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]}
+    )
+    assert rejected.status_code == 401
+    rows = await services.db.fetch_all(
+        "SELECT revoked_at FROM refresh_tokens WHERE family_id=?",
+        (successor_payload["family"],),
+    )
+    assert rows and all(row["revoked_at"] for row in rows)
+
+
+async def test_ancestor_gets_no_grace_after_successor_rotation(context):
+    client, _ = context
+    first = await login(client, "admin@example.com", "AdminPassword123!")
+    second_response = await client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]}
+    )
+    second = second_response.json()["refresh_token"]
+    third_response = await client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": second}
+    )
+    third = third_response.json()["refresh_token"]
+
+    ancestor_reuse = await client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]}
+    )
+    assert ancestor_reuse.status_code == 401
+    assert (
+        await client.post("/api/v1/auth/refresh", json={"refresh_token": third})
+    ).status_code == 401
+
+
+async def test_logout_with_old_token_revokes_current_successor(context):
+    client, _ = context
+    first = await login(client, "admin@example.com", "AdminPassword123!")
+    rotated = await client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]}
+    )
+    successor = rotated.json()["refresh_token"]
+
+    logout = await client.post(
+        "/api/v1/auth/logout", json={"refresh_token": first["refresh_token"]}
+    )
+    assert logout.status_code == 200
+    assert (
+        await client.post("/api/v1/auth/refresh", json={"refresh_token": successor})
+    ).status_code == 401
+    assert (
+        await client.post(
+            "/api/v1/auth/refresh", json={"refresh_token": first["refresh_token"]}
+        )
+    ).status_code == 401
 
 
 async def test_suspension_revokes_tokens_and_access(context):
@@ -83,6 +192,10 @@ async def test_suspension_revokes_tokens_and_access(context):
     admin_headers = {"Authorization": f"Bearer {admin['access_token']}"}
     await client.post(f"/api/v1/admin/users/{user_id}/approve", headers=admin_headers)
     angler = await login(client, "active@example.com", "StrongPassword123!")
+    rotated = await client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": angler["refresh_token"]}
+    )
+    assert rotated.status_code == 200
     await client.post(f"/api/v1/admin/users/{user_id}/suspend", headers=admin_headers)
     denied_access = await client.get(
         "/api/v1/auth/me", headers={"Authorization": f"Bearer {angler['access_token']}"}
@@ -90,8 +203,12 @@ async def test_suspension_revokes_tokens_and_access(context):
     denied_refresh = await client.post(
         "/api/v1/auth/refresh", json={"refresh_token": angler["refresh_token"]}
     )
+    denied_successor = await client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": rotated.json()["refresh_token"]}
+    )
     assert denied_access.status_code == 403
     assert denied_refresh.status_code == 401
+    assert denied_successor.status_code == 401
 
 
 def test_security_service_construction_performs_no_password_hash(monkeypatch):
@@ -101,3 +218,21 @@ def test_security_service_construction_performs_no_password_hash(monkeypatch):
     monkeypatch.setattr("geofishing_api.security.PasswordHasher.hash", unexpected_hash)
     service = SecurityService(Settings(_env_file=None, env="test"))
     assert service.dummy_password_hash.startswith("$argon2id$")
+
+
+def test_refresh_token_reconstruction_is_exact_and_fails_closed_on_hash_mismatch():
+    service = SecurityService(Settings(_env_file=None, env="test"))
+    token, claims = service.create_refresh_token("user-1")
+    record = {
+        "jti": claims.jti,
+        "family_id": claims.family_id,
+        "user_id": claims.user_id,
+        "issued_at": claims.issued_at,
+        "expires_at": isoformat(datetime.fromtimestamp(claims.expires_at, UTC)),
+        "token_hash": service.hash_token(token),
+    }
+
+    assert service.reconstruct_refresh_token(record) == token
+    record["token_hash"] = "0" * 64
+    with pytest.raises(TokenError):
+        service.reconstruct_refresh_token(record)

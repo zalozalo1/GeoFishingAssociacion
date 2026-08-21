@@ -8,7 +8,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from geofishing_api.config import Settings, get_settings
 from geofishing_api.db.base import Database
 from geofishing_api.enums import UserRole, UserStatus
-from geofishing_api.repositories import RefreshTokenRepository, SyncRepository, UserRepository
+from geofishing_api.repositories import (
+    JournalRepository,
+    RefreshTokenRepository,
+    UserRepository,
+)
 from geofishing_api.security import SecurityService, TokenError
 from geofishing_api.storage.base import PhotoStorage
 
@@ -23,7 +27,7 @@ class Services:
     security: SecurityService
     users: UserRepository
     refresh_tokens: RefreshTokenRepository
-    sync: SyncRepository
+    journal: JournalRepository
 
 
 def build_services(settings: Settings, db: Database, photos: PhotoStorage) -> Services:
@@ -34,7 +38,7 @@ def build_services(settings: Settings, db: Database, photos: PhotoStorage) -> Se
         security=SecurityService(settings),
         users=UserRepository(db),
         refresh_tokens=RefreshTokenRepository(db),
-        sync=SyncRepository(db),
+        journal=JournalRepository(db),
     )
 
 
@@ -100,4 +104,3 @@ async def configure_local_services(app) -> None:
     else:
         photos = LocalPhotoStorage(settings.local_photo_path)
     app.state.services = build_services(settings, db, photos)
-

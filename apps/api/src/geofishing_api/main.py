@@ -6,7 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from geofishing_api.dependencies import configure_local_services
-from geofishing_api.routers import admin, auth, photos, sync
+from geofishing_api.request_limits import RequestBodyLimitMiddleware
+from geofishing_api.routers import admin, auth, journal, photos
 
 logger = logging.getLogger(__name__)
 
@@ -20,19 +21,20 @@ async def local_lifespan(app: FastAPI):
 def create_app(*, local_runtime: bool = True) -> FastAPI:
     app = FastAPI(
         title="GeoFishingAssociacion API",
-        summary="Offline-first fishing journal API",
+        summary="Backend-first fishing journal API",
         description=(
-            "The sync contract uses client-generated UUIDs, monotonically increasing per-entity "
-            "versions, idempotent operation UUIDs, tombstones, and a server change cursor. "
-            "Clients must retain unacknowledged operations and retry them without modification."
+            "The authenticated REST API owns canonical journal state. Writes use client-provided "
+            "resource UUIDs for safe retry, server timestamps, and entity versions for optimistic "
+            "concurrency. Device storage is a cache, never the source of truth."
         ),
         version="0.1.0",
         lifespan=local_lifespan if local_runtime else None,
     )
     app.include_router(auth.router, prefix="/api/v1")
     app.include_router(admin.router, prefix="/api/v1")
-    app.include_router(sync.router, prefix="/api/v1")
+    app.include_router(journal.router, prefix="/api/v1")
     app.include_router(photos.router, prefix="/api/v1")
+    app.add_middleware(RequestBodyLimitMiddleware)
     if local_runtime:
         from geofishing_api.config import get_settings
         app.add_middleware(

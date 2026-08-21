@@ -1,46 +1,54 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { Alert, Image, ImageBackground, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image } from 'expo-image';
+import { router, useLocalSearchParams } from 'expo-router';
+import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Avatar, Card, EmptyState, IconButton, MetricChip } from '@/components/ui';
+import { AuthenticatedImage } from '@/components/authenticated-image';
+import { Avatar, Card, ErrorState, IconButton, InlineError, LoadingState, MetricChip } from '@/components/ui';
 import { LocationPickerMap } from '@/components/LocationPickerMap';
 import { colors, radii, spacing } from '@/constants/colors';
-import { deleteTrip, getTripDetails, setPhotoLocalUri } from '@/data/database';
-import { cacheRemotePhoto } from '@/services/media';
+import { useDeleteTripMutation, useTripDetailsQuery } from '@/hooks/use-trips';
 import { useAuthStore } from '@/stores/auth-store';
-import type { TripDetails } from '@/types/models';
 
 const fallback = require('../../../assets/images/fisherman-hero.jpg');
 
 export default function Detail() {
   const { id } = useLocalSearchParams<{ id: string }>(); const user = useAuthStore((state) => state.user);
-  const [details, setDetails] = useState<TripDetails | null>();
-  const load = useCallback(() => { if (id && user) void getTripDetails(id, user.id).then(async (next) => {
-    if (!next) return setDetails(null);
-    const photos = await Promise.all(next.photos.map(async (photo) => {
-      const localUri = await cacheRemotePhoto(photo); if (localUri && localUri !== photo.localUri) await setPhotoLocalUri(photo.id, localUri);
-      return localUri ? { ...photo, localUri } : photo;
-    })); setDetails({ ...next, photos });
-  }); }, [id, user]);
-  useFocusEffect(useCallback(() => { load(); }, [load]));
-  if (details === undefined) return null;
-  if (!details || !user) return <EmptyState title="Trip not found" body="It may have been deleted or belong to another account." />;
+  const detailsQuery = useTripDetailsQuery(id, Boolean(user));
+  const deleteMutation = useDeleteTripMutation();
+  if (!user) return null;
+  if (detailsQuery.isPending) return <LoadingState label="Loading trip details" />;
+  if (detailsQuery.isError && !detailsQuery.data) return <ErrorState title="Trip unavailable" body={detailsQuery.error.message}
+    onRetry={() => void detailsQuery.refetch()} />;
+  const details = detailsQuery.data;
   const { trip } = details;
-  const cover = details.photos.find((photo) => photo.localUri)?.localUri;
-  const confirmDelete = () => Alert.alert(`Delete ${trip.spotName}?`, `This removes the trip, ${details.catches.length} catches and ${details.photos.length} photos from your journal and synced devices.`, [
-    { text: 'Keep trip', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => { await deleteTrip(trip.id, user.id); router.replace('/(tabs)/trips'); } },
+  const cover = details.photos[0];
+  const confirmDelete = () => Alert.alert(`Delete ${trip.spotName}?`, `This removes the trip, ${details.catches.length} catches and ${details.photos.length} photos from your account.`, [
+    { text: 'Keep trip', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => {
+      try {
+        await deleteMutation.mutateAsync({ id: trip.id, version: trip.version, photoCount: trip.photoCount });
+        router.replace('/(tabs)/trips');
+      } catch (error) {
+        Alert.alert('Could not delete trip', error instanceof Error ? error.message : 'Try again');
+      }
+    } },
   ]);
   const duration = Math.max(0, new Date(trip.endedAt).getTime() - new Date(trip.startedAt).getTime());
   const durationLabel = `${Math.floor(duration / 3600000)}h ${Math.floor((duration % 3600000) / 60000)}m`;
   const hasWeatherMetrics = Boolean(trip.airPressureHpa || trip.waterTemperature != null
     || trip.airTemperatureC != null || trip.windSpeedKph != null || trip.weatherSummary);
-  return <ScrollView contentContainerStyle={styles.content}>
+  return <ScrollView contentContainerStyle={styles.content}
+    refreshControl={<RefreshControl refreshing={detailsQuery.isRefetching}
+      onRefresh={() => void detailsQuery.refetch()} tintColor={colors.primary} />}>
+    {detailsQuery.isError ? <View style={styles.inlineError}><InlineError body={detailsQuery.error.message}
+      onRetry={() => void detailsQuery.refetch()} /></View> : null}
     <View style={styles.authorRow}><Avatar name={user.name} /><View style={styles.authorCopy}><Text style={styles.author}>{user.name}</Text><Text style={styles.authorMeta}>{new Date(trip.startedAt).toLocaleString()}</Text></View><IconButton icon="create-outline" label={`Edit trip at ${trip.spotName}`} color={colors.primaryDark} onPress={() => router.push({ pathname: '/trip/edit', params: { id: trip.id } })} /><IconButton icon="trash-outline" label={`Delete trip at ${trip.spotName}`} color={colors.danger} onPress={confirmDelete} /></View>
-    <ImageBackground source={cover ? { uri: cover } : fallback} style={styles.hero} imageStyle={styles.heroImage}>
+    <View style={styles.hero}>
+      {cover ? <AuthenticatedImage accessibilityLabel={`Fishing trip at ${trip.spotName}`} ownerId={user.id}
+        photoId={cover.id} version={cover.version} style={styles.heroImage} />
+        : <Image accessibilityLabel="Fishing" source={fallback} style={styles.heroImage} contentFit="cover" />}
       {!cover ? <View style={styles.scrim} /> : null}<View style={styles.heroCopy}><Text style={styles.spot}>{trip.spotName}</Text><Text style={styles.date}>{durationLabel} · {trip.fishingMode}</Text></View>
-    </ImageBackground>
-    <View style={styles.socialRow}><View style={styles.social}><IconButton icon="heart-outline" label="Like coming soon" disabled /><IconButton icon="chatbubble-outline" label="Comments coming soon" disabled /><IconButton icon="paper-plane-outline" label="Share coming soon" disabled /></View><IconButton icon="bookmark-outline" label="Save coming soon" disabled /></View>
+    </View>
     {trip.notes ? <Text style={styles.caption}><Text style={styles.author}>{user.name} </Text>{trip.notes}</Text> : null}
     <View style={styles.metrics}><MetricChip icon="fish-outline">{details.catches.length} catches</MetricChip><MetricChip icon="flash-outline">{trip.biteCount ?? 0} bites</MetricChip><MetricChip icon={trip.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{trip.fishingMode}</MetricChip></View>
 
@@ -63,10 +71,10 @@ export default function Detail() {
     <Text style={styles.section}>Fishing spot</Text><View style={styles.mapWrap}><LocationPickerMap latitude={trip.latitude} longitude={trip.longitude} onLocationChange={() => {}} height={210} editable={false} /></View>
     <Text style={styles.coordinates}>{trip.latitude.toFixed(5)}, {trip.longitude.toFixed(5)}</Text>
 
-    {details.photos.length ? <><Text style={styles.section}>Photos <Text style={styles.count}>{details.photos.length}</Text></Text><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photos}>{details.photos.filter((photo) => photo.localUri).map((photo) => <Image accessibilityLabel="Trip photo" key={photo.id} source={{ uri: photo.localUri }} style={styles.photo} />)}</ScrollView></> : null}
+    {details.photos.length ? <><Text style={styles.section}>Photos <Text style={styles.count}>{details.photos.length}</Text></Text><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photos}>{details.photos.map((photo) => <AuthenticatedImage accessibilityLabel="Trip photo" key={photo.id} ownerId={user.id} photoId={photo.id} version={photo.version} style={styles.photo} />)}</ScrollView></> : null}
     <Text style={styles.section}>Catches <Text style={styles.count}>{details.catches.length}</Text></Text>
     {details.catches.length ? details.catches.map((item) => <Card key={item.id} style={styles.catchCard}><View style={styles.fishIcon}><Ionicons name="fish" size={24} color={colors.primaryDark} /></View><View style={styles.catchCopy}><Text style={styles.catch}>{item.species}</Text><Text style={styles.meta}>{item.weight ?? '—'} kg · {item.length ?? '—'} cm · {item.bait}</Text></View><Text style={styles.catchTime}>{new Date(item.occurredAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text></Card>) : <Text style={styles.emptyText}>No catches recorded on this trip.</Text>}
-    {details.events.some((event) => event.type !== 'photo') ? <><Text style={styles.section}>Timeline</Text>{details.events.filter((event) => event.type !== 'photo').map((event) => <View key={event.id} style={styles.timeline}><View style={styles.timelineDot} /><View style={styles.timelineCopy}><Text style={styles.timelineTitle}>{event.type.replace('_', ' ')}</Text><Text style={styles.meta}>{event.value || new Date(event.occurredAt).toLocaleTimeString()}</Text></View></View>)}</> : null}
+    {details.events.length ? <><Text style={styles.section}>Timeline</Text>{details.events.map((event) => <View key={event.id} style={styles.timeline}><View style={styles.timelineDot} /><View style={styles.timelineCopy}><Text style={styles.timelineTitle}>{event.type.replace('_', ' ')}</Text><Text style={styles.meta}>{event.value || new Date(event.occurredAt).toLocaleTimeString()}</Text></View></View>)}</> : null}
     <Text style={styles.sourceNote}>{trip.weatherSource ? `Weather suggested by ${trip.weatherSource}${trip.weatherObservedAt ? ` at ${new Date(trip.weatherObservedAt).toLocaleString()}` : ''}.` : ''}</Text>
   </ScrollView>;
 }
@@ -75,9 +83,9 @@ function InfoRow({ icon, label, value }: { icon: keyof typeof Ionicons.glyphMap;
 function Condition({ icon, value, label }: { icon: keyof typeof Ionicons.glyphMap; value: string; label: string }) { return <View style={styles.condition}><Ionicons name={icon} size={23} color={colors.primaryDark} /><Text numberOfLines={2} style={styles.conditionValue}>{value}</Text><Text style={styles.conditionLabel}>{label}</Text></View>; }
 
 const styles = StyleSheet.create({
-  content: { paddingBottom: 48, backgroundColor: colors.background }, authorRow: { minHeight: 66, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center' }, authorCopy: { flex: 1, marginLeft: 10 }, author: { color: colors.ink, fontWeight: '900' }, authorMeta: { color: colors.muted, fontSize: 12, marginTop: 2 },
-  hero: { width: '100%', aspectRatio: 4 / 3, justifyContent: 'flex-end' }, heroImage: { backgroundColor: colors.water }, scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(5,43,64,0.20)' }, heroCopy: { padding: spacing.lg, backgroundColor: 'rgba(5,43,64,0.42)' }, spot: { color: colors.white, fontSize: 29, fontWeight: '900', letterSpacing: -0.7 }, date: { color: '#E5F2EF', marginTop: 4 },
-  socialRow: { minHeight: 55, paddingHorizontal: 5, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, social: { flexDirection: 'row' }, caption: { color: colors.inkSoft, paddingHorizontal: spacing.md, lineHeight: 21, marginBottom: 12 }, metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, paddingHorizontal: spacing.md },
+  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingBottom: 48, backgroundColor: colors.background }, authorRow: { minHeight: 66, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center' }, authorCopy: { flex: 1, marginLeft: 10 }, author: { color: colors.ink, fontWeight: '900' }, authorMeta: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  hero: { width: '100%', aspectRatio: 4 / 3, justifyContent: 'flex-end', overflow: 'hidden', backgroundColor: colors.water }, heroImage: { ...StyleSheet.absoluteFill }, scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(5,43,64,0.20)' }, heroCopy: { padding: spacing.lg, backgroundColor: 'rgba(5,43,64,0.42)' }, spot: { color: colors.white, fontSize: 29, fontWeight: '900', letterSpacing: -0.7 }, date: { color: '#E5F2EF', marginTop: 4 },
+  caption: { color: colors.inkSoft, paddingHorizontal: spacing.md, lineHeight: 21, marginTop: 12, marginBottom: 12 }, metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, paddingHorizontal: spacing.md },
   section: { color: colors.ink, fontSize: 20, fontWeight: '900', marginTop: spacing.lg, marginBottom: spacing.sm, paddingHorizontal: spacing.md }, count: { color: colors.muted, fontSize: 15 }, infoCard: { marginHorizontal: spacing.md, gap: spacing.md },
   infoRow: { flexDirection: 'row', gap: 11, alignItems: 'flex-start' }, infoCopy: { flex: 1 }, infoLabel: { color: colors.muted, fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.8 }, infoValue: { color: colors.ink, lineHeight: 21, marginTop: 2, fontWeight: '600' },
   conditions: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: spacing.md, gap: spacing.sm }, condition: { flexGrow: 1, flexBasis: '30%', minHeight: 106, borderRadius: radii.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', padding: 9 }, conditionValue: { color: colors.ink, fontSize: 15, fontWeight: '900', textAlign: 'center', marginTop: 7 }, conditionLabel: { color: colors.muted, fontSize: 10, marginTop: 3, textAlign: 'center' },
@@ -88,4 +96,5 @@ const styles = StyleSheet.create({
   reviewCard: { marginHorizontal: spacing.md, gap: spacing.sm }, reviewStars: { flexDirection: 'row', gap: 4 }, reviewText: { color: colors.inkSoft, fontSize: 15, lineHeight: 22 },
   catchCard: { marginHorizontal: spacing.md, marginBottom: spacing.sm, flexDirection: 'row', alignItems: 'center' }, fishIcon: { width: 45, height: 45, borderRadius: 15, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' }, catchCopy: { flex: 1, marginLeft: 11 }, catch: { fontWeight: '900', color: colors.ink, fontSize: 16 }, meta: { color: colors.muted, marginTop: 3, fontSize: 12 }, catchTime: { color: colors.muted, fontSize: 11 }, emptyText: { color: colors.muted, paddingHorizontal: spacing.md },
   timeline: { minHeight: 58, flexDirection: 'row', marginHorizontal: spacing.lg }, timelineDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.primary, marginTop: 6, marginRight: 13 }, timelineCopy: { flex: 1, borderBottomWidth: 1, borderBottomColor: colors.border, paddingBottom: 12, marginBottom: 12 }, timelineTitle: { color: colors.ink, fontWeight: '800', textTransform: 'capitalize' }, sourceNote: { color: colors.muted, fontSize: 10, textAlign: 'center', padding: spacing.lg },
+  inlineError: { paddingHorizontal: spacing.md, paddingTop: spacing.md },
 });

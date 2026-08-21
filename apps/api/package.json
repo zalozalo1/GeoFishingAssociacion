@@ -1,0 +1,9 @@
+{
+  "name": "geofishing-api-worker-tools",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pins the Wrangler CLI version verified against this app's Python Worker packages.",
+  "devDependencies": {
+    "wrangler": "4.122.0"
+  }
+}

@@ -1,8 +1,17 @@
+import { Image } from 'expo-image';
 import { create } from 'zustand';
 
-import { initializeDatabase } from '@/data/database';
 import * as api from '@/services/api';
-import { clearSession, getAccessToken, getCachedUser, saveCachedUser } from '@/services/token-storage';
+import { completeBestEffortLogout, isSessionCancelled } from '@/services/session-coordinator';
+import {
+  assertSessionGeneration,
+  beginSessionTransition,
+  getSessionGeneration,
+  getStoredAuthSnapshot,
+  invalidateLocalSession,
+  recordAuthenticatedUser,
+  saveCachedUser,
+} from '@/services/token-storage';
 import type { User } from '@/types/models';
 
 interface AuthState {
@@ -10,7 +19,9 @@ interface AuthState {
   ready: boolean;
   busy: boolean;
   error: string | null;
+  verificationError: string | null;
   bootstrap: () => Promise<void>;
+  retryVerification: () => Promise<void>;
   login: (email: string, password: string) => Promise<User>;
   register: (name: string, email: string, password: string) => Promise<User>;
   refreshProfile: () => Promise<void>;
@@ -18,82 +29,180 @@ interface AuthState {
   clearError: () => void;
 }
 
-export async function handleAuthoritativeForbidden(message: string): Promise<void> {
-  const current = useAuthStore.getState().user;
-  const status = /suspend/i.test(message) ? 'suspended' : /reject/i.test(message) ? 'rejected' : 'pending';
-  if (current) await saveCachedUser({ ...current, status });
-  await clearSession();
-  useAuthStore.setState({ user: current ? { ...current, status } : null, error: message, ready: true });
+function clearImageCaches(): Promise<unknown[]> {
+  return Promise.all([
+    Image.clearMemoryCache().catch(() => false),
+    Image.clearDiskCache().catch(() => false),
+  ]);
+}
+
+function beginPrivateSessionClear(expectedGeneration: number) {
+  const invalidation = invalidateLocalSession(expectedGeneration);
+  return {
+    ...invalidation,
+    cleanup: Promise.all([invalidation.storageCleared, clearImageCaches()]).then(() => undefined),
+  };
+}
+
+export async function handleAuthoritativeForbidden(message: string,
+  expectedGeneration = getSessionGeneration(), fallbackUser: User | null = null): Promise<void> {
+  const current = useAuthStore.getState().user ?? fallbackUser;
+  const status: User['status'] = /suspend/i.test(message) ? 'suspended'
+    : /reject/i.test(message) ? 'rejected' : 'pending';
+  let clearing: ReturnType<typeof beginPrivateSessionClear>;
+  try { clearing = beginPrivateSessionClear(expectedGeneration); } catch (error) {
+    if (isSessionCancelled(error)) return;
+    throw error;
+  }
+  const restrictedUser = current ? { ...current, status } : null;
+  useAuthStore.setState({ user: restrictedUser, error: message, verificationError: null,
+    ready: true, busy: false });
+  try {
+    await clearing.cleanup;
+    if (restrictedUser) await saveCachedUser(restrictedUser, clearing.generation);
+  } catch (error) {
+    if (!isSessionCancelled(error)) throw error;
+  }
+}
+
+export async function handleAuthoritativeUnauthorized(message = 'Session expired',
+  expectedGeneration = getSessionGeneration()): Promise<void> {
+  let clearing: ReturnType<typeof beginPrivateSessionClear>;
+  try { clearing = beginPrivateSessionClear(expectedGeneration); } catch (error) {
+    if (isSessionCancelled(error)) return;
+    throw error;
+  }
+  useAuthStore.setState({ user: null, error: message, verificationError: null,
+    ready: true, busy: false });
+  try { await clearing.cleanup; } catch (error) {
+    if (!isSessionCancelled(error)) throw error;
+  }
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
-  user: null, ready: false, busy: false, error: null,
+  user: null, ready: false, busy: false, error: null, verificationError: null,
   bootstrap: async () => {
+    const generation = getSessionGeneration();
     try {
-      await initializeDatabase();
-      const [cached, token] = await Promise.all([getCachedUser(), getAccessToken()]);
-      if (!token) { set({ user: cached?.status === 'pending' ? cached : null, ready: true }); return; }
+      const { cachedUser: cached, accessToken: token } = await getStoredAuthSnapshot(generation);
+      if (!token) {
+        assertSessionGeneration(generation);
+        const pendingUser = cached && cached.status !== 'active' ? cached : null;
+        set({ user: pendingUser, ready: true, verificationError: null });
+        return;
+      }
       try {
-        const user = await api.getMe();
-        await saveCachedUser(user);
-        set({ user, ready: true });
+        const user = await api.getMe(generation);
+        await saveCachedUser(user, generation);
+        recordAuthenticatedUser(user.id, generation);
+        assertSessionGeneration(generation);
+        set({ user, ready: true, verificationError: null, error: null });
       } catch (error) {
+        if (isSessionCancelled(error)) return;
         if (error instanceof api.ApiError && error.status === 403) {
-          set({ user: cached, ready: true });
-          await handleAuthoritativeForbidden(error.message);
+          await handleAuthoritativeForbidden(error.message, generation, cached);
         } else if (error instanceof api.ApiError && error.status === 401) {
-          await clearSession();
-          set({ user: null, ready: true });
+          await handleAuthoritativeUnauthorized(error.message, generation);
         } else {
-          // Active users keep offline access; the backend revalidates status on every sync.
-          set({ user: cached, ready: true });
+          assertSessionGeneration(generation);
+          set({ user: null, ready: true, verificationError: error instanceof Error
+            ? error.message : 'Your session could not be verified' });
         }
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unable to open the local journal';
-      set({ user: null, ready: true, error: message });
+      if (isSessionCancelled(error)) return;
+      const message = error instanceof Error ? error.message : 'Unable to restore your session';
+      assertSessionGeneration(generation);
+      set({ user: null, ready: true, verificationError: message });
+    }
+  },
+  retryVerification: async () => {
+    const generation = getSessionGeneration();
+    set({ busy: true });
+    try {
+      const user = await api.getMe(generation);
+      await saveCachedUser(user, generation);
+      recordAuthenticatedUser(user.id, generation);
+      assertSessionGeneration(generation);
+      set({ user, busy: false, error: null, verificationError: null });
+    } catch (error) {
+      if (isSessionCancelled(error)) return;
+      if (error instanceof api.ApiError && error.status === 403) {
+        await handleAuthoritativeForbidden(error.message, generation);
+      } else if (error instanceof api.ApiError && error.status === 401) {
+        await handleAuthoritativeUnauthorized(error.message, generation);
+      } else {
+        assertSessionGeneration(generation);
+        set({ busy: false, verificationError: error instanceof Error
+          ? error.message : 'Your session could not be verified' });
+      }
     }
   },
   login: async (email, password) => {
+    const generation = beginSessionTransition();
     set({ busy: true, error: null });
     try {
-      const user = await api.login(email.trim().toLowerCase(), password);
-      set({ user, busy: false });
+      const user = await api.login(email.trim().toLowerCase(), password, generation);
+      assertSessionGeneration(generation);
+      set({ user, busy: false, verificationError: null });
       return user;
     } catch (error) {
+      if (isSessionCancelled(error)) throw error;
       const message = error instanceof Error ? error.message : 'Unable to sign in';
       set({ busy: false, error: message });
       throw error;
     }
   },
   register: async (name, email, password) => {
+    const generation = beginSessionTransition();
     set({ busy: true, error: null });
     try {
-      const user = await api.register({ name: name.trim(), email: email.trim().toLowerCase(), password });
-      await saveCachedUser(user);
-      set({ user, busy: false });
+      const user = await api.register(
+        { name: name.trim(), email: email.trim().toLowerCase(), password },
+        generation,
+      );
+      assertSessionGeneration(generation);
+      set({ user, busy: false, verificationError: null });
       return user;
     } catch (error) {
+      if (isSessionCancelled(error)) throw error;
       const message = error instanceof Error ? error.message : 'Unable to register';
       set({ busy: false, error: message });
       throw error;
     }
   },
   refreshProfile: async () => {
+    const generation = getSessionGeneration();
+    set({ busy: true, error: null });
     try {
-      const user = await api.getMe();
-      await saveCachedUser(user);
-      set({ user });
+      const user = await api.getMe(generation);
+      await saveCachedUser(user, generation);
+      recordAuthenticatedUser(user.id, generation);
+      assertSessionGeneration(generation);
+      set({ user, error: null, busy: false });
     } catch (error) {
-      if (error instanceof api.ApiError && error.status === 403) await handleAuthoritativeForbidden(error.message);
-      else set({ error: error instanceof Error ? error.message : 'Unable to refresh account' });
+      if (isSessionCancelled(error)) return;
+      if (error instanceof api.ApiError && error.status === 403) {
+        await handleAuthoritativeForbidden(error.message, generation);
+      } else if (error instanceof api.ApiError && error.status === 401) {
+        await handleAuthoritativeUnauthorized(error.message, generation);
+      } else {
+        assertSessionGeneration(generation);
+        set({ busy: false, error: error instanceof Error ? error.message : 'Unable to refresh account' });
+      }
     }
   },
   logout: async () => {
-    set({ busy: true });
-    try { await api.logoutRemote(); } catch { /* Local logout must always succeed. */ }
-    await clearSession();
-    set({ user: null, busy: false, error: null });
+    try {
+      await completeBestEffortLogout(() => {
+        const clearing = beginPrivateSessionClear(getSessionGeneration());
+        set({ user: null, busy: false, error: null, verificationError: null, ready: true });
+        return clearing;
+      }, api.revokeRefreshToken);
+    } catch {
+      set({ error: 'Signed out in this app, but secure device storage could not be cleared. '
+        + 'Before restarting, try signing in again after checking available device storage.' });
+    }
   },
   clearError: () => set({ error: null }),
 }));

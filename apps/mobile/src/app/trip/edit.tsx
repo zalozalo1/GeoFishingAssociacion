@@ -1,29 +1,25 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { TripEntryForm } from '@/components/trip-entry-form';
-import { EmptyState } from '@/components/ui';
+import { ErrorState, InlineError, LoadingState } from '@/components/ui';
 import { colors, radii, spacing } from '@/constants/colors';
-import { getTrip } from '@/data/database';
+import { useTripDetailsQuery } from '@/hooks/use-trips';
 import { useAuthStore } from '@/stores/auth-store';
-import type { Trip } from '@/types/models';
 
 export default function EditFishingTripScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const user = useAuthStore((state) => state.user);
-  const [trip, setTrip] = useState<Trip | null>();
-
-  useEffect(() => {
-    if (!id || !user) return;
-    void getTrip(id, user.id).then(setTrip);
-  }, [id, user]);
-
-  if (trip === undefined) return <View style={styles.loading}><ActivityIndicator color={colors.primary} size="large" /></View>;
-  if (!trip) return <EmptyState title="Trip not found" body="It may have been deleted or belong to another account." />;
+  const tripQuery = useTripDetailsQuery(id, Boolean(user));
+  if (!user) return null;
+  if (tripQuery.isPending) return <View style={styles.loading}><LoadingState label="Loading fishing trip" /></View>;
+  if (tripQuery.isError && !tripQuery.data) return <View style={styles.loading}><ErrorState title="Trip unavailable"
+    body={tripQuery.error.message} onRetry={() => void tripQuery.refetch()} /></View>;
+  const trip = tripQuery.data.trip;
 
   return <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    {tripQuery.isError ? <InlineError body={tripQuery.error.message} onRetry={() => void tripQuery.refetch()} /> : null}
     <View style={styles.hero}>
       <View style={styles.icon}><Ionicons color={colors.navyDeep} name="create-outline" size={30} /></View>
       <Text style={styles.eyebrow}>EDIT FISHING TRIP</Text>
@@ -36,7 +32,7 @@ export default function EditFishingTripScreen() {
 
 const styles = StyleSheet.create({
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.background },
-  content: { padding: spacing.md, paddingBottom: 52 },
+  content: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: spacing.md, paddingBottom: 52 },
   hero: { minHeight: 168, borderRadius: radii.lg, overflow: 'hidden', backgroundColor: colors.navy, padding: spacing.lg, justifyContent: 'flex-end', marginBottom: spacing.lg },
   icon: { position: 'absolute', right: 20, top: 20, width: 62, height: 62, borderRadius: 31, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
   eyebrow: { color: '#BDEBE4', fontSize: 12, fontWeight: '900', letterSpacing: 1.5 },

@@ -9,11 +9,27 @@ from geofishing_api.schemas.auth import (
     UserResponse,
 )
 from geofishing_api.schemas.common import MessageResponse
+from geofishing_api.schemas.journal import (
+    CatchResponse,
+    DeleteTripResponse,
+    EventResponse,
+    JournalOverviewResponse,
+    TripCreateRequest,
+    TripDetailResponse,
+    TripListResponse,
+    TripPointListResponse,
+    TripPointResponse,
+    TripResponse,
+    TripUpdateRequest,
+)
 from geofishing_api.schemas.photos import PhotoResponse
-from geofishing_api.schemas.sync import SyncRequest, SyncResponse
 
 __all__ = [
     "AdminStats",
+    "CatchResponse",
+    "DeleteTripResponse",
+    "EventResponse",
+    "JournalOverviewResponse",
     "LoginRequest",
     "LogoutRequest",
     "MessageResponse",
@@ -21,9 +37,14 @@ __all__ = [
     "RefreshRequest",
     "RegisterRequest",
     "RegistrationResponse",
-    "SyncRequest",
-    "SyncResponse",
     "TokenPair",
+    "TripCreateRequest",
+    "TripDetailResponse",
+    "TripListResponse",
+    "TripPointListResponse",
+    "TripPointResponse",
+    "TripResponse",
+    "TripUpdateRequest",
     "UserListResponse",
     "UserResponse",
     "UserStatusResponse",

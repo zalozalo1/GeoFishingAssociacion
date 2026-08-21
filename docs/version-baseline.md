@@ -25,14 +25,16 @@ not used.
 
 | Package | Selected version |
 | --- | ---: |
-| Expo SDK | 57.0.12 |
+| Expo SDK | 57.0.15 |
 | React Native | 0.86.2 |
 | React | 19.2.3 |
-| Expo Router | 57.0.12 |
-| expo-sqlite | 57.0.1 |
+| Expo Router | 57.0.15 |
+| TanStack Query | 5.101.4 |
+| expo-image | 57.0.3 |
+| expo-image-manipulator | 57.0.12 |
 | expo-secure-store | 57.0.1 |
-| expo-location | 57.0.9 |
-| expo-image-picker | 57.0.9 |
+| expo-location | 57.0.12 |
+| expo-image-picker | 57.0.12 |
 | NetInfo | 12.0.1 |
 | TypeScript | 6.0.3 |
 
@@ -40,6 +42,9 @@ Expo SDK 57 is the latest stable SDK. Its official template targets React Native
 0.86.2, React 19.2.3, and TypeScript 6.0.3. Although newer standalone React Native
 and TypeScript packages exist, forcing those into Expo 57 would leave the supported
 compatibility matrix. These are therefore the latest **compatible stable** versions.
+Journal state is fetched through TanStack Query and is not persisted on the device. SecureStore is
+reserved for session tokens; Expo Image and ImageManipulator provide bounded media caching and
+upload preprocessing without restoring an offline database.
 
 ## Backend
 

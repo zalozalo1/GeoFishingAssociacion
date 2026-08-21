@@ -1,7 +1,18 @@
 import sqlite3
+import tomllib
 from pathlib import Path
 
 import pytest
+
+
+def test_wrangler_uses_the_d1_migration_ledger():
+    config_path = Path(__file__).parents[1] / "wrangler.toml.example"
+    config = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    database = config["d1_databases"][0]
+
+    assert database["binding"] == "DB"
+    assert database["migrations_dir"] == "migrations"
+    assert database["migrations_table"] == "d1_migrations"
 
 
 def test_catch_review_migration_preserves_existing_trip_data():
@@ -68,5 +79,39 @@ def test_weather_metrics_migration_adds_constrained_nullable_columns():
             connection.executescript((migrations / name).read_text(encoding="utf-8"))
         columns = {row[1] for row in connection.execute("PRAGMA table_info(trips)")}
         assert {"air_temperature_c", "wind_speed_kph", "weather_description"} <= columns
+    finally:
+        connection.close()
+
+
+def test_refresh_issued_at_migration_backfills_existing_tokens():
+    migrations = Path(__file__).parents[1] / "migrations"
+    connection = sqlite3.connect(":memory:")
+    try:
+        connection.executescript((migrations / "0001_initial.sql").read_text(encoding="utf-8"))
+        connection.execute(
+            "INSERT INTO users(id,name,email,password_hash,status,role,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (
+                "user-1", "Angler", "angler@example.com", "hash", "active", "user",
+                "2026-08-01T08:00:00.000Z", "2026-08-01T08:00:00.000Z",
+            ),
+        )
+        connection.execute(
+            "INSERT INTO refresh_tokens(jti,family_id,user_id,token_hash,expires_at,created_at) "
+            "VALUES(?,?,?,?,?,?)",
+            (
+                "token-1", "family-1", "user-1", "fingerprint",
+                "2026-08-31T08:00:00.000Z", "2026-08-01T08:00:00.000Z",
+            ),
+        )
+
+        connection.executescript(
+            (migrations / "0007_refresh_token_issued_at.sql").read_text(encoding="utf-8")
+        )
+
+        row = connection.execute(
+            "SELECT issued_at FROM refresh_tokens WHERE jti='token-1'"
+        ).fetchone()
+        assert row == (1_785_571_200,)
     finally:
         connection.close()

@@ -10,16 +10,16 @@ import {
 } from '@/components/OpenFreeMapView';
 import { ExpandableMapFrame } from '@/components/ExpandableMapFrame';
 import { colors, spacing } from '@/constants/colors';
-import type { Trip } from '@/types/models';
+import type { TripPoint } from '@/types/models';
 
 interface TripMapProps {
-  trips: Trip[];
+  trips: TripPoint[];
   selectedTripId: string | null;
-  onSelectTrip: (trip: Trip) => void;
+  onSelectTrip: (trip: TripPoint) => void;
   height?: number;
 }
 
-function hasValidCoordinates(trip: Trip): boolean {
+function hasValidCoordinates(trip: TripPoint): boolean {
   return Number.isFinite(trip.latitude) && Number.isFinite(trip.longitude)
     && trip.latitude >= -90 && trip.latitude <= 90
     && trip.longitude >= -180 && trip.longitude <= 180;
@@ -39,9 +39,9 @@ export function TripMap({ trips, selectedTripId, onSelectTrip, height = 370 }: T
 }
 
 function TripMapCanvas({ locatedTrips, selectedTripId, onSelectTrip }: {
-  locatedTrips: Trip[];
+  locatedTrips: TripPoint[];
   selectedTripId: string | null;
-  onSelectTrip: (trip: Trip) => void;
+  onSelectTrip: (trip: TripPoint) => void;
 }) {
   const mapRef = useRef<OpenFreeMapHandle>(null);
   const markers = useMemo<OpenFreeMapMarker[]>(() => locatedTrips.map((trip) => ({

@@ -1,6 +1,8 @@
 import hashlib
+import hmac
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Any
 from uuid import uuid4
 
 import jwt
@@ -8,7 +10,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 from geofishing_api.config import Settings
-from geofishing_api.time import utc_now
+from geofishing_api.time import parse_datetime, utc_now
 
 _PASSWORD_HASHER = PasswordHasher(
     time_cost=2, memory_cost=19 * 1024, parallelism=1, hash_len=32, salt_len=16
@@ -30,6 +32,7 @@ class RefreshTokenClaims:
     user_id: str
     jti: str
     family_id: str
+    issued_at: int
     expires_at: int
 
 
@@ -77,23 +80,52 @@ class SecurityService:
             user_id=user_id,
             jti=str(uuid4()),
             family_id=family_id or str(uuid4()),
+            issued_at=int(now.timestamp()),
             expires_at=int(expires.timestamp()),
         )
-        token = jwt.encode(
+        return self.encode_refresh_token(claims), claims
+
+    def encode_refresh_token(self, claims: RefreshTokenClaims) -> str:
+        """Encode stored claims in one stable order so a successor can be reconstructed."""
+        return jwt.encode(
             {
                 "sub": claims.user_id,
                 "jti": claims.jti,
                 "family": claims.family_id,
                 "type": "refresh",
-                "iat": now,
-                "exp": expires,
+                "iat": claims.issued_at,
+                "exp": claims.expires_at,
                 "iss": self.settings.jwt_issuer,
                 "aud": self.settings.jwt_audience,
             },
             self.settings.jwt_secret,
             algorithm="HS256",
         )
-        return token, claims
+
+    def reconstruct_refresh_token(self, record: dict[str, Any]) -> str:
+        """Recreate a persisted refresh JWT and verify it against its stored fingerprint."""
+        try:
+            claims = RefreshTokenClaims(
+                user_id=str(record["user_id"]),
+                jti=str(record["jti"]),
+                family_id=str(record["family_id"]),
+                issued_at=int(record["issued_at"]),
+                expires_at=int(parse_datetime(str(record["expires_at"])).timestamp()),
+            )
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+            raise TokenError("Stored refresh-token claims are invalid") from exc
+        if (
+            not claims.user_id
+            or not claims.jti
+            or not claims.family_id
+            or claims.issued_at <= 0
+            or claims.expires_at <= claims.issued_at
+        ):
+            raise TokenError("Stored refresh-token claims are invalid")
+        token = self.encode_refresh_token(claims)
+        if not hmac.compare_digest(self.hash_token(token), str(record.get("token_hash", ""))):
+            raise TokenError("Stored refresh-token fingerprint does not match")
+        return token
 
     def decode(self, token: str, expected_type: str) -> dict:
         try:

@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     jwt_audience: str = "geofishing-clients"
     access_token_minutes: int = Field(default=15, ge=5, le=60)
     refresh_token_days: int = Field(default=30, ge=1, le=90)
+    refresh_rotation_grace_seconds: int = Field(default=10, ge=1, le=30)
     allowed_origins: list[str] = ["http://localhost:3000"]
     max_photo_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=25 * 1024 * 1024)
     r2_endpoint_url: str | None = None
@@ -48,4 +49,3 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
-

@@ -3,16 +3,16 @@
     "name": "GeoFishingAssociacion",
     "slug": "geofishing-associacion",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/images/geofishing-icon.png",
     "scheme": "geofishing",
     "userInterfaceStyle": "light",
     "ios": {
       "bundleIdentifier": "ge.geofishing.association",
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "GeoFishing uses your location to record fishing trips and catches.",
-        "NSPhotoLibraryUsageDescription": "GeoFishing lets you attach photos to catches and trips.",
-        "NSCameraUsageDescription": "GeoFishing lets you photograph catches while outdoors."
+        "NSLocationWhenInUseUsageDescription": "GeoFishing uses your location to save the fishing spot for a completed trip.",
+        "NSPhotoLibraryUsageDescription": "GeoFishing lets you add photos to completed fishing trips.",
+        "NSCameraUsageDescription": "GeoFishing lets you take a setup photo for a completed fishing trip."
       }
     },
     "android": {
@@ -31,20 +31,17 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
-      "expo-sqlite",
-      "expo-background-task",
-      "expo-task-manager",
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Allow GeoFishing to record the location of your fishing trips and catches."
+          "locationWhenInUsePermission": "Allow GeoFishing to save the fishing spot for a completed trip."
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow GeoFishing to attach photos to your fishing journal.",
-          "cameraPermission": "Allow GeoFishing to photograph your catches."
+          "photosPermission": "Allow GeoFishing to add photos to completed fishing trips.",
+          "cameraPermission": "Allow GeoFishing to take a setup photo for a completed fishing trip."
         }
       ],
       [

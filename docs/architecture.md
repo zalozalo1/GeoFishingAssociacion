@@ -1,109 +1,238 @@
 # Architecture
 
-GeoFishingAssociacion is a small monorepo with three independently runnable applications.
+GeoFishingAssociacion is a backend-first fishing journal. The API and Cloudflare D1 are the
+authoritative source for every journal record. The mobile application keeps only credentials and
+short-lived caches on the device; it does not accept a journal mutation until the API confirms it.
+
+This design matches the current product: members record completed trips, browse a journal, view
+saved locations, and attach photos. It deliberately does not carry the cost and conflict surface of
+an offline command log for a live trip-tracking workflow that the UI no longer provides.
 
 ```mermaid
 flowchart LR
     subgraph Phone[Expo mobile application]
-        UI[Outdoor-first UI]
-        Local[(Device SQLite)]
-        Tokens[SecureStore]
-        Outbox[Transactional outbox]
-        UI --> Local
-        UI --> Tokens
-        Local --> Outbox
+        UI[Expo Router screens]
+        Query[TanStack Query<br/>memory cache]
+        Session[SecureStore<br/>tokens + account shell]
+        Images[Expo Image<br/>bounded cache]
+        UI --> Query
+        UI --> Session
+        UI --> Images
     end
 
-    subgraph API[Portable FastAPI service]
-        Routes[Auth, sync, photos, admin]
-        Repos[Repository interfaces]
-        Storage[Photo storage interface]
-        Routes --> Repos
-        Routes --> Storage
-    end
-
-    subgraph Cloudflare[Cloudflare runtime adapters]
-        D1[(D1 / SQLite)]
-        R2[(R2 objects)]
+    subgraph Edge[Cloudflare]
+        API[Thin Python Worker<br/>framing guard + dispatch]
+        PasswordDO[Private password-auth<br/>Durable Object]
+        PhotoDO[Private sharded photo-I/O<br/>Durable Objects]
+        RuntimeDO[Private general API runtime<br/>Durable Object]
+        D1[(D1 canonical data)]
+        R2[(R2 private photos)]
+        API -->|login and registration| PasswordDO
+        API -->|photo PUT and content GET| PhotoDO
+        API -->|every remaining request| RuntimeDO
+        PasswordDO --> D1
+        PhotoDO --> D1
+        PhotoDO --> R2
+        RuntimeDO --> D1
+        RuntimeDO --> R2
     end
 
     subgraph Admin[Next.js admin]
         Browser[Dashboard UI]
-        BFF[Route handlers / HttpOnly cookies]
+        BFF[Route handlers<br/>HttpOnly cookies]
         Browser --> BFF
     end
 
-    Outbox -->|retryable idempotent sync| Routes
-    BFF -->|Bearer JWT, server side| Routes
-    Repos --> D1
-    Storage --> R2
+    Query -->|bounded REST reads and writes| API
+    Images -->|authenticated, cached reads| API
+    BFF -->|server-side bearer token| API
 ```
 
-## Application boundaries
+## Mobile decisions
 
-- `apps/mobile` owns the device database, journal workflow, secure token storage,
-  local photo files, and synchronization lifecycle.
-- `apps/api` owns identity, authorization, canonical synchronized data, conflict
-  rules, refresh-token rotation, and object access. Business code depends on small
-  database and object-storage interfaces rather than Cloudflare APIs directly.
-- `apps/admin` is a narrow management client. Its route handlers keep tokens out of
-  browser JavaScript, but FastAPI remains the authorization boundary for every action.
+- TanStack Query owns remote journal state. Its cache is intentionally not persisted and mutations
+  are never queued for a later connection.
+- Zustand owns session and transient UI state only. Access and refresh tokens plus a minimal,
+  non-authoritative account shell remain in one versioned `expo-secure-store` snapshot; journal
+  records never do. Serialized writes and a monotonic session generation prevent a late refresh,
+  logout, or account transition from restoring or mixing credentials.
+- App foregrounding and network reconnection revalidate stale queries. There is no polling or
+  background synchronization, which reduces radio, battery, and Worker-request usage.
+- Screens retain previously fetched in-memory data while refreshing and always expose loading,
+  empty, error, retry, and pull-to-refresh states. An offline device may display an already-rendered
+  screen, but cannot create, edit, delete, or claim that a mutation succeeded.
+- Journal rows use cursor pagination. The map requests compact point records rather than nested trip
+  details. Details are fetched only when a member opens a trip.
+- `expo-image` provides lazy decoding plus memory/disk caching. Selected photos are resized and
+  converted on the device before upload, with a bounded count and concurrency. These files are
+  cache artifacts, not durable journal copies.
+- Every create or photo upload uses a client-generated UUID. An identical retry after an ambiguous
+  timeout therefore addresses the same server resource instead of creating a duplicate; reusing a
+  trip UUID with changed form data returns a conflict rather than a false success. Updates and
+  deletes carry the last server version and fail with a conflict when stale. Destructive trip
+  deletion also carries the last visible photo count, so media added on another device invalidates
+  the delete.
 
-Local development uses SQLite and filesystem photo storage. A Python Worker entrypoint
-adapts the same service to D1 and R2 bindings. This keeps account, journal, and admin
-rules independent of Cloudflare while allowing direct binding access at runtime.
+## API decisions
 
-## Offline write path
+The V1 mobile contract is direct REST rather than an operation envelope:
 
-Every journal command is one local SQLite transaction:
+- `GET /api/v1/journal/overview` returns counts and the latest trip in one request.
+- `GET /api/v1/trips` is cursor-paginated and returns feed-ready rows.
+- `GET /api/v1/trips/points` returns a bounded map projection.
+- `GET /api/v1/trips/{id}` returns one ownership-scoped aggregate.
+- `POST /api/v1/trips`, `PUT /api/v1/trips/{id}`, and
+  `DELETE /api/v1/trips/{id}` are server-authoritative mutations.
+- `PUT /api/v1/trips/{trip_id}/photos/{photo_id}` is an idempotent multipart upload.
+- `GET /api/v1/photos/{photo_id}/content` re-checks ownership before returning private media.
 
-1. Validate only the fields required for the outdoor workflow.
-2. Write the trip, catch, bite, bait change, note, or photo metadata locally.
-3. Insert an outbox operation with a stable operation UUID and monotonically increasing
-   entity version in the same transaction.
-4. Return control to the user without waiting for a network request.
+All journal queries include `user_id` at the database boundary. Client UUIDs and route parameters
+are identifiers, never proof of ownership. Writes use server timestamps, server-controlled versions,
+and database constraints. Deleting a trip removes its database descendants and then best-effort
+deletes referenced objects. Operators must retain a D1-reference-to-R2 reconciliation procedure
+because D1 and R2 cannot participate in one atomic transaction. Age-only lifecycle deletion is not
+safe because live and orphan objects share the same prefix.
 
-The sync worker runs on connectivity changes, application foregrounding, a best-effort
-background task, and manual retry. The server records operation UUIDs, so retransmission
-after an ambiguous timeout is safe. Only applied or already-applied operations leave the
-outbox. Conflicts and transport failures remain on the device for deterministic retry or
-resolution. A server cursor pulls changes back to the device, including tombstones.
+Photo UUIDs are create-once and immutable. Retrying a completed upload returns its existing
+metadata without another object write; replacing an image creates a new UUID/URL. That keeps
+ambiguous retries cheap and prevents an authenticated image cache from serving old bytes beneath an
+unchanged key.
 
-Photos use the same safety rule: metadata is synchronized first, binary upload is retried
-separately, and a failed upload never blocks structured journal data or an active trip.
+The original sync tables remain in existing databases as inert compatibility data so the cutover
+does not require a destructive migration. The sync router, schemas, and repository have been
+removed; `/api/v1/sync` is not mounted and new code never writes those tables. They can be removed
+in a separately reviewed retention migration after any legacy-client window has ended.
+
+## Cloudflare free-tier shape
+
+The initial Cloudflare footprint is one thin API Worker, one D1 database, one private R2 bucket, and
+three private SQLite-backed Durable Object classes. Separate namespaces isolate password work and
+photo I/O; photo upload/content requests are sharded by canonical photo UUID. One general runtime
+object handles every remaining request. Static admin assets can be hosted at Cloudflare, but the
+current Next.js BFF requires a Worker-capable deployment rather than a static Pages export.
+
+The data path is designed around free-plan limits:
+
+- Every API request performs a small, fixed number of D1 binding operations, well below the free
+  plan's per-invocation subrequest limit.
+- Feed predicates and sort order have matching indexes, cursors avoid deep `OFFSET` scans, and
+  response limits are capped.
+- Mobile revalidation is event-driven instead of polling.
+- Photos are size/count bounded, cached on-device, and stored in R2 rather than D1.
+- A pre-parser limiter caps ordinary bodies at 64 KiB and the exact photo upload route at the
+  configured file limit plus 32 KiB of multipart framing/form overhead.
+- D1 and R2 usage must be monitored; free allowances are hard failure thresholds, not automatic
+  paid overage.
+
+The planning baseline (checked 2026-08-21) is:
+
+| Resource | Free allowance relevant to this application |
+| --- | --- |
+| Workers | 100,000 requests/day, 10 ms CPU/request, 50 subrequests/request, 3 MB compressed script, 1 s startup |
+| D1 | 5 million rows read/day, 100,000 rows written/day, 5 GB account storage; 500 MB/database |
+| R2 | 10 GB-month, 1 million Class A and 10 million Class B operations/month; free egress |
+| Durable Objects | 100,000 requests and 13,000 GB-s/day; SQLite-backed objects are available on Free |
+
+Treat these as launch budgets rather than capacity targets. Recheck the official
+[Workers](https://developers.cloudflare.com/workers/platform/limits/),
+[D1](https://developers.cloudflare.com/d1/platform/pricing/),
+[R2](https://developers.cloudflare.com/r2/pricing/), and
+[Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) pages before
+provisioning because plan limits can change.
+
+Cloudflare Workers Free currently allows only 10 ms of CPU per HTTP invocation, while the secure
+Argon2id password profile takes more than that even in a native benchmark. The top-level Worker
+therefore never performs password hashing or verification. It forwards the exact login and
+registration requests to a private SQLite-backed Durable Object, whose HTTP invocations have a
+30-second default CPU allowance and are available on the Free plan. If that binding or quota is
+unavailable, authentication fails closed with a retryable 503; it never falls back to a weak hash or
+top-level Argon2.
+
+Ordinary FastAPI routing, Pydantic validation, JWT work, and response serialization also lack a
+remote proof that they reliably fit the top-level 10 ms Python Worker allowance. Every request not
+claimed by the password or photo boundary therefore fails closed through one private
+`ApiRuntimeDurableObject`; health checks, preflight handling, validation errors, and unknown paths
+are included. For each request, the top-level entry point performs only bounded URL/header
+normalization, request-body framing checks, deterministic object selection, and forwarding. The
+module follows Cloudflare's global FastAPI construction pattern; an approved remote upload must
+still prove the separate compressed-script and startup limits. It never falls back to ASGI when a
+binding, quota, or dispatch fails.
+
+Using one general object intentionally trades peak concurrency for the simplest honest Free launch
+boundary. A Durable Object instance has one JavaScript thread; asynchronous requests can interleave
+at awaits, but CPU-heavy work and shared dependencies can still create a common throughput and
+head-of-line bottleneck. All three namespaces also consume the account's shared
+100,000-request/day and 13,000 GB-s/day Free allowances. That is acceptable only for the
+association's initially small traffic and must be verified with remote concurrency, duration, and
+quota monitoring. If bursts outgrow the singleton, shard the general runtime by a reviewed stable
+tenant/member key without weakening the dedicated password/photo predicates, or move to a
+paid/native runtime. Do not create random shards that defeat request coordination or claim more
+Free capacity than the shared quota.
+
+Multipart parsing and materializing bounded photo bytes can also exceed the top-level Free CPU
+budget. The exact `PUT /api/v1/trips/{trip_id}/photos/{photo_id}` and authenticated
+`GET /api/v1/photos/{photo_id}/content` routes therefore execute in private
+`PhotoIoDurableObject` instances. PUT and GET for one canonical photo UUID share a shard, while
+unrelated photos do not contend. Dispatch mirrors the ASGI adapter's single percent-decoding pass,
+and the object rechecks the route boundary. A missing binding, exhausted quota, or dispatch failure
+returns a generic retryable 503 and never falls back to parsing or materializing the payload in the
+top-level Worker.
+
+Starlette/FastAPI receive middleware rejects malformed/repeated lengths before parsing and counts
+actual body chunks, stopping after the first over-limit chunk. The locked Python Worker ASGI
+adapter, however, queues the platform request stream before application middleware. A pre-ASGI
+guard is therefore mandatory at the Worker and all three Durable Object boundaries: current
+JSON/multipart routes require one valid `Content-Length`, while routes whose contract has no body
+reject a non-null body stream or positive declared length. Missing required framing, invalid
+framing, and excessive/disallowed bodies return 411, 400, and 413 respectively with generic
+non-cacheable JSON. If JavaScript `Headers` coalesces duplicate lengths, the resulting comma form is
+rejected rather than trusted.
+
+This removes pre-parser JSON/multipart amplification for the controlled clients, which materialize
+their JSON/FormData and are expected to receive platform-generated lengths. Remote Android, iOS,
+and admin tests must prove that framing. A falsely low length is caught by the ASGI byte counter
+only after the current Worker adapter has queued the stream; Cloudflare's edge framing enforcement
+remains part of the boundary for that residual case.
+
+This is the selected zero-cost launch shape for a small association, not a claim of unlimited free
+capacity. Protect the password routes with reviewed rate limiting, monitor both Worker and Durable
+Object quotas, and remotely smoke-test all three dispatch boundaries, concurrent ordinary requests,
+password operations, and multipart upload/private-content forwarding before launch. Python Workers
+remain beta. A future production-hardening option is managed OIDC with D1 `status`/`role`
+authorization; Workers Paid is the simpler alternative when self-hosted authentication or traffic
+outgrows the free boundary. Neither option requires another journal data migration.
+
+The mobile binary is distributed through the native stores/Expo tooling, not hosted by Cloudflare.
+For the first zero-cost deployment, run the small administrator dashboard locally against the
+public HTTPS API. Its current Next.js route-handler BFF cannot be exported as a static Pages site;
+an OpenNext deployment needs another Worker and must separately prove that SSR and route handlers
+fit the Free CPU budget. The API remains the authorization boundary, so a local dashboard does not
+weaken member or administrator permissions. Do not make the dashboard public until its secure-cookie,
+cross-isolate refresh, and Worker CPU smoke tests pass.
 
 ## Authentication and account state
 
 - Passwords are Argon2id hashes; plain-text passwords are never persisted.
-- Access JWTs are short lived.
-- Refresh JWTs rotate on use. Only a SHA-256 token fingerprint is persisted; reuse revokes
-  the whole refresh-token family.
-- Registration always creates a `pending` user.
-- FastAPI rejects application access unless the current status is `active`.
-- Admin transitions are explicit: `pending -> active`, `pending -> rejected`,
-  `active -> suspended`, and `suspended -> active`.
-- FastAPI checks the active status and `admin` role for every administration endpoint.
+- Access JWTs are short lived and refresh JWTs rotate on use. Only a SHA-256 refresh-token
+  fingerprint and the claims needed to reconstruct a token are persisted. A direct retry within a
+  10-second grace window receives the identical successor after its fingerprint is verified. Reuse
+  outside the window, after another rotation, after logout/suspension, or with inconsistent stored
+  claims revokes the family.
+- Registration creates a `pending` user. The API permits journal access only for an `active` user
+  and checks that status on every protected request.
+- The mobile shell may retain credentials through a temporary transport failure, but it does not
+  treat a cached active status as authoritative during startup. The member gets a retry gate until
+  `/auth/me` succeeds.
+- The admin BFF keeps tokens out of browser JavaScript. FastAPI remains the authorization boundary
+  for every administration action.
 
-An active user can continue journaling through a genuine outage. When the service becomes
-reachable, an authoritative inactive status ends the authenticated mobile session. This is
-the practical boundary between offline reliability and administrative enforcement.
+## Cutover and recovery
 
-## Data ownership
+The repository states that no deployment has occurred, so this migration is a clean pre-release
+cutover: there is no installed journal to import. If that assumption is ever false, do not ship a
+build that simply removes SQLite. First ship a transition build that stops new offline writes,
+drains every outbox and pending photo, verifies the server copy, and only then removes local data.
 
-All canonical journal rows carry a `user_id`. Server queries and parent relationship checks
-scope reads and writes to the authenticated user. Client UUIDs are identifiers, not proof of
-ownership. R2 keys are generated by the service beneath a per-user prefix and are never
-trusted from sync input.
-
-The device database also scopes views and summaries to the cached authenticated user so
-signing into another account on a shared device cannot reveal the previous account's journal.
-Logging out does not erase offline journals automatically; destructive removal requires a
-separate, explicit product decision.
-
-## Deployment boundary
-
-This repository contains configuration examples and manual preparation instructions only.
-It contains no CI deployment workflow and no install, build, test, or start script invokes a
-deployment command. Creating Cloudflare resources, applying remote migrations, configuring
-secrets, and deploying are developer-controlled operations outside the generated workflow.
-
+Backend-first makes server recovery a release requirement. D1 Time Travel is useful but is not the
+only backup plan, and R2 objects need their own recovery/retention procedure. Test restoring both
+metadata and photos before treating the deployment as production-ready.

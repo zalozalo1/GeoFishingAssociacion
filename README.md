@@ -1,8 +1,8 @@
 # GeoFishingAssociacion
 
-An offline-first fishing journal optimized for the shortest path from **Start Fishing** to
-**Log Catch**. The repository contains an Expo mobile app, a portable FastAPI service with
-Cloudflare D1/R2 adapters, and a small Next.js administration dashboard.
+A backend-first fishing journal for recording completed fishing trips, their conditions, places,
+photos, and catch reviews. The repository contains an Expo mobile app, a portable FastAPI service
+with Cloudflare D1/R2 adapters, and a small Next.js administration dashboard.
 
 No deployment has been started or performed. Nothing in the normal setup, test, build, or
 start commands deploys infrastructure or application code.
@@ -11,14 +11,15 @@ start commands deploys infrastructure or application code.
 
 | Project | Stack | Purpose |
 | --- | --- | --- |
-| [`apps/mobile`](apps/mobile) | Expo, React Native, TypeScript, SQLite, SecureStore | Outdoor journal and resilient local-first synchronization |
-| [`apps/api`](apps/api) | Python, FastAPI, SQLite/D1, filesystem/R2 | Authentication, sync, photos, and server-enforced administration |
+| [`apps/mobile`](apps/mobile) | Expo, React Native, TypeScript, TanStack Query, SecureStore | Responsive mobile journal backed directly by the API |
+| [`apps/api`](apps/api) | Python, FastAPI, SQLite/D1, filesystem/R2 | Authentication, journal REST API, photos, and server-enforced administration |
 | [`apps/admin`](apps/admin) | Next.js, React, TypeScript | Pending-registration review and user status management |
 
-See [`docs/architecture.md`](docs/architecture.md) for the trust boundaries and offline
-write path. See [`docs/version-baseline.md`](docs/version-baseline.md) for the stable versions
-verified before implementation. See [`docs/docker.md`](docs/docker.md) for the local Compose
-workflow and the manual single-server deployment option.
+See [`docs/mobile-evaluation.md`](docs/mobile-evaluation.md) for the mobile practice and performance
+review. [`docs/architecture.md`](docs/architecture.md) defines the trust boundaries, remote-state
+model, Cloudflare limits, and cutover decision. [`docs/version-baseline.md`](docs/version-baseline.md)
+records the stable versions verified before implementation, and [`docs/docker.md`](docs/docker.md)
+covers the local Compose workflow and manual single-server deployment option.
 
 ## Requirements
 
@@ -113,11 +114,33 @@ SDK 57's supported dependency matrix. The incompatible forced change is intentio
 Keep Expo patched, rerun `npx expo-doctor` and `npm audit` during upgrades, and review the advisory
 set before publishing a native build.
 
+## Backend-first and Cloudflare Free
+
+Cloudflare D1 is the canonical journal database and R2 stores private photos. The mobile app keeps
+only SecureStore credentials, a non-persisted in-memory query cache, and replaceable image-cache
+artifacts. There is no device database, outbox, background synchronization, or queued mutation:
+an online API acknowledgement is required before the app reports a save, edit, or deletion.
+
+The journal endpoints use capped cursor pagination and indexed, bounded queries suitable for an
+initial D1/R2 free-tier workload. Workers Free's 10 ms CPU budget cannot safely run the existing
+Argon2id profile, so login and registration are fail-closed behind a private SQLite-backed Durable
+Object with its separate CPU allowance; the hash is never weakened. Multipart photo upload and
+authenticated photo content routes similarly fail closed behind UUID-sharded photo-I/O Durable
+Objects so large-payload work never falls back to the top-level invocation. Every remaining ASGI
+request is fail-closed through one private general-runtime Durable Object because ordinary Python
+paths also lack remote proof under 10 ms. Route-aware request limits reject oversized bodies before
+FastAPI parsing, while Worker/object entrypoints require declared framing before invoking the
+current pre-buffering ASGI adapter. The general singleton is appropriate only for the small initial
+workload: Python Workers remain beta, and remote client-framing, concurrency/duration, and shared
+Durable Object quota monitoring are release requirements. The detailed decision is in
+[`docs/architecture.md`](docs/architecture.md).
+
 ## Manual Cloudflare preparation
 
 The API includes a Python Worker entrypoint plus example Wrangler bindings for D1 and R2.
 Resource creation, remote migration, secret configuration, and deployment are intentionally
 not automated. When a developer explicitly chooses to deploy later, follow the checklist in
 `apps/api/README.md`, replace all placeholder identifiers, inspect the migration, and run each
-Cloudflare operation manually. That checklist also requires reviewed rate limits for the
-password and refresh-token endpoints before the API is exposed publicly.
+Cloudflare operation manually. That checklist also requires reviewed edge or gateway rate limits
+for authentication, photo upload/content, and abusive general API traffic, plus measured per-member
+trip and storage quotas, before the API is exposed publicly.

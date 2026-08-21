@@ -4,6 +4,7 @@
 .venv/
 .venv-workers/
 python_modules/
+node_modules/
 __pycache__/
 *.py[cod]
 data/

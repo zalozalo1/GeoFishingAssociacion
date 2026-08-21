@@ -24,11 +24,11 @@ export default function LoginScreen() {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.brand}><Text style={styles.mark}>GFA</Text><Text style={styles.brandName}>GeoFishing</Text></View>
         <Text style={styles.title}>Welcome back</Text>
-        <Text style={styles.subtitle}>Your fishing journal works wherever the water takes you.</Text>
+        <Text style={styles.subtitle}>Sign in to open your fishing journal and saved trips.</Text>
         <View style={styles.form}>
           <Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" keyboardType="email-address" />
           <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" />
-          {error ? <Text style={styles.error}>{error}</Text> : null}
+          {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
           <PrimaryButton title="Sign in" busy={busy} onPress={() => void submit()} disabled={!email.trim() || !password} />
         </View>
         <Text style={styles.footer}>New to the association? <Link href="/(auth)/register" style={styles.link}>Create an account</Link></Text>
@@ -39,7 +39,7 @@ export default function LoginScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 }, safe: { flex: 1, backgroundColor: colors.background },
-  content: { flexGrow: 1, justifyContent: 'center', padding: spacing.lg },
+  content: { width: '100%', maxWidth: 520, alignSelf: 'center', flexGrow: 1, justifyContent: 'center', padding: spacing.lg },
   brand: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: 42 },
   mark: { color: colors.white, backgroundColor: colors.primary, borderRadius: radii.sm, overflow: 'hidden',
     paddingHorizontal: 10, paddingVertical: 8, fontWeight: '900' },

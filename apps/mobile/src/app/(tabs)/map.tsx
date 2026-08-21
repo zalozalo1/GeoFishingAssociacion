@@ -1,17 +1,17 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import { useMemo, useState } from 'react';
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { TripMap } from '@/components/TripMap';
-import { Card, EmptyState, ScreenHeader } from '@/components/ui';
+import { EmptyState, ErrorState, InlineError, LoadingState, ScreenHeader } from '@/components/ui';
 import { colors, radii, spacing } from '@/constants/colors';
-import { listTrips } from '@/data/database';
+import { useTripPointsQuery } from '@/hooks/use-trips';
 import { useAuthStore } from '@/stores/auth-store';
-import type { Trip } from '@/types/models';
+import type { TripPoint } from '@/types/models';
 
-function TripPreview({ trip }: { trip: Trip }) {
+function TripPreview({ trip }: { trip: TripPoint }) {
   return <Pressable
     accessibilityHint="Opens this trip's full details"
     accessibilityLabel={`Open ${trip.spotName} trip`}
@@ -23,7 +23,7 @@ function TripPreview({ trip }: { trip: Trip }) {
     <View style={styles.previewText}>
       <Text numberOfLines={1} style={styles.previewTitle}>{trip.spotName}</Text>
       <Text numberOfLines={1} style={styles.previewMeta}>
-        {new Date(trip.startedAt).toLocaleDateString()} · {trip.catchCount ?? 0} catches · {trip.fishingMode}
+        {new Date(trip.startedAt).toLocaleDateString()} · {trip.catchCount} catches
       </Text>
     </View>
     <Ionicons color={colors.primary} name="chevron-forward" size={23} />
@@ -32,38 +32,30 @@ function TripPreview({ trip }: { trip: Trip }) {
 
 export default function MapScreen() {
   const user = useAuthStore((state) => state.user);
-  const [trips, setTrips] = useState<Trip[]>([]);
+  const tripsQuery = useTripPointsQuery(Boolean(user));
+  const trips = useMemo(() => tripsQuery.data ?? [], [tripsQuery.data]);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    if (!user) return;
-    setError(null);
-    try {
-      const nextTrips = await listTrips(user.id);
-      setTrips(nextTrips);
-      setSelectedTripId((current) => current && nextTrips.some((trip) => trip.id === current) ? current : null);
-    } catch {
-      setError('Saved spots could not be loaded.');
-    } finally {
-      setLoading(false);
-    }
-  }, [user]);
-
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  const activeSelectedTripId = trips.some((trip) => trip.id === selectedTripId) ? selectedTripId : null;
   const selectedTrip = useMemo(
-    () => trips.find((trip) => trip.id === selectedTripId) ?? null,
-    [selectedTripId, trips],
+    () => trips.find((trip) => trip.id === activeSelectedTripId) ?? null,
+    [activeSelectedTripId, trips],
   );
 
   if (!user) return null;
+  if (tripsQuery.isPending) return <SafeAreaView edges={['top']} style={styles.safe}>
+    <LoadingState label="Loading fishing spots" />
+  </SafeAreaView>;
+  if (tripsQuery.isError && !tripsQuery.data) return <SafeAreaView edges={['top']} style={styles.safe}>
+    <ErrorState title="Map unavailable" body={tripsQuery.error.message} onRetry={() => void tripsQuery.refetch()} />
+  </SafeAreaView>;
 
   return <SafeAreaView edges={['top']} style={styles.safe}>
     <FlatList
       contentContainerStyle={styles.content}
       data={trips}
       keyExtractor={(item) => item.id}
+      refreshControl={<RefreshControl refreshing={tripsQuery.isRefetching}
+        onRefresh={() => void tripsQuery.refetch()} tintColor={colors.primary} />}
       ListHeaderComponent={<View>
         <ScreenHeader
           eyebrow="Your fishing waters"
@@ -75,7 +67,7 @@ export default function MapScreen() {
         />
         <TripMap
           onSelectTrip={(trip) => setSelectedTripId(trip.id)}
-          selectedTripId={selectedTripId}
+          selectedTripId={activeSelectedTripId}
           trips={trips}
         />
         {selectedTrip ? <TripPreview trip={selectedTrip} /> : <Text style={styles.mapHint}>
@@ -85,21 +77,18 @@ export default function MapScreen() {
           <Text style={styles.listTitle}>All saved spots</Text>
           <Text style={styles.listSubtitle}>A list is always available below the map</Text>
         </View>
-        {loading ? <ActivityIndicator color={colors.primary} style={styles.loader} /> : null}
-        {error ? <Card style={styles.errorCard}><Text style={styles.errorText}>{error}</Text></Card> : null}
+        {tripsQuery.isError ? <InlineError body={tripsQuery.error.message} onRetry={() => void tripsQuery.refetch()} /> : null}
       </View>}
-      ListEmptyComponent={!loading && !error
-        ? <EmptyState title="No fishing spots yet" body="Add a fishing trip with a location and its pin will appear here." />
-        : null}
+      ListEmptyComponent={<EmptyState title="No fishing spots yet" body="Add a fishing trip with a location and its pin will appear here." />}
       renderItem={({ item, index }) => <Pressable
         accessibilityHint="Selects this pin on the map"
         accessibilityLabel={`${item.spotName}, ${item.catchCount ?? 0} catches`}
         accessibilityRole="button"
         onPress={() => setSelectedTripId(item.id)}
-        style={({ pressed }) => [styles.spotRow, item.id === selectedTripId && styles.selectedRow, pressed && styles.pressed]}
+        style={({ pressed }) => [styles.spotRow, item.id === activeSelectedTripId && styles.selectedRow, pressed && styles.pressed]}
       >
-        <View style={[styles.markerNumber, item.id === selectedTripId && styles.selectedMarkerNumber]}>
-          <Text style={[styles.markerNumberText, item.id === selectedTripId && styles.selectedMarkerNumberText]}>{index + 1}</Text>
+        <View style={[styles.markerNumber, item.id === activeSelectedTripId && styles.selectedMarkerNumber]}>
+          <Text style={[styles.markerNumberText, item.id === activeSelectedTripId && styles.selectedMarkerNumberText]}>{index + 1}</Text>
         </View>
         <View style={styles.spotText}>
           <Text numberOfLines={1} style={styles.spotTitle}>{item.spotName}</Text>
@@ -123,7 +112,7 @@ export default function MapScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.lg, paddingBottom: spacing.xl, flexGrow: 1 },
+  content: { width: '100%', maxWidth: 760, alignSelf: 'center', padding: spacing.lg, paddingBottom: spacing.xl, flexGrow: 1 },
   countBadge: {
     minWidth: 52,
     height: 36,
@@ -169,9 +158,6 @@ const styles = StyleSheet.create({
   listHeading: { marginTop: spacing.lg, marginBottom: spacing.md, gap: 3 },
   listTitle: { color: colors.ink, fontSize: 20, fontWeight: '900' },
   listSubtitle: { color: colors.muted, fontSize: 13 },
-  loader: { marginVertical: spacing.xl },
-  errorCard: { marginBottom: spacing.md, backgroundColor: colors.dangerSoft },
-  errorText: { color: colors.danger, fontWeight: '700' },
   spotRow: {
     minHeight: 76,
     marginBottom: spacing.sm,

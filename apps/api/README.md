@@ -48,7 +48,8 @@ review it whenever the Worker runtime or a core dependency pin changes.
 
 ## Architecture
 
-- `src/geofishing_api/routers`: thin authentication, admin, sync, and photo HTTP endpoints.
+- `src/geofishing_api/routers`: thin authentication, administration, journal, and photo HTTP
+  endpoints.
 - `repositories.py`: SQL persistence shared by SQLite and D1 adapters.
 - `db/sqlite.py`: local async SQLite implementation and migration runner.
 - `db/d1.py`: Cloudflare D1 binding implementation.
@@ -94,7 +95,10 @@ The script only promotes an existing local account; it never accepts or stores a
 - Passwords use Argon2id. Plain-text passwords are never persisted.
 - Login is allowed only for `active` accounts.
 - Access JWTs default to 15 minutes. Refresh JWTs default to 30 days, are rotated on every use,
-  and only their SHA-256 hashes are stored. Reuse revokes the entire refresh-token family.
+  and only their SHA-256 hashes are stored. A direct concurrent/lost-response retry within
+  `APP_REFRESH_ROTATION_GRACE_SECONDS` (10 seconds by default) reconstructs and returns the exact
+  same successor after verifying its stored hash. The grace path cannot recover a logged-out,
+  suspended, or already-rotated successor; invalid or later reuse revokes the entire family.
 - Every protected request loads the current user and checks current status. Admin routes also
   check the server-side role.
 - Allowed V1 transitions are `pending -> active`, `pending -> rejected`, `active -> suspended`,
@@ -109,38 +113,61 @@ Admin API contract:
 - `POST /api/v1/admin/users/{id}/suspend`
 - `POST /api/v1/admin/users/{id}/reactivate`
 
-## Offline sync contract
+## Backend-first journal contract
 
-`POST /api/v1/sync` accepts up to 500 operations plus a pull cursor. Each client must:
+D1 (or local SQLite during development) is authoritative. The mobile client does not save journal
+writes locally or queue mutations for later delivery. It generates stable UUIDs so a retry after an
+ambiguous network failure addresses the same resource, and it sends the last observed version for
+updates and deletes so stale clients receive a conflict instead of overwriting newer data.
 
-1. Generate stable UUIDs for device, operation, and entity records.
-2. Save locally first and keep each operation until the server acknowledges `applied` or
-   `duplicate`.
-3. Increase an entity's integer version on every edit or tombstone.
-4. Retry an operation with the same operation UUID and unchanged body.
-5. Apply returned changes in `change_id` order, store `next_cursor`, and pull again while
-   `has_more` is true.
+Authenticated member routes:
 
-Duplicate operation UUIDs are idempotent only when reused for the same entity type and entity UUID;
-reuse for a different entity returns `conflict`. A write whose version is not newer also returns
-`conflict`. The client should reconcile it with its local record and any available server change;
-an authoritative copy is not guaranteed in that response when the supplied pull cursor has already
-passed the entity's last change. Deletes are tombstones (`deleted_at`), so offline devices can
-observe deletions. Entity UUID ownership and live parent trip/catch ownership are validated. When a
-photo supplies both parents, its catch must belong to that trip. One request processes pushes before
-pulls, enabling immediate convergence for accepted writes.
+- `GET /api/v1/journal/overview`
+- `GET /api/v1/trips?limit=&cursor=`
+- `GET /api/v1/trips/points`
+- `GET /api/v1/trips/{trip_id}`
+- `POST /api/v1/trips`
+- `PUT /api/v1/trips/{trip_id}`
+- `DELETE /api/v1/trips/{trip_id}?version=&photo_count=`
+- `PUT /api/v1/trips/{trip_id}/photos/{photo_id}`
+- `GET /api/v1/photos/{photo_id}/content`
 
-Photo metadata is synchronized as a normal entity and always requires a live `trip_id`; `catch_id`
-is optional, but when present the catch must be live and belong to that trip. Binary content is
-separately retried through `PUT /api/v1/photos/{photo_id}/content`; metadata must exist first.
-Clients cannot select R2 keys: the server generates a user-scoped key. The upload route accepts
-JPEG, PNG, WebP, and HEIC up to `APP_MAX_PHOTO_BYTES`, and `GET .../content` re-checks ownership.
+The trip list uses an opaque cursor and has a server-side page cap. The points endpoint is a compact,
+bounded projection for the map. Every repository query scopes records to the authenticated user.
+An identical trip-create retry is idempotent for the same owner/resource; reusing its UUID with
+different data returns `409` instead of pretending the changed form was saved. Photo `PUT` retries
+are idempotent, updates and deletes use optimistic versions, and server timestamps are canonical.
 
-V1 photo tombstones and replacement uploads do not synchronously delete the previous R2/local
-object. This avoids coupling an idempotent database sync transaction to non-transactional object
-storage, but can leave orphan objects (including an old extension after a format change). Operators
-should add a later scheduled cleanup job that deletes objects not referenced by live `photos` rows;
-until then, bucket lifecycle/retention rules should bound orphan retention.
+Trip deletion also sends the last visible `photo_count`. Its transactional predicate checks both
+the trip version and that aggregate, so a photo added by another device makes a stale destructive
+request fail rather than silently cascading over unseen media.
+
+The multipart photo upload accepts a required `file`, optional `captured_at`, and optional
+`catch_id`. Clients cannot select object keys. A photo UUID is immutable after its first successful
+upload: repeating it for the same trip returns the existing representation without another R2
+write, while an identifier already owned by another trip or user is rejected. Content reads
+re-check ownership. Replacing a photo therefore uses a new UUID, which also gives image caches a
+new URL. A trip can have at most eight completed photos; the database enforces the final slot
+atomically, and confirmed over-limit or concurrent-loser attempts remove their private R2 object.
+An ambiguous database failure preserves its attempt object because an orphan is safer than a
+committed photo row whose content was deleted. Authenticated immutable content uses a one-year
+private cache lifetime to avoid unnecessary R2 reads.
+
+Request bodies are bounded before FastAPI parses JSON or multipart data. Ordinary bodies have a
+64 KiB total limit. The exact once-decoded photo PUT route receives
+`APP_MAX_PHOTO_BYTES + 32 KiB`; the fixed addition is only multipart boundary, header, filename,
+and small form-field allowance, while the endpoint still independently enforces the file-byte cap.
+Malformed or repeated `Content-Length` fails with 400, and a declared or streamed over-limit body
+fails with generic JSON 413. The streaming counter stops requesting chunks as soon as the total
+crosses its limit. Limit responses are non-cacheable, include `nosniff`, and retain allowed-origin
+CORS headers.
+
+Trip deletion removes dependent metadata transactionally, then attempts object deletion. D1 and R2
+cannot share a transaction, so operators must also run a reviewed reconciliation that compares live
+D1 storage keys with R2 objects before deleting confirmed orphans. Do not use object age alone:
+live and orphan objects intentionally share a prefix. The legacy sync tables remain inert for a
+non-destructive pre-release cutover, but the sync
+router, schemas, and repository have been removed and new clients never write those tables.
 
 ## Tests and quality checks
 
@@ -150,8 +177,68 @@ pytest
 ruff check src tests
 ```
 
-Tests cover pending approval, admin authorization/state transitions, rotating refresh-token reuse,
-idempotent sync, cursor pull, and stale-version conflicts.
+Tests cover pending approval, admin authorization/state transitions, concurrent refresh-token grace,
+ownership-scoped journal reads, idempotent creates/uploads, cursor pagination, cascading deletes,
+and stale-version conflicts.
+
+## Cloudflare Free deployment boundary
+
+The journal endpoints use bounded pages and a fixed, small number of D1 operations per request so
+they can fit the Free plan's 50-subrequest ceiling. The old bulk sync endpoint could not provide
+that guarantee and is intentionally absent from the runtime API.
+
+Workers Free allows 10 ms of CPU per top-level HTTP invocation, while secure Argon2id exceeds that
+in a native benchmark. The Worker entry point therefore forwards login and registration to the
+configured private SQLite-backed `PasswordAuthDurableObject`, whose request CPU allowance is
+separate and large enough for the unchanged password profile. Binding/quota errors fail closed with
+503; password work never falls back to the top-level Worker.
+
+Large multipart parsing and private photo content materialization run in the separate SQLite-backed
+`PhotoIoDurableObject`. The entry point forwards only the exact photo PUT and content GET routes,
+after the same single percent-decoding pass used by the ASGI adapter. Instances are sharded by the
+canonical photo UUID, so unrelated images do not serialize while upload and content access for one
+photo converge. Binding/quota/dispatch failures return a generic 503 and never fall back to the
+top-level Worker.
+
+All remaining requests—including health, CORS preflight, validation/error paths, and ordinary
+FastAPI/Pydantic/JWT work—execute in one private SQLite-backed `ApiRuntimeDurableObject`. Those
+Python paths do not yet have remote evidence that they reliably fit the top-level Free-plan 10 ms
+CPU allowance. The entry point therefore performs only bounded request framing/routing and a binding
+fetch; a missing binding, exhausted quota, or dispatch failure returns generic 503 and never falls
+back to top-level ASGI execution. FastAPI is constructed globally following Cloudflare's supported
+Python pattern, so the approved remote upload must also report a compressed script within the Free
+3 MB limit and `startup_time_ms` below the separate 1-second startup limit.
+
+The general runtime singleton is a deliberate low-traffic launch trade-off, not horizontal scaling.
+It has one JavaScript thread; asynchronous requests can interleave at awaits, but CPU-heavy work and
+shared dependencies can still create a common throughput/head-of-line bottleneck during bursts.
+Requests to all three object namespaces share the Free Durable Object request and duration
+allowances. Profile concurrent traffic and active duration remotely; if the association outgrows
+this boundary, adopt a reviewed stable-key shard or a paid/native runtime rather than assuming the
+Free allowance scales per class. Photo correctness remains enforced by D1 uniqueness/atomic write
+predicates and does not assume that asynchronous object requests execute strictly serially.
+
+The locked Python ASGI adapter queues the request stream before application middleware runs. The
+Worker entry point and all three Durable Object boundaries therefore inspect framing first. Current
+JSON/multipart routes require one valid `Content-Length`; normal bodyless routes require none but
+reject a non-null body stream or positive declared length. Missing required framing returns 411,
+invalid framing returns 400, and a declared over-limit/disallowed body returns 413 before
+`asgi.fetch`. JavaScript `Headers` may expose repeated `Content-Length` fields as one comma-combined
+value; that representation is invalid and rejected. The ASGI streamed counter remains defense in
+depth and supplies native-runtime coverage.
+
+The controlled React Native and Next.js clients materialize their JSON/FormData requests and are
+expected to receive generated framing. Confirm that behavior with remote Android, iOS, and admin
+smoke tests before release. A falsely low declared length reaches the ASGI counter only after the
+current Worker adapter has queued the platform-provided stream, so edge HTTP framing enforcement is
+still part of the security boundary; do not describe the application counter as a pre-read Worker
+memory limit for that residual case.
+
+This is a practical zero-cost launch boundary for a small association, subject to the shared Free
+Durable Object quotas and singleton concurrency. Add reviewed edge throttling and verify all three
+dispatch paths, ordinary-request concurrency, and duration remotely before launch. Python Workers
+remain beta, so managed OIDC (keeping D1 `status`/`role`) or Workers Paid remain sensible future
+hardening paths. See `../../docs/architecture.md` for the evaluated trade-off.
 
 ## Manual Cloudflare setup (do not run until you intend to configure Cloudflare)
 
@@ -159,13 +246,20 @@ idempotent sync, cursor pull, and stale-version conflicts.
    `uv sync --group dev`.
 2. Copy `wrangler.toml.example` to `wrangler.toml`.
 3. Manually create D1 and R2 resources, then put their actual identifiers in `wrangler.toml`.
-4. Manually apply every unapplied SQL file in `migrations` to D1 in filename order. For example,
-   after reviewing the target, use
-   `npx wrangler@4.122.0 d1 execute <database-name> --remote --file migrations/0001_initial.sql`,
-    then repeat for `migrations/0002_trip_weather_context.sql`,
-    `migrations/0003_trip_catch_review.sql`, `migrations/0004_trip_weather_metrics.sql`, and
-    `migrations/0005_trip_weather_description.sql`.
-    Existing databases only need the later migrations they have not already applied.
+   Review the singleton `PASSWORD_AUTH`, sharded `PHOTO_IO`, and singleton `API_RUNTIME` Durable
+   Object bindings plus their SQLite-backed class exports; Wrangler creates those private
+   namespaces only when an explicitly approved deployment is run.
+4. Review the target account/database and every SQL file, capture a recoverable D1 backup/Time
+   Travel point, then use Wrangler's migration ledger rather than executing files ad hoc. From
+   `apps/api`, run
+   `npx wrangler@4.122.0 d1 migrations list <database-name> --remote`, inspect the exact pending
+   set, and only then approve
+   `npx wrangler@4.122.0 d1 migrations apply <database-name> --remote`. The configured
+   `d1_migrations` table records successful files and a failed migration is rolled back. Run `list`
+   again and explicitly verify the expected tables, refresh-token `issued_at` column, journal
+   indexes, foreign-key cascades, and a restore before deployment. Migration `0007` is intentionally
+   not rerunnable outside that ledger. If a database predates the ledger, stop and perform an
+   audited schema/data baseline; never mark files applied or replay them by guesswork.
 5. Register the first admin through the deployed API, then manually update that known user's
    `role='admin'` and `status='active'` in D1. Review the email and database target carefully.
 6. Set `APP_JWT_SECRET` with at least 32 cryptographically random characters as a Worker secret.
@@ -173,13 +267,22 @@ idempotent sync, cursor pull, and stale-version conflicts.
 7. Set exact dashboard origins in `APP_ALLOWED_ORIGINS`; wildcard origins are intentionally not
    supported.
 8. Before exposing the API publicly, manually configure reviewed edge or gateway rate limits for
-   `POST /api/v1/auth/login`, `POST /api/v1/auth/register`, and `POST /api/v1/auth/refresh`.
+   `POST /api/v1/auth/login`, `POST /api/v1/auth/register`, `POST /api/v1/auth/refresh`, photo
+   upload/content, and abusive general API traffic. Add measured per-member trip/storage quotas for
+   the initial association and a scheduled expiry-indexed refresh-token pruning procedure before
+   growth can exhaust D1/R2 or their daily allowances.
    Cloudflare Rate Limiting/WAF rules are one deployment option; another host can provide its own
    equivalent. The portable application deliberately does not assume a particular edge vendor.
    Test the rules for shared networks and trusted administrator access, monitor rejected requests,
-   and do not treat CORS as abuse protection.
-9. Verify with `uv run pywrangler dev`. Deploy only after explicit developer approval, using the
-   current manual Cloudflare workflow.
+    and do not treat CORS as abuse protection. Reconcile D1 photo references against R2 before
+    removing confirmed orphan attempts; never delete objects using age alone.
+9. Verify password dispatch, multipart photo PUT/authenticated content GET, and representative
+   ordinary/health/error requests with `uv run pywrangler dev`. Exercise concurrent ordinary calls
+   and inspect CPU, duration, and head-of-line latency. Confirm that Android, iOS, and the admin BFF
+   supply `Content-Length` for body-bearing requests, and exercise 400/411/413 framing failures.
+   During an explicitly approved remote versions upload/deploy, inspect Wrangler's compressed bundle
+   size and `startup_time_ms`; require at most 3 MB and less than 1,000 ms respectively. Deploy only
+   after explicit developer approval, using the current manual Cloudflare workflow.
 
 The Worker reads secrets/config and D1/R2 bindings from `request.scope["env"]` for every request;
 it does not depend on process environment mutation. Production does not run migrations at startup.

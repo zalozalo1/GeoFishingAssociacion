@@ -383,6 +383,10 @@ const MAP_DOCUMENT = `<!doctype html>
 
 const MAP_SOURCE = { baseUrl: 'https://openfreemap.org/', html: MAP_DOCUMENT } as const;
 
+function isMapDocumentNavigation(url: string): boolean {
+  return url === 'about:blank' || url === MAP_SOURCE.baseUrl || url === 'https://openfreemap.org';
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
@@ -526,7 +530,8 @@ export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProp
         setPhase('loading');
       }}
       onMessage={handleMessage}
-      originWhitelist={['*']}
+      onShouldStartLoadWithRequest={(request) => isMapDocumentNavigation(request.url)}
+      originWhitelist={['about:blank', 'https://openfreemap.org']}
       overScrollMode="never"
       renderError={() => <View style={styles.webView} />}
       scrollEnabled={false}

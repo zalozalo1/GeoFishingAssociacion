@@ -1,5 +1,6 @@
 import hmac
 from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, status
@@ -17,7 +18,7 @@ from geofishing_api.schemas import (
     UserResponse,
 )
 from geofishing_api.security import TokenError
-from geofishing_api.time import isoformat, utc_now
+from geofishing_api.time import isoformat, parse_datetime, utc_now
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -27,15 +28,91 @@ def user_response(user: dict) -> UserResponse:
 
 
 async def store_refresh(services, token: str, claims) -> None:
-    now = utc_now()
     await services.refresh_tokens.create({
         "jti": claims.jti,
         "family_id": claims.family_id,
         "user_id": claims.user_id,
         "token_hash": services.security.hash_token(token),
+        "issued_at": claims.issued_at,
         "expires_at": isoformat(datetime.fromtimestamp(claims.expires_at, UTC)),
-        "created_at": isoformat(now),
+        "created_at": isoformat(datetime.fromtimestamp(claims.issued_at, UTC)),
     })
+
+
+def refresh_record_matches(record: dict | None, payload: dict, token_hash: str) -> bool:
+    return bool(
+        record
+        and hmac.compare_digest(str(record["token_hash"]), token_hash)
+        and record["user_id"] == payload["sub"]
+        and record["family_id"] == payload["family"]
+    )
+
+
+async def immediate_grace_successor(
+    services: Any,
+    payload: dict,
+    presented_hash: str,
+    now: datetime,
+) -> str | None:
+    """Return the exact direct successor only during the bounded rotation grace period."""
+    replacement = await services.refresh_tokens.immediate_replacement(payload["jti"])
+    if not replacement:
+        return None
+    if not (
+        hmac.compare_digest(str(replacement["parent_token_hash"]), presented_hash)
+        and replacement["parent_user_id"] == payload["sub"]
+        and replacement["parent_family_id"] == payload["family"]
+        and replacement["user_id"] == payload["sub"]
+        and replacement["family_id"] == payload["family"]
+        and replacement["revoked_at"] is None
+        and replacement["replaced_by"] is None
+    ):
+        return None
+    try:
+        rotated_at = parse_datetime(str(replacement["parent_revoked_at"]))
+    except (TypeError, ValueError):
+        return None
+    elapsed = (now - rotated_at).total_seconds()
+    if not 0 <= elapsed <= services.settings.refresh_rotation_grace_seconds:
+        return None
+    try:
+        token = services.security.reconstruct_refresh_token(replacement)
+        successor_payload = services.security.decode(token, "refresh")
+    except TokenError:
+        return None
+    if not (
+        successor_payload.get("sub") == payload["sub"]
+        and successor_payload.get("family") == payload["family"]
+        and successor_payload.get("jti") == replacement["jti"]
+    ):
+        return None
+    return token
+
+
+async def active_refresh_user(services: Any, payload: dict, now: datetime) -> dict:
+    user = await services.users.get(payload["sub"])
+    if not user or user["status"] != UserStatus.ACTIVE:
+        await services.refresh_tokens.revoke_family(payload["family"], isoformat(now))
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Account is not active")
+    return user
+
+
+async def reject_refresh_reuse(services: Any, family_id: str, now: datetime) -> None:
+    await services.refresh_tokens.revoke_family(family_id, isoformat(now))
+    raise HTTPException(
+        status.HTTP_401_UNAUTHORIZED,
+        "Refresh token reuse or revocation detected",
+    )
+
+
+def token_pair(services: Any, user: dict, refresh_token: str) -> TokenPair:
+    access, expires_in = services.security.create_access_token(user["id"], user["role"])
+    return TokenPair(
+        access_token=access,
+        refresh_token=refresh_token,
+        expires_in=expires_in,
+        user=user_response(user),
+    )
 
 
 @router.post("/register", response_model=RegistrationResponse, status_code=status.HTTP_201_CREATED)
@@ -91,38 +168,59 @@ async def refresh(body: RefreshRequest, services: ServicesDep) -> TokenPair:
         payload = services.security.decode(body.refresh_token, "refresh")
     except TokenError as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from exc
-    record = await services.refresh_tokens.get(payload["jti"])
-    if not record or record["revoked_at"] or not hmac.compare_digest(
-        record["token_hash"], services.security.hash_token(body.refresh_token)
+    if not all(
+        isinstance(payload.get(claim), str) and payload[claim]
+        for claim in ("sub", "jti", "family")
     ):
-        await services.refresh_tokens.revoke_family(payload.get("family", ""), isoformat(utc_now()))
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Refresh token reuse or revocation detected")
-    user = await services.users.get(payload["sub"])
-    if not user or user["status"] != UserStatus.ACTIVE:
-        await services.refresh_tokens.revoke_family(payload["family"], isoformat(utc_now()))
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Account is not active")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid refresh-token claims")
+    now = utc_now()
+    presented_hash = services.security.hash_token(body.refresh_token)
+    record = await services.refresh_tokens.get(payload["jti"])
+    if not refresh_record_matches(record, payload, presented_hash):
+        await reject_refresh_reuse(services, payload["family"], now)
+    if record["revoked_at"]:
+        grace_token = await immediate_grace_successor(
+            services, payload, presented_hash, now
+        )
+        if grace_token:
+            user = await active_refresh_user(services, payload, now)
+            return token_pair(services, user, grace_token)
+        await reject_refresh_reuse(services, payload["family"], now)
+
+    user = await active_refresh_user(services, payload, now)
     new_refresh, claims = services.security.create_refresh_token(user["id"], payload["family"])
-    now = isoformat(utc_now())
+    rotated_at = isoformat(now)
     replacement = {
         "jti": claims.jti, "family_id": claims.family_id, "user_id": user["id"],
         "token_hash": services.security.hash_token(new_refresh),
-        "expires_at": isoformat(datetime.fromtimestamp(claims.expires_at, UTC)), "created_at": now,
+        "issued_at": claims.issued_at,
+        "expires_at": isoformat(datetime.fromtimestamp(claims.expires_at, UTC)),
+        "created_at": isoformat(datetime.fromtimestamp(claims.issued_at, UTC)),
     }
-    if not await services.refresh_tokens.rotate(payload["jti"], replacement, now):
-        await services.refresh_tokens.revoke_family(payload["family"], now)
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Refresh token has already been used")
-    access, expires_in = services.security.create_access_token(user["id"], user["role"])
-    return TokenPair(
-        access_token=access, refresh_token=new_refresh, expires_in=expires_in,
-        user=user_response(user),
+    if await services.refresh_tokens.rotate(payload["jti"], replacement, rotated_at):
+        return token_pair(services, user, new_refresh)
+
+    # Another isolate won the compare-and-swap. Return that exact successor so
+    # every overlapping response writes the same refresh cookie.
+    grace_token = await immediate_grace_successor(
+        services, payload, presented_hash, utc_now()
     )
+    if grace_token:
+        return token_pair(services, user, grace_token)
+    await reject_refresh_reuse(services, payload["family"], utc_now())
 
 
 @router.post("/logout", response_model=MessageResponse)
 async def logout(body: LogoutRequest, services: ServicesDep) -> MessageResponse:
     try:
         payload = services.security.decode(body.refresh_token, "refresh")
-        await services.refresh_tokens.revoke(payload["jti"], isoformat(utc_now()))
+        family_id = payload.get("family")
+        if isinstance(family_id, str) and family_id:
+            # Logout invalidates the current successor too, so an older token cannot
+            # recover it through the rotation grace path.
+            await services.refresh_tokens.revoke_family(family_id, isoformat(utc_now()))
+        else:
+            await services.refresh_tokens.revoke(payload["jti"], isoformat(utc_now()))
     except TokenError:
         pass
     return MessageResponse(message="Logged out")

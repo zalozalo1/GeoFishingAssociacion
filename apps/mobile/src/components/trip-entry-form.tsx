@@ -1,15 +1,18 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useNetInfo } from '@react-native-community/netinfo';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import { randomUUID } from 'expo-crypto';
+import { Image } from 'expo-image';
 import * as Location from 'expo-location';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { BaitPicker } from '@/components/bait-picker';
 import { Field, PrimaryButton } from '@/components/ui';
 import { colors, radii, spacing } from '@/constants/colors';
-import { createFinishedTrip, savePhoto, updateFinishedTrip } from '@/data/database';
-import { persistPhotoDraft, pickPhotoDraft, pickPhotoDraftsFromLibrary, type PhotoDraft } from '@/services/media';
+import { useSaveTripMutation, useUploadTripPhotosMutation } from '@/hooks/use-trips';
+import { MAX_TRIP_PHOTOS, pickPhotoDraft, pickPhotoDraftsFromLibrary, type PhotoDraft } from '@/services/media';
 import { getWeatherSuggestion, type WeatherSuggestion } from '@/services/weather';
 import { useAuthStore } from '@/stores/auth-store';
 import type { FishingMode, Trip } from '@/types/models';
@@ -52,10 +55,10 @@ function SectionTitle({ number, title, body }: { number: string; title: string; 
   </View>;
 }
 
-function DateRow({ label, value, onChange, mode }: { label: string; value: Date; onChange: (date: Date) => void; mode: 'date' | 'time' }) {
+function DateRow({ label, value, onChange, mode, compact }: { label: string; value: Date; onChange: (date: Date) => void; mode: 'date' | 'time'; compact: boolean }) {
   const [visible, setVisible] = useState(false);
   const display = mode === 'date' ? value.toLocaleDateString() : value.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  return <View style={styles.dateWrap}>
+  return <View style={[styles.dateWrap, compact && styles.fullWidth]}>
     <Text style={styles.smallLabel}>{label}</Text>
     <Pressable accessibilityRole="button" onPress={() => setVisible(true)} style={styles.dateButton}>
       <Ionicons name={mode === 'date' ? 'calendar-outline' : 'time-outline'} size={19} color={colors.primaryDark} />
@@ -97,7 +100,15 @@ function WeatherMetric({ icon, value, label }: { icon: keyof typeof Ionicons.gly
 
 export function TripEntryForm({ trip }: { trip?: Trip }) {
   const user = useAuthStore((state) => state.user);
+  const network = useNetInfo();
+  const { fontScale, width } = useWindowDimensions();
+  const compact = width < 380 || fontScale > 1.15;
+  const connectionUnavailable = network.isConnected === false || network.isInternetReachable === false;
+  const saveMutation = useSaveTripMutation();
+  const uploadMutation = useUploadTripPhotosMutation();
   const now = new Date();
+  const [draftTripId] = useState(() => trip?.id ?? randomUUID());
+  const [serverTrip, setServerTrip] = useState<Trip | undefined>(trip);
   const [spot, setSpot] = useState(trip?.spotName ?? '');
   const [fishingMode, setFishingMode] = useState<FishingMode>(trip?.fishingMode ?? 'shore');
   const [participants, setParticipants] = useState(trip?.participants ?? '');
@@ -125,7 +136,10 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
   const [tripPhotos, setTripPhotos] = useState<PhotoDraft[]>([]);
   const [catchRating, setCatchRating] = useState<number | null>(trip?.catchRating ?? null);
   const [catchReview, setCatchReview] = useState(trip?.catchReview ?? '');
-  const [busy, setBusy] = useState(false);
+  const busy = saveMutation.isPending || uploadMutation.isPending;
+  const selectedPhotoCount = (setupPhoto ? 1 : 0) + tripPhotos.length;
+  const existingPhotoCount = serverTrip?.photoCount ?? 0;
+  const totalPhotoCount = existingPhotoCount + selectedPhotoCount;
 
   const invalidateSuggestedWeather = () => {
     setWeather(null); setWeatherAccepted(false); setWeatherSource(null); setWeatherObservedAt(null);
@@ -174,6 +188,10 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
   const addSetupPhoto = (source: 'camera' | 'library') => {
     void (async () => {
       try {
+        if (!setupPhoto && totalPhotoCount >= MAX_TRIP_PHOTOS) {
+          Alert.alert('Photo limit reached', `A trip can have up to ${MAX_TRIP_PHOTOS} photos.`);
+          return;
+        }
         const photo = await pickPhotoDraft(source);
         if (photo) setSetupPhoto(photo);
       } catch (error) {
@@ -194,28 +212,27 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
 
   const addTripPhotos = async () => {
     try {
-      const selected = await pickPhotoDraftsFromLibrary();
-      setTripPhotos((current) => [...current, ...selected.filter((photo) => !current.some((item) => item.uri === photo.uri))]);
+      const remaining = MAX_TRIP_PHOTOS - totalPhotoCount;
+      if (remaining <= 0) {
+        Alert.alert('Photo limit reached', `A trip can have up to ${MAX_TRIP_PHOTOS} photos.`);
+        return;
+      }
+      const selected = await pickPhotoDraftsFromLibrary(remaining);
+      setTripPhotos((current) => {
+        const existingUris = new Set([setupPhoto?.originalUri, ...current.map((item) => item.originalUri)].filter(Boolean));
+        return [...current, ...selected.filter((photo) => !existingUris.has(photo.originalUri))]
+          .slice(0, MAX_TRIP_PHOTOS - existingPhotoCount - (setupPhoto ? 1 : 0));
+      });
     } catch (error) {
       Alert.alert('Could not add images', error instanceof Error ? error.message : 'Try again');
     }
   };
 
-  const persistSelectedPhotos = async (tripId: string) => {
-    const drafts = [setupPhoto, ...tripPhotos].filter((photo): photo is PhotoDraft => photo != null)
-      .filter((photo, index, all) => all.findIndex((item) => item.uri === photo.uri) === index);
-    let failed = 0;
-    for (const draft of drafts) {
-      try {
-        const photo = await persistPhotoDraft(draft, tripId);
-        await savePhoto(user!.id, photo);
-      } catch { failed += 1; }
-    }
-    return failed;
-  };
-
   const submit = async () => {
     if (!user) return;
+    if (connectionUnavailable) {
+      return Alert.alert('Connection required', 'Reconnect to save this trip to your account. Your entries and selected photos will stay in this form.');
+    }
     if (!spot.trim() || !equipment.trim() || !bait.trim() || latitude == null || longitude == null) {
       return Alert.alert('A few details are missing', 'Add a spot, setup, bait, and location to save this trip.');
     }
@@ -227,10 +244,10 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
     if (airTemperature && !Number.isFinite(airTemperatureValue)) return Alert.alert('Check the air temperature', 'Enter a number in °C, for example 18.');
     const windSpeedValue = windSpeed ? Number(windSpeed) : null;
     if (windSpeed && !Number.isFinite(windSpeedValue)) return Alert.alert('Check the wind speed', 'Enter a number in km/h, for example 12.');
-    setBusy(true);
     try {
       const common = {
         spotName: spot, fishingMode, participants, targetSpecies, equipment, bait,
+        currentBait: trip && bait === trip.initialBait ? trip.currentBait : bait,
         waterTemperature: waterTemperatureValue,
         airTemperatureC: airTemperatureValue,
         windSpeedKph: windSpeedValue,
@@ -244,34 +261,67 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
         catchReview: catchReview.trim() || null,
       };
       const input = { ...common, startedAt: startedAt.toISOString(), endedAt: endedAt.toISOString() };
-      const savedTrip = trip
-        ? await updateFinishedTrip(trip.id, user.id, input)
-        : await createFinishedTrip(user.id, input);
-      const failedPhotos = await persistSelectedPhotos(savedTrip.id);
+      const savedTrip = await saveMutation.mutateAsync({ id: draftTripId, version: serverTrip?.version, input });
+      setServerTrip(savedTrip);
+
+      const drafts = [setupPhoto, ...tripPhotos]
+        .filter((photo): photo is PhotoDraft => photo != null)
+        .filter((photo, index, all) => all.findIndex((item) => item.id === photo.id) === index);
+      if (drafts.length) {
+        const result = await uploadMutation.mutateAsync({ tripId: savedTrip.id, drafts });
+        const uploaded = new Set(result.uploadedIds);
+        if (uploaded.size) {
+          setServerTrip((current) => current ? {
+            ...current,
+            photoCount: Math.min(MAX_TRIP_PHOTOS, (current.photoCount ?? 0) + uploaded.size),
+          } : current);
+        }
+        if (setupPhoto && uploaded.has(setupPhoto.id)) setSetupPhoto(null);
+        setTripPhotos((current) => current.filter((photo) => !uploaded.has(photo.id)));
+        if (result.failures.length) {
+          const transportFailures = result.failures.filter((failure) => failure.status === 0);
+          const serverFailures = result.failures.filter((failure) => failure.status != null && failure.status >= 500);
+          const permanentFailures = result.failures.filter((failure) => !failure.retryable);
+          const guidance: string[] = [];
+          if (permanentFailures.length) {
+            const messages = [...new Set(permanentFailures.map((failure) => failure.message))].slice(0, 2).join(' ');
+            guidance.push(`${permanentFailures.length} could not be accepted: ${messages} Remove the affected selection or refresh the trip and review its current photos.`);
+          }
+          if (transportFailures.length) {
+            guidance.push(`${transportFailures.length} upload${transportFailures.length === 1 ? '' : 's'} lost the connection. Reconnect and tap Save again.`);
+          }
+          if (serverFailures.length) {
+            guidance.push(`${serverFailures.length} upload${serverFailures.length === 1 ? '' : 's'} hit a temporary server problem. Tap Save again shortly.`);
+          }
+          Alert.alert(
+            'Trip saved; some photos need attention',
+            `${guidance.join('\n\n')} Unuploaded photos remain selected in this form.`,
+          );
+          return;
+        }
+      }
       if (trip) router.back();
       else router.replace(`/trip/${savedTrip.id}`);
-      if (failedPhotos) Alert.alert('Trip saved', `${failedPhotos} photo${failedPhotos === 1 ? '' : 's'} could not be added. You can add them again from the trip.`);
     } catch (error) { Alert.alert('Could not save trip', error instanceof Error ? error.message : 'Try again'); }
-    finally { setBusy(false); }
   };
 
   if (!user) return null;
   return <View style={styles.form}>
     <SectionTitle number="1" title="When did you fish?" body="Choose the start and finish time for this trip." />
-    <View style={styles.dateGrid}>
-      <DateRow label="Start date" value={startedAt} onChange={(date) => { setStartedAt(new Date(date.getFullYear(), date.getMonth(), date.getDate(), startedAt.getHours(), startedAt.getMinutes())); invalidateSuggestedWeather(); }} mode="date" />
-      <DateRow label="Start time" value={startedAt} onChange={(date) => { setStartedAt(new Date(startedAt.getFullYear(), startedAt.getMonth(), startedAt.getDate(), date.getHours(), date.getMinutes())); invalidateSuggestedWeather(); }} mode="time" />
-      <DateRow label="End date" value={endedAt} onChange={(date) => setEndedAt(new Date(date.getFullYear(), date.getMonth(), date.getDate(), endedAt.getHours(), endedAt.getMinutes()))} mode="date" />
-      <DateRow label="End time" value={endedAt} onChange={(date) => setEndedAt(new Date(endedAt.getFullYear(), endedAt.getMonth(), endedAt.getDate(), date.getHours(), date.getMinutes()))} mode="time" />
+    <View style={[styles.dateGrid, compact && styles.stackGrid]}>
+      <DateRow compact={compact} label="Start date" value={startedAt} onChange={(date) => { setStartedAt(new Date(date.getFullYear(), date.getMonth(), date.getDate(), startedAt.getHours(), startedAt.getMinutes())); invalidateSuggestedWeather(); }} mode="date" />
+      <DateRow compact={compact} label="Start time" value={startedAt} onChange={(date) => { setStartedAt(new Date(startedAt.getFullYear(), startedAt.getMonth(), startedAt.getDate(), date.getHours(), date.getMinutes())); invalidateSuggestedWeather(); }} mode="time" />
+      <DateRow compact={compact} label="End date" value={endedAt} onChange={(date) => setEndedAt(new Date(date.getFullYear(), date.getMonth(), date.getDate(), endedAt.getHours(), endedAt.getMinutes()))} mode="date" />
+      <DateRow compact={compact} label="End time" value={endedAt} onChange={(date) => setEndedAt(new Date(endedAt.getFullYear(), endedAt.getMonth(), endedAt.getDate(), date.getHours(), date.getMinutes()))} mode="time" />
     </View>
 
     <SectionTitle number="2" title="Where did you fish?" body="Use GPS or tap the map to drop the pin exactly where you want it." />
     <Field label="Fishing spot" value={spot} onChangeText={setSpot} placeholder="Lake, river, or secret spot" />
     <LocationPickerMap latitude={latitude} longitude={longitude} onLocationChange={setCoordinates} height={230} />
     <PrimaryButton title="Use my current location" variant="secondary" onPress={() => void locate()} />
-    <View style={styles.coordinateRow}>
-      <Field label="Latitude" value={latitude == null ? '' : String(latitude)} onChangeText={(value) => { const n = Number(value); setLatitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" style={styles.coordinateField} />
-      <Field label="Longitude" value={longitude == null ? '' : String(longitude)} onChangeText={(value) => { const n = Number(value); setLongitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" style={styles.coordinateField} />
+    <View style={[styles.coordinateRow, compact && styles.stackGrid]}>
+      <Field label="Latitude" value={latitude == null ? '' : String(latitude)} onChangeText={(value) => { const n = Number(value); setLatitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" containerStyle={[styles.coordinateField, compact && styles.fullWidth]} />
+      <Field label="Longitude" value={longitude == null ? '' : String(longitude)} onChangeText={(value) => { const n = Number(value); setLongitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" containerStyle={[styles.coordinateField, compact && styles.fullWidth]} />
     </View>
 
     <SectionTitle number="3" title="How did you fish?" />
@@ -295,7 +345,7 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
         <View style={styles.weatherFieldCopy}><Text style={styles.weatherFieldTitle}>Weather</Text><Text style={styles.weatherFieldBody}>Tap the closest match or describe it in your own words.</Text></View>
       </View>
       <View accessibilityRole="radiogroup" accessibilityLabel="Weather" style={styles.weatherPresets}>
-        {WEATHER_PRESETS.map((preset) => <Pressable key={preset.value} accessibilityRole="radio" accessibilityState={{ selected: weatherSummary === preset.value }} onPress={() => setManualWeather(preset.value)} style={[styles.weatherPreset, weatherSummary === preset.value && styles.weatherPresetSelected]}>
+        {WEATHER_PRESETS.map((preset) => <Pressable key={preset.value} accessibilityRole="radio" accessibilityState={{ selected: weatherSummary === preset.value }} onPress={() => setManualWeather(preset.value)} style={[styles.weatherPreset, compact && styles.weatherPresetCompact, weatherSummary === preset.value && styles.weatherPresetSelected]}>
           <Ionicons name={preset.icon} size={25} color={weatherSummary === preset.value ? colors.primaryDark : colors.muted} />
           <Text numberOfLines={2} style={[styles.weatherPresetText, weatherSummary === preset.value && styles.weatherPresetTextSelected]}>{preset.value}</Text>
         </Pressable>)}
@@ -319,11 +369,11 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
         <WeatherMetric icon="speedometer-outline" value={`${Math.round(weather.airPressureHpa)}`} label="hPa" />
       </View>
     </View> : null}
-    <View style={styles.conditionGrid}>
-      <Field containerStyle={styles.conditionField} label="Air temperature °C" value={airTemperature} onChangeText={setAirTemperature} keyboardType="decimal-pad" placeholder="e.g. 18" />
-      <Field containerStyle={styles.conditionField} label="Wind speed km/h" value={windSpeed} onChangeText={setWindSpeed} keyboardType="decimal-pad" placeholder="e.g. 12" />
-      <Field containerStyle={styles.conditionField} label="Pressure hPa" value={pressure} onChangeText={setPressure} keyboardType="decimal-pad" placeholder="e.g. 1013" />
-      <Field containerStyle={styles.conditionField} label="Water temperature °C" value={waterTemperature} onChangeText={setWaterTemperature} keyboardType="decimal-pad" placeholder="Optional" />
+    <View style={[styles.conditionGrid, compact && styles.stackGrid]}>
+      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label="Air temperature °C" value={airTemperature} onChangeText={setAirTemperature} keyboardType="decimal-pad" placeholder="e.g. 18" />
+      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label="Wind speed km/h" value={windSpeed} onChangeText={setWindSpeed} keyboardType="decimal-pad" placeholder="e.g. 12" />
+      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label="Pressure hPa" value={pressure} onChangeText={setPressure} keyboardType="decimal-pad" placeholder="e.g. 1013" />
+      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label="Water temperature °C" value={waterTemperature} onChangeText={setWaterTemperature} keyboardType="decimal-pad" placeholder="Optional" />
     </View>
     <Field label="Weather description (optional)" value={weatherDescription} onChangeText={setWeatherDescription} maxLength={1000} placeholder="Anything unusual—sudden wind, fog, changing conditions…" multiline />
 
@@ -342,7 +392,7 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
       <StarRating value={catchRating} onChange={setCatchRating} />
       <Field label="Description" value={catchReview} onChangeText={setCatchReview} maxLength={2000} placeholder="What made the catching good, difficult, or memorable?" multiline />
 
-      <View style={styles.tripPhotosHead}><View style={styles.tripPhotosCopy}><Text style={styles.tripPhotosTitle}>Trip images</Text><Text style={styles.tripPhotosBody}>Upload all the photos you want to keep with this trip.</Text></View>{tripPhotos.length ? <Text style={styles.photoCount}>{tripPhotos.length}</Text> : null}</View>
+      <View style={styles.tripPhotosHead}><View style={styles.tripPhotosCopy}><Text style={styles.tripPhotosTitle}>Trip images</Text><Text style={styles.tripPhotosBody}>Choose up to {MAX_TRIP_PHOTOS} photos to keep with this trip.</Text></View>{totalPhotoCount ? <Text style={styles.photoCount}>{totalPhotoCount}/{MAX_TRIP_PHOTOS}</Text> : null}</View>
       <Pressable accessibilityRole="button" accessibilityLabel="Add images from photo library" onPress={() => void addTripPhotos()} style={({ pressed }) => [styles.addImagesButton, pressed && styles.pressed]}>
         <Ionicons name="images-outline" size={24} color={colors.primaryDark} /><Text style={styles.addImagesText}>Add images</Text>
       </Pressable>
@@ -354,8 +404,8 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
       </ScrollView> : null}
     </>
 
-    <PrimaryButton title={trip ? 'Save changes' : 'Save fishing trip'} busy={busy} onPress={() => void submit()} />
-    <Text style={styles.offlineNote}><Ionicons name="cloud-offline-outline" size={14} /> Your trip saves on this phone first, even without reception.</Text>
+    <PrimaryButton title={trip ? 'Save changes' : 'Save fishing trip'} busy={busy} disabled={connectionUnavailable} onPress={() => void submit()} />
+    {connectionUnavailable ? <Text accessibilityRole="alert" style={styles.connectionNote}><Ionicons name="cloud-offline-outline" size={14} /> Reconnect to save this trip to your account. This form stays open.</Text> : null}
   </View>;
 }
 
@@ -378,8 +428,9 @@ const styles = StyleSheet.create({
   cloudSymbol: { position: 'absolute', right: 1, bottom: 0 },
   weatherFieldCopy: { flex: 1 }, weatherFieldTitle: { color: colors.ink, fontSize: 18, fontWeight: '900' },
   weatherFieldBody: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 2 },
-  weatherPresets: { flexDirection: 'row', gap: 7, marginBottom: spacing.md },
-  weatherPreset: { flex: 1, minHeight: 74, paddingHorizontal: 4, paddingVertical: 8, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  weatherPresets: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: spacing.md },
+  weatherPreset: { flexGrow: 1, flexBasis: '21%', minHeight: 74, paddingHorizontal: 4, paddingVertical: 8, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  weatherPresetCompact: { flexBasis: '46%' },
   weatherPresetSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
   weatherPresetText: { color: colors.inkSoft, fontSize: 11, lineHeight: 13, fontWeight: '700', textAlign: 'center' }, weatherPresetTextSelected: { color: colors.primaryDark },
   selectedWeather: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border, marginBottom: spacing.sm },
@@ -400,7 +451,7 @@ const styles = StyleSheet.create({
   conditionGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }, conditionField: { width: '48%' },
   moreButton: { minHeight: 52, borderRadius: radii.md, backgroundColor: colors.sand, paddingHorizontal: spacing.md,
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, moreText: { color: colors.primaryDark, fontWeight: '800' },
-  moreFields: { paddingTop: spacing.sm }, offlineNote: { color: colors.muted, textAlign: 'center', fontSize: 12, lineHeight: 18, marginBottom: spacing.lg },
+  moreFields: { paddingTop: spacing.sm }, connectionNote: { color: colors.muted, textAlign: 'center', fontSize: 12, lineHeight: 18, marginBottom: spacing.lg },
   dateGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
   dateWrap: { width: '48%', flexGrow: 1, gap: spacing.xs }, smallLabel: { color: colors.ink, fontSize: 13, fontWeight: '700' },
   dateButton: { minHeight: 52, borderRadius: radii.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,
@@ -415,8 +466,10 @@ const styles = StyleSheet.create({
   stars: { flexDirection: 'row', justifyContent: 'center' }, starButton: { width: 49, height: 49, alignItems: 'center', justifyContent: 'center' }, ratingLabel: { color: colors.muted, fontSize: 12, fontWeight: '700', marginTop: 2 },
   pressed: { opacity: 0.75 }, tripPhotosHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm }, tripPhotosCopy: { flex: 1 },
   tripPhotosTitle: { color: colors.ink, fontSize: 18, fontWeight: '900' }, tripPhotosBody: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 2 },
-  photoCount: { minWidth: 30, height: 30, borderRadius: 15, color: colors.white, backgroundColor: colors.primary, textAlign: 'center', textAlignVertical: 'center', fontWeight: '900' },
+  photoCount: { minWidth: 42, height: 30, paddingHorizontal: 6, borderRadius: 15, color: colors.white, backgroundColor: colors.primary, textAlign: 'center', textAlignVertical: 'center', fontWeight: '900' },
   addImagesButton: { minHeight: 56, borderRadius: radii.md, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.primary, backgroundColor: colors.primarySoft,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.sm, marginBottom: spacing.sm }, addImagesText: { color: colors.primaryDark, fontSize: 16, fontWeight: '900' },
   photoStrip: { gap: spacing.sm, paddingVertical: spacing.xs, paddingRight: spacing.lg, marginBottom: spacing.md }, galleryPreview: { width: 132, height: 132, borderRadius: radii.md, overflow: 'hidden', backgroundColor: colors.water }, galleryImage: { width: '100%', height: '100%' },
+  stackGrid: { flexDirection: 'column' },
+  fullWidth: { width: '100%' },
 });

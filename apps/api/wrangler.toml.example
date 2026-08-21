@@ -9,14 +9,42 @@ compatibility_flags = ["python_workers"]
 binding = "DB"
 database_name = "geofishing"
 database_id = "REPLACE_MANUALLY"
+migrations_dir = "migrations"
+migrations_table = "d1_migrations"
 
 [[r2_buckets]]
 binding = "PHOTO_BUCKET"
 bucket_name = "geofishing-photos"
 
+[[durable_objects.bindings]]
+name = "PASSWORD_AUTH"
+class_name = "PasswordAuthDurableObject"
+
+[[durable_objects.bindings]]
+name = "PHOTO_IO"
+class_name = "PhotoIoDurableObject"
+
+[[durable_objects.bindings]]
+name = "API_RUNTIME"
+class_name = "ApiRuntimeDurableObject"
+
+[exports.PasswordAuthDurableObject]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.PhotoIoDurableObject]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.ApiRuntimeDurableObject]
+type = "durable-object"
+storage = "sqlite"
+
 [vars]
 APP_ENV = "production"
 APP_JWT_ISSUER = "geofishing-api"
 APP_JWT_AUDIENCE = "geofishing-clients"
+# Keep this short: it only coalesces concurrent/lost refresh responses.
+APP_REFRESH_ROTATION_GRACE_SECONDS = "10"
 APP_ALLOWED_ORIGINS = "[\"https://admin.example.com\"]"
 # Set APP_JWT_SECRET as a Worker secret, never here.

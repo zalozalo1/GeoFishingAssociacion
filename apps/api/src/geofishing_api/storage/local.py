@@ -4,6 +4,16 @@ from pathlib import Path
 from geofishing_api.storage.base import StoredObject
 
 
+def _comparison_path(path: Path) -> Path:
+    """Normalize Windows extended-path spelling without changing the path used for I/O."""
+    value = str(path)
+    if value.startswith("\\\\?\\UNC\\"):
+        value = "\\\\" + value[8:]
+    elif value.startswith("\\\\?\\"):
+        value = value[4:]
+    return Path(value)
+
+
 class LocalPhotoStorage:
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
@@ -11,7 +21,9 @@ class LocalPhotoStorage:
 
     def _path(self, key: str) -> Path:
         candidate = (self.root / key).resolve()
-        if self.root not in candidate.parents:
+        root_for_comparison = _comparison_path(self.root)
+        candidate_for_comparison = _comparison_path(candidate)
+        if root_for_comparison not in candidate_for_comparison.parents:
             raise ValueError("Invalid storage key")
         return candidate
 
@@ -40,3 +52,6 @@ class LocalPhotoStorage:
         if type_path.is_file():
             await asyncio.to_thread(type_path.unlink)
 
+    async def delete_many(self, keys: list[str]) -> None:
+        for key in keys:
+            await self.delete(key)

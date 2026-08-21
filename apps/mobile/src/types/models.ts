@@ -38,13 +38,22 @@ export interface Trip {
   endedAt: string;
   updatedAt: string;
   version: number;
-  catchCount?: number;
-  biteCount?: number;
+  catchCount: number;
+  biteCount: number;
+  photoCount: number;
 }
 
 export interface TripFeedItem extends Trip {
-  coverPhotoUri: string | null;
-  photoCount: number;
+  coverPhotoId: string | null;
+}
+
+export interface TripPoint {
+  id: string;
+  spotName: string;
+  latitude: number;
+  longitude: number;
+  startedAt: string;
+  catchCount: number;
 }
 
 export interface DeleteTripResult {
@@ -64,22 +73,22 @@ export interface CatchRecord {
   equipment: string;
   latitude: number;
   longitude: number;
-  photoId: string | null;
   occurredAt: string;
   updatedAt: string;
   version: number;
 }
 
-export type TripEventType = 'bite' | 'bait_change' | 'note' | 'photo';
+export type TripEventType = 'bite' | 'bait_change' | 'note';
 
 export interface TripEvent {
   id: string;
   tripId: string;
   type: TripEventType;
   value: string;
-  latitude: number;
-  longitude: number;
+  latitude: number | null;
+  longitude: number | null;
   occurredAt: string;
+  updatedAt: string;
   version: number;
 }
 
@@ -87,12 +96,10 @@ export interface PhotoRecord {
   id: string;
   tripId: string;
   catchId: string | null;
-  localUri: string;
-  mimeType: string;
-  byteSize: number | null;
-  remoteKey: string | null;
-  uploadStatus: 'pending' | 'uploaded';
-  createdAt: string;
+  contentType: string;
+  byteSize: number;
+  capturedAt: string;
+  updatedAt: string;
   version: number;
 }
 
@@ -110,6 +117,7 @@ export interface TripInput {
   targetSpecies: string;
   equipment: string;
   bait: string;
+  currentBait: string;
   waterTemperature?: number | null;
   airTemperatureC?: number | null;
   windSpeedKph?: number | null;
@@ -128,12 +136,4 @@ export interface TripInput {
 export interface FinishedTripInput extends TripInput {
   startedAt: string;
   endedAt: string;
-}
-
-export interface AddCatchInput {
-  species: string;
-  weight?: number | null;
-  length?: number | null;
-  photoUri?: string | null;
-  photoMimeType?: string | null;
 }

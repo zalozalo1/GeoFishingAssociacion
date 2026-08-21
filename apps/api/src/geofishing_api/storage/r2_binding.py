@@ -33,3 +33,17 @@ class R2BindingPhotoStorage:
 
     async def delete(self, key: str) -> None:
         await self.binding.delete(key)
+
+    async def delete_many(self, keys: list[str]) -> None:
+        for start in range(0, len(keys), 1000):
+            chunk = keys[start : start + 1000]
+            if not chunk:
+                continue
+            value: Any = chunk
+            try:
+                from pyodide.ffi import to_js
+
+                value = to_js(chunk)
+            except ImportError:  # pragma: no cover - only the Worker imports pyodide
+                pass
+            await self.binding.delete(value)

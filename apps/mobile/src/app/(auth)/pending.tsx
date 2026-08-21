@@ -19,7 +19,7 @@ export default function PendingScreen() {
       : <PrimaryButton title="Back to sign in" variant="secondary" busy={busy} onPress={async () => { await logout(); router.replace('/(auth)/login'); }} />}
   </View></SafeAreaView>;
 }
-const styles = StyleSheet.create({ safe: { flex: 1, backgroundColor: colors.background }, content: { flex: 1, justifyContent: 'center', padding: spacing.lg, gap: spacing.md },
+const styles = StyleSheet.create({ safe: { flex: 1, backgroundColor: colors.background }, content: { width: '100%', maxWidth: 520, alignSelf: 'center', flex: 1, justifyContent: 'center', padding: spacing.lg, gap: spacing.md },
   icon: { width: 76, height: 76, borderRadius: radii.pill, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', marginBottom: spacing.md },
   iconText: { color: colors.primary, fontSize: 36, fontWeight: '900' }, title: { color: colors.ink, fontSize: 31, fontWeight: '900' },
   body: { color: colors.muted, fontSize: 17, lineHeight: 25, marginBottom: spacing.sm }, email: { color: colors.ink, fontWeight: '700', marginBottom: spacing.lg },

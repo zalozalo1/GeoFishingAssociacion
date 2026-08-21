@@ -19,8 +19,10 @@ entities require a paid subscription. Confirm that the association fits the curr
 - A named Docker volume containing SQLite and, by default, local photo files.
 - In the production file only, Caddy 2.11.4 for automatic HTTPS on two hostnames.
 
-Keep the API and admin at one replica in V1. SQLite is a single-host database, and the admin's
-refresh-token request coordinator is process-local. Do not use `--scale` with either service.
+Keep the API at one replica while it uses SQLite; do not use `--scale api`. The admin's local
+refresh coordinator is process-local, while FastAPI's bounded idempotency window protects normal
+cross-process overlap. This small deployment still defaults to one admin replica and should be load
+tested before scaling it.
 
 The containerized API does **not** use Cloudflare D1. D1 is available through the Python Worker
 entry point because it is a Worker binding. A container can use SQLite with local photos, or
@@ -213,6 +215,6 @@ until the restored installation is verified.
 - A production API refuses a short or unchanged development JWT secret.
 - If Caddy cannot obtain a certificate, check DNS, ports 80/443, and its logs before changing the
   application containers.
-- If the phone cannot synchronize, confirm it uses the public HTTPS API hostname, not `api`,
+- If the phone cannot reach the journal, confirm it uses the public HTTPS API hostname, not `api`,
   `localhost`, or a private Docker address.
 - Never use `docker compose down -v` as a troubleshooting step on a server with real data.

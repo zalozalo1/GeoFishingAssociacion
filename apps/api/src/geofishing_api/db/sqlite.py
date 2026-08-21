@@ -72,8 +72,11 @@ class SQLiteDatabase:
             await connection.execute("BEGIN IMMEDIATE")
             for sql, params in statements:
                 cursor = await connection.execute(sql, params)
+                rows = []
+                if cursor.description is not None:
+                    rows = [dict(row) for row in await cursor.fetchall()]
                 results.append(
-                    QueryResult(max(cursor.rowcount, 0), cursor.lastrowid)
+                    QueryResult(max(cursor.rowcount, 0), cursor.lastrowid, rows)
                 )
             await connection.commit()
             return results
@@ -82,4 +85,3 @@ class SQLiteDatabase:
             raise
         finally:
             await connection.close()
-

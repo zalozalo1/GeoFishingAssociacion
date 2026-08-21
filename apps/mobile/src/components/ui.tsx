@@ -43,14 +43,16 @@ export function Field({ label, error, containerStyle, ...props }: ComponentProps
 }) {
   return <View style={[styles.fieldWrap, containerStyle]}>
     <Text style={styles.label}>{label}</Text>
-    <TextInput placeholderTextColor={colors.muted} {...props} style={[styles.input, props.multiline && styles.multiline, props.style]} />
-    {error ? <Text style={styles.error}>{error}</Text> : null}
+    <TextInput accessibilityLabel={props.accessibilityLabel ?? label} aria-invalid={Boolean(error)}
+      placeholderTextColor={colors.muted} {...props} style={[styles.input, props.multiline && styles.multiline, props.style]} />
+    {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
   </View>;
 }
 
 export function PrimaryButton({ title, busy, variant = 'primary', ...props }:
   ComponentProps<typeof Pressable> & { title: string; busy?: boolean; variant?: 'primary' | 'secondary' | 'danger' }) {
   return <Pressable accessibilityRole="button" {...props} disabled={props.disabled || busy}
+    accessibilityState={{ ...props.accessibilityState, busy: Boolean(busy), disabled: Boolean(props.disabled || busy) }}
     style={(state) => [styles.button, styles[`${variant}Button`], state.pressed && styles.pressed,
       (props.disabled || busy) && styles.disabled, typeof props.style === 'function' ? props.style(state) : props.style]}>
     {busy ? <ActivityIndicator color={variant === 'secondary' ? colors.primary : colors.white} />
@@ -60,6 +62,35 @@ export function PrimaryButton({ title, busy, variant = 'primary', ...props }:
 
 export function EmptyState({ title, body }: { title: string; body: string }) {
   return <View style={styles.empty}><Text style={styles.emptyTitle}>{title}</Text><Text style={styles.body}>{body}</Text></View>;
+}
+
+export function LoadingState({ label = 'Loading' }: { label?: string }) {
+  return <View accessibilityLabel={label} accessibilityRole="progressbar" style={styles.empty}>
+    <ActivityIndicator color={colors.primary} size="large" />
+    <Text style={styles.body}>{label}</Text>
+  </View>;
+}
+
+export function ErrorState({ title = 'Could not load', body, onRetry }: {
+  title?: string;
+  body: string;
+  onRetry: () => void;
+}) {
+  return <View style={styles.empty}>
+    <Text accessibilityLiveRegion="polite" style={styles.emptyTitle}>{title}</Text>
+    <Text style={styles.body}>{body}</Text>
+    <PrimaryButton title="Try again" variant="secondary" onPress={onRetry} style={styles.retryButton} />
+  </View>;
+}
+
+export function InlineError({ body, onRetry }: { body: string; onRetry: () => void }) {
+  return <View accessibilityRole="alert" style={styles.inlineError}>
+    <View style={styles.inlineErrorCopy}>
+      <Text style={styles.inlineErrorTitle}>Could not refresh</Text>
+      <Text style={styles.inlineErrorBody}>{body}</Text>
+    </View>
+    <PrimaryButton title="Retry" variant="secondary" onPress={onRetry} style={styles.inlineRetry} />
+  </View>;
 }
 
 const styles = StyleSheet.create({
@@ -86,6 +117,11 @@ const styles = StyleSheet.create({
   empty: { paddingVertical: 48, alignItems: 'center', gap: spacing.sm },
   emptyTitle: { color: colors.ink, fontSize: 20, fontWeight: '800' },
   body: { color: colors.muted, fontSize: 15, lineHeight: 22, textAlign: 'center' },
+  retryButton: { alignSelf: 'stretch', minWidth: 180, marginTop: spacing.sm },
+  inlineError: { borderRadius: radii.md, borderWidth: 1, borderColor: colors.danger, backgroundColor: colors.dangerSoft,
+    padding: spacing.sm, gap: spacing.sm, marginBottom: spacing.md },
+  inlineErrorCopy: { gap: 2 }, inlineErrorTitle: { color: colors.danger, fontWeight: '900' },
+  inlineErrorBody: { color: colors.inkSoft, fontSize: 12, lineHeight: 17 }, inlineRetry: { alignSelf: 'flex-start', minWidth: 104 },
   avatar: { backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: colors.white },
   avatarText: { color: colors.white, fontWeight: '900' },
   iconButton: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },

@@ -148,7 +148,7 @@ async function fetchJson(url: string): Promise<CurrentWeatherResponse | HourlyWe
     if (controller.signal.aborted) {
       throw new WeatherServiceError('timeout', 'The weather lookup took too long. You can still save the trip.');
     }
-    throw new WeatherServiceError('network', 'Weather could not be reached. You can still save the trip offline.');
+    throw new WeatherServiceError('network', 'Weather could not be reached. You can still enter conditions manually.');
   } finally {
     clearTimeout(timeout);
   }

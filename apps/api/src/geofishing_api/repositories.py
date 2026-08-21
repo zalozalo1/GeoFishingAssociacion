@@ -1,17 +1,85 @@
 import json
-from datetime import datetime
 from typing import Any
 
 from geofishing_api.db.base import Database
-from geofishing_api.enums import EntityType, UserStatus
-from geofishing_api.schemas.sync import (
-    CatchPayload,
-    EntityPayload,
-    EventPayload,
-    PhotoPayload,
-    TripPayload,
-)
-from geofishing_api.time import isoformat
+from geofishing_api.enums import UserStatus
+from geofishing_api.schemas.journal import TripCreateRequest, TripUpdateRequest
+from geofishing_api.time import isoformat, utc_now
+
+MAX_PHOTOS_PER_TRIP = 8
+
+TRIP_SELECT = """
+SELECT
+    t.id,t.user_id,t.spot_name,t.fishing_mode,t.latitude,t.longitude,
+    t.participants_json,t.target_species_json,t.equipment,t.initial_bait,t.current_bait,
+    t.water_temperature,t.air_temperature_c,t.wind_speed_kph,t.air_pressure_hpa,
+    t.weather_summary,t.weather_description,t.weather_source,t.weather_observed_at,
+    t.catch_rating,t.catch_review,t.notes,t.started_at,t.finished_at,t.version,t.updated_at,
+    (SELECT COUNT(*) FROM catches c
+        WHERE c.trip_id=t.id AND c.user_id=t.user_id AND c.deleted_at IS NULL) AS catch_count,
+    (SELECT COUNT(*) FROM trip_events e
+        WHERE e.trip_id=t.id AND e.user_id=t.user_id AND e.deleted_at IS NULL
+          AND e.event_type='bite') AS bite_count,
+    (SELECT COUNT(*) FROM photos p
+        WHERE p.trip_id=t.id AND p.user_id=t.user_id AND p.deleted_at IS NULL
+          AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL
+          AND p.byte_size IS NOT NULL) AS photo_count,
+    (SELECT p.id FROM photos p
+        WHERE p.trip_id=t.id AND p.user_id=t.user_id AND p.deleted_at IS NULL
+          AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL
+          AND p.byte_size IS NOT NULL
+        ORDER BY p.captured_at DESC,p.id DESC LIMIT 1) AS cover_photo_id
+FROM trips t
+"""
+
+
+def journal_trip(row: dict) -> dict:
+    """Translate the canonical SQL representation into the public REST representation."""
+    return {
+        "id": row["id"],
+        "user_id": row["user_id"],
+        "spot_name": row["spot_name"],
+        "fishing_mode": row["fishing_mode"],
+        "latitude": row["latitude"],
+        "longitude": row["longitude"],
+        "participants": json.loads(row["participants_json"]),
+        "target_species": json.loads(row["target_species_json"]),
+        "equipment": row["equipment"],
+        "initial_bait": row["initial_bait"],
+        "current_bait": row["current_bait"],
+        "water_temperature": row["water_temperature"],
+        "air_temperature_c": row["air_temperature_c"],
+        "wind_speed_kph": row["wind_speed_kph"],
+        "air_pressure_hpa": row["air_pressure_hpa"],
+        "weather_summary": row["weather_summary"],
+        "weather_description": row["weather_description"],
+        "weather_source": row["weather_source"],
+        "weather_observed_at": row["weather_observed_at"],
+        "catch_rating": row["catch_rating"],
+        "catch_review": row["catch_review"],
+        "notes": row["notes"],
+        "started_at": row["started_at"],
+        "finished_at": row["finished_at"],
+        "version": int(row["version"]),
+        "updated_at": row["updated_at"],
+        "catch_count": int(row.get("catch_count", 0) or 0),
+        "bite_count": int(row.get("bite_count", 0) or 0),
+        "photo_count": int(row.get("photo_count", 0) or 0),
+        "cover_photo_id": row.get("cover_photo_id"),
+    }
+
+
+def journal_photo(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "trip_id": row["trip_id"],
+        "catch_id": row["catch_id"],
+        "content_type": row["content_type"],
+        "byte_size": int(row["byte_size"]),
+        "captured_at": row["captured_at"],
+        "version": int(row["version"]),
+        "updated_at": row["updated_at"],
+    }
 
 
 class UserRepository:
@@ -85,10 +153,11 @@ class RefreshTokenRepository:
 
     async def create(self, values: dict[str, Any]) -> None:
         await self.db.execute(
-            "INSERT INTO refresh_tokens(jti,family_id,user_id,token_hash,expires_at,created_at) "
-            "VALUES(?,?,?,?,?,?)",
+            "INSERT INTO refresh_tokens(jti,family_id,user_id,token_hash,issued_at,expires_at,"
+            "created_at) VALUES(?,?,?,?,?,?,?)",
             tuple(values[key] for key in (
-                "jti", "family_id", "user_id", "token_hash", "expires_at", "created_at"
+                "jti", "family_id", "user_id", "token_hash", "issued_at", "expires_at",
+                "created_at",
             )),
         )
 
@@ -96,9 +165,6 @@ class RefreshTokenRepository:
         return await self.db.fetch_one("SELECT * FROM refresh_tokens WHERE jti = ?", (jti,))
 
     async def rotate(self, old_jti: str, replacement: dict[str, Any], now: str) -> bool:
-        current = await self.get(old_jti)
-        if not current or current["revoked_at"]:
-            return False
         results = await self.db.batch([
             (
                 "UPDATE refresh_tokens SET revoked_at = ?, replaced_by = ? "
@@ -106,15 +172,28 @@ class RefreshTokenRepository:
                 (now, replacement["jti"], old_jti),
             ),
             (
-                "INSERT INTO refresh_tokens(jti,family_id,user_id,token_hash,expires_at,created_at) "
-                "SELECT ?,?,?,?,?,? WHERE EXISTS "
+                "INSERT INTO refresh_tokens(jti,family_id,user_id,token_hash,issued_at,expires_at,"
+                "created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS "
                 "(SELECT 1 FROM refresh_tokens WHERE jti=? AND replaced_by=?)",
                 (*tuple(replacement[key] for key in (
-                    "jti", "family_id", "user_id", "token_hash", "expires_at", "created_at"
+                    "jti", "family_id", "user_id", "token_hash", "issued_at", "expires_at",
+                    "created_at",
                 )), old_jti, replacement["jti"]),
             ),
         ])
         return results[0].rows_affected == 1 and results[1].rows_affected == 1
+
+    async def immediate_replacement(self, old_jti: str) -> dict | None:
+        """Return an old token's direct successor plus the parent rotation evidence."""
+        return await self.db.fetch_one(
+            "SELECT successor.*,parent.revoked_at AS parent_revoked_at,"
+            "parent.token_hash AS parent_token_hash,parent.user_id AS parent_user_id,"
+            "parent.family_id AS parent_family_id "
+            "FROM refresh_tokens AS parent "
+            "JOIN refresh_tokens AS successor ON successor.jti=parent.replaced_by "
+            "WHERE parent.jti=?",
+            (old_jti,),
+        )
 
     async def revoke(self, jti: str, now: str) -> None:
         await self.db.execute(
@@ -134,184 +213,412 @@ class RefreshTokenRepository:
         )
 
 
-class SyncRepository:
-    tables = {
-        EntityType.TRIP: "trips",
-        EntityType.EVENT: "trip_events",
-        EntityType.CATCH: "catches",
-        EntityType.PHOTO: "photos",
-    }
+class JournalRepository:
+    """Bounded, ownership-scoped persistence for the backend-first journal API."""
 
     def __init__(self, db: Database) -> None:
         self.db = db
 
-    async def operation(self, user_id: str, operation_id: str) -> dict | None:
-        return await self.db.fetch_one(
-            "SELECT entity_type,entity_id FROM sync_operations "
-            "WHERE user_id=? AND operation_id=?",
-            (user_id, operation_id),
+    @staticmethod
+    def _write_values(body: TripCreateRequest | TripUpdateRequest) -> tuple:
+        return (
+            body.spot_name,
+            body.fishing_mode,
+            body.latitude,
+            body.longitude,
+            json.dumps(body.participants, separators=(",", ":")),
+            json.dumps(body.target_species, separators=(",", ":")),
+            body.equipment,
+            body.initial_bait,
+            body.current_bait,
+            body.water_temperature,
+            body.air_temperature_c,
+            body.wind_speed_kph,
+            body.air_pressure_hpa,
+            body.weather_summary,
+            body.weather_description,
+            body.weather_source,
+            isoformat(body.weather_observed_at) if body.weather_observed_at else None,
+            body.catch_rating,
+            body.catch_review,
+            body.notes,
+            isoformat(body.started_at),
+            isoformat(body.finished_at) if body.finished_at else None,
         )
 
-    async def version(self, entity_type: EntityType, entity_id: str, user_id: str) -> int | None:
-        row = await self.db.fetch_one(
-            f"SELECT version FROM {self.tables[entity_type]} WHERE id=? AND user_id=?",
-            (entity_id, user_id),
+    @staticmethod
+    def _stored_write_values(trip: dict) -> tuple:
+        """Return the canonical write fields in the same order as `_write_values`."""
+        return (
+            trip["spot_name"],
+            trip["fishing_mode"],
+            trip["latitude"],
+            trip["longitude"],
+            json.dumps(trip["participants"], separators=(",", ":")),
+            json.dumps(trip["target_species"], separators=(",", ":")),
+            trip["equipment"],
+            trip["initial_bait"],
+            trip["current_bait"],
+            trip["water_temperature"],
+            trip["air_temperature_c"],
+            trip["wind_speed_kph"],
+            trip["air_pressure_hpa"],
+            trip["weather_summary"],
+            trip["weather_description"],
+            trip["weather_source"],
+            trip["weather_observed_at"],
+            trip["catch_rating"],
+            trip["catch_review"],
+            trip["notes"],
+            trip["started_at"],
+            trip["finished_at"],
         )
-        return int(row["version"]) if row else None
 
-    async def owner(self, entity_type: EntityType, entity_id: str) -> str | None:
-        row = await self.db.fetch_one(
-            f"SELECT user_id FROM {self.tables[entity_type]} WHERE id=?", (entity_id,)
+    async def overview(self, user_id: str) -> dict:
+        results = await self.db.batch(
+            [
+                (
+                    "SELECT "
+                    "(SELECT COUNT(*) FROM trips WHERE user_id=? AND deleted_at IS NULL) "
+                    "AS total_trips,"
+                    "(SELECT COUNT(*) FROM catches c JOIN trips t ON t.id=c.trip_id "
+                    " WHERE c.user_id=? AND c.deleted_at IS NULL AND t.user_id=? "
+                    " AND t.deleted_at IS NULL) AS total_catches",
+                    (user_id, user_id, user_id),
+                ),
+                (
+                    TRIP_SELECT
+                    + " WHERE t.user_id=? AND t.deleted_at IS NULL "
+                    "ORDER BY t.started_at DESC,t.id DESC LIMIT 1",
+                    (user_id,),
+                ),
+            ]
         )
-        return row["user_id"] if row else None
+        counts = results[0].rows[0]
+        return {
+            "total_trips": int(counts["total_trips"]),
+            "total_catches": int(counts["total_catches"]),
+            "recent_trip": journal_trip(results[1].rows[0]) if results[1].rows else None,
+        }
 
-    async def parent_owned(
-        self, user_id: str, payload: EntityPayload, *, allow_deleted: bool = False
-    ) -> bool:
-        trip_id = getattr(payload, "trip_id", None)
-        if trip_id is not None:
-            live_clause = "" if allow_deleted else " AND deleted_at IS NULL"
-            row = await self.db.fetch_one(
-                f"SELECT 1 FROM trips WHERE id=? AND user_id=?{live_clause}",
-                (str(trip_id), user_id),
-            )
-            if not row:
-                return False
-        catch_id = getattr(payload, "catch_id", None)
-        if catch_id is not None:
-            live_clause = "" if allow_deleted else " AND deleted_at IS NULL"
-            row = await self.db.fetch_one(
-                "SELECT trip_id FROM catches "
-                f"WHERE id=? AND user_id=?{live_clause}",
-                (str(catch_id), user_id),
-            )
-            if not row:
-                return False
-            if trip_id is not None and row["trip_id"] != str(trip_id):
-                return False
-        return True
-
-    def statements(
+    async def list_trips(
         self,
         user_id: str,
-        device_id: str,
-        operation_id: str,
-        entity_id: str,
-        version: int,
-        deleted: bool,
-        changed_at: datetime,
-        payload: EntityPayload,
-    ) -> list[tuple[str, tuple]]:
-        entity_type = EntityType(payload.kind)
-        changed = isoformat(changed_at)
-        deleted_at = changed if deleted else None
-        if isinstance(payload, TripPayload):
-            sql = (
-                "INSERT INTO trips(id,user_id,spot_name,fishing_mode,latitude,longitude,participants_json,"
-                "target_species_json,equipment,initial_bait,current_bait,water_temperature,air_temperature_c,"
-                "wind_speed_kph,notes,started_at,"
-                "finished_at,air_pressure_hpa,weather_summary,weather_description,weather_source,weather_observed_at,catch_rating,"
-                "catch_review,version,deleted_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
-                "ON CONFLICT(id) DO UPDATE SET spot_name=excluded.spot_name,fishing_mode=excluded.fishing_mode,"
-                "latitude=excluded.latitude,longitude=excluded.longitude,participants_json=excluded.participants_json,"
-                "target_species_json=excluded.target_species_json,equipment=excluded.equipment,"
-                "initial_bait=excluded.initial_bait,current_bait=excluded.current_bait,"
-                "water_temperature=excluded.water_temperature,air_temperature_c=excluded.air_temperature_c,"
-                "wind_speed_kph=excluded.wind_speed_kph,notes=excluded.notes,started_at=excluded.started_at,"
-                "finished_at=excluded.finished_at,air_pressure_hpa=excluded.air_pressure_hpa,"
-                "weather_summary=excluded.weather_summary,weather_description=excluded.weather_description,"
-                "weather_source=excluded.weather_source,"
-                "weather_observed_at=excluded.weather_observed_at,catch_rating=excluded.catch_rating,"
-                "catch_review=excluded.catch_review,version=excluded.version,"
-                "deleted_at=excluded.deleted_at,"
-                "updated_at=excluded.updated_at WHERE excluded.user_id=trips.user_id AND excluded.version>trips.version"
-            )
-            params = (
-                entity_id, user_id, payload.spot_name, payload.fishing_mode, payload.latitude,
-                payload.longitude, json.dumps(payload.participants), json.dumps(payload.target_species),
-                payload.equipment, payload.initial_bait, payload.current_bait, payload.water_temperature,
-                payload.air_temperature_c, payload.wind_speed_kph, payload.notes,
-                isoformat(payload.started_at),
-                isoformat(payload.finished_at) if payload.finished_at else None,
-                payload.air_pressure_hpa, payload.weather_summary, payload.weather_description,
-                payload.weather_source,
-                isoformat(payload.weather_observed_at) if payload.weather_observed_at else None,
-                payload.catch_rating, payload.catch_review, version, deleted_at, changed,
-            )
-        elif isinstance(payload, EventPayload):
-            sql = (
-                "INSERT INTO trip_events(id,trip_id,user_id,event_type,latitude,longitude,payload_json,"
-                "occurred_at,version,deleted_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) "
-                "ON CONFLICT(id) DO UPDATE SET event_type=excluded.event_type,latitude=excluded.latitude,"
-                "longitude=excluded.longitude,payload_json=excluded.payload_json,occurred_at=excluded.occurred_at,"
-                "version=excluded.version,deleted_at=excluded.deleted_at,updated_at=excluded.updated_at "
-                "WHERE excluded.user_id=trip_events.user_id AND excluded.version>trip_events.version"
-            )
-            params = (
-                entity_id, str(payload.trip_id), user_id, payload.event_type.value, payload.latitude,
-                payload.longitude, json.dumps(payload.details), isoformat(payload.occurred_at), version,
-                deleted_at, changed,
-            )
-        elif isinstance(payload, CatchPayload):
-            sql = (
-                "INSERT INTO catches(id,trip_id,user_id,species,weight_kg,length_cm,bait,equipment,latitude,"
-                "longitude,caught_at,version,deleted_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
-                "ON CONFLICT(id) DO UPDATE SET species=excluded.species,weight_kg=excluded.weight_kg,"
-                "length_cm=excluded.length_cm,bait=excluded.bait,equipment=excluded.equipment,"
-                "latitude=excluded.latitude,longitude=excluded.longitude,caught_at=excluded.caught_at,"
-                "version=excluded.version,deleted_at=excluded.deleted_at,updated_at=excluded.updated_at "
-                "WHERE excluded.user_id=catches.user_id AND excluded.version>catches.version"
-            )
-            params = (
-                entity_id, str(payload.trip_id), user_id, payload.species, payload.weight_kg,
-                payload.length_cm, payload.bait, payload.equipment, payload.latitude, payload.longitude,
-                isoformat(payload.caught_at), version, deleted_at, changed,
-            )
-        else:
-            assert isinstance(payload, PhotoPayload)
-            sql = (
-                "INSERT INTO photos(id,user_id,trip_id,catch_id,storage_key,content_type,byte_size,captured_at,"
-                "version,deleted_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
-                "trip_id=excluded.trip_id,catch_id=excluded.catch_id,captured_at=excluded.captured_at,"
-                "version=excluded.version,deleted_at=excluded.deleted_at,updated_at=excluded.updated_at "
-                "WHERE excluded.user_id=photos.user_id AND excluded.version>photos.version"
-            )
-            params = (
-                entity_id, user_id, str(payload.trip_id),
-                str(payload.catch_id) if payload.catch_id else None, None,
-                None, None, isoformat(payload.captured_at), version,
-                deleted_at, changed,
-            )
-        applied_predicate = (
-            f"EXISTS (SELECT 1 FROM {self.tables[entity_type]} "
-            "WHERE id=? AND user_id=? AND version=? AND updated_at=?)"
+        limit: int,
+        cursor: tuple[str, str] | None,
+    ) -> list[dict]:
+        params: list[Any] = [user_id]
+        cursor_clause = ""
+        if cursor:
+            cursor_clause = " AND (t.started_at<? OR (t.started_at=? AND t.id<?))"
+            params.extend((cursor[0], cursor[0], cursor[1]))
+        params.append(limit + 1)
+        rows = await self.db.fetch_all(
+            TRIP_SELECT
+            + " WHERE t.user_id=? AND t.deleted_at IS NULL"
+            + cursor_clause
+            + " ORDER BY t.started_at DESC,t.id DESC LIMIT ?",
+            tuple(params),
         )
-        applied_params = (entity_id, user_id, version, changed)
+        return [journal_trip(row) for row in rows]
+
+    async def points(self, user_id: str) -> list[dict]:
+        rows = await self.db.fetch_all(
+            "SELECT t.id,t.spot_name,t.latitude,t.longitude,t.started_at,"
+            "(SELECT COUNT(*) FROM catches c WHERE c.trip_id=t.id AND c.user_id=t.user_id "
+            " AND c.deleted_at IS NULL) AS catch_count "
+            "FROM trips t WHERE t.user_id=? AND t.deleted_at IS NULL "
+            "ORDER BY t.started_at DESC,t.id DESC LIMIT 200",
+            (user_id,),
+        )
         return [
-            (sql, params),
-            (
-                "INSERT INTO sync_operations(user_id,operation_id,device_id,entity_type,entity_id,applied_at) "
-                f"SELECT ?,?,?,?,?,? WHERE {applied_predicate}",
-                (
-                    user_id, operation_id, device_id, entity_type.value, entity_id, changed,
-                    *applied_params,
-                ),
-            ),
-            (
-                "INSERT INTO sync_changes(user_id,entity_type,entity_id,changed_at) "
-                f"SELECT ?,?,?,? WHERE {applied_predicate}",
-                (user_id, entity_type.value, entity_id, changed, *applied_params),
-            ),
+            {
+                "id": row["id"],
+                "spot_name": row["spot_name"],
+                "latitude": row["latitude"],
+                "longitude": row["longitude"],
+                "started_at": row["started_at"],
+                "catch_count": int(row["catch_count"]),
+            }
+            for row in rows
         ]
 
-    async def changes(self, user_id: str, cursor: int, limit: int) -> list[dict]:
-        return await self.db.fetch_all(
-            "SELECT change_id,entity_type,entity_id,changed_at FROM sync_changes "
-            "WHERE user_id=? AND change_id>? ORDER BY change_id LIMIT ?",
-            (user_id, cursor, limit + 1),
+    async def get_trip(self, trip_id: str, user_id: str) -> dict | None:
+        row = await self.db.fetch_one(
+            TRIP_SELECT + " WHERE t.id=? AND t.user_id=? AND t.deleted_at IS NULL",
+            (trip_id, user_id),
         )
+        return journal_trip(row) if row else None
 
-    async def entity(self, entity_type: EntityType, entity_id: str, user_id: str) -> dict | None:
-        return await self.db.fetch_one(
-            f"SELECT * FROM {self.tables[entity_type]} WHERE id=? AND user_id=?", (entity_id, user_id)
+    async def details(self, trip_id: str, user_id: str) -> dict | None:
+        results = await self.db.batch(
+            [
+                (
+                    TRIP_SELECT + " WHERE t.id=? AND t.user_id=? AND t.deleted_at IS NULL",
+                    (trip_id, user_id),
+                ),
+                (
+                    "SELECT c.id,c.trip_id,c.species,c.weight_kg,c.length_cm,c.bait,c.equipment,"
+                    "c.latitude,c.longitude,c.caught_at,c.version,c.updated_at "
+                    "FROM catches c JOIN trips t ON t.id=c.trip_id "
+                    "WHERE c.trip_id=? AND c.user_id=? AND c.deleted_at IS NULL "
+                    "AND t.user_id=? AND t.deleted_at IS NULL "
+                    "ORDER BY c.caught_at DESC,c.id DESC",
+                    (trip_id, user_id, user_id),
+                ),
+                (
+                    "SELECT e.id,e.trip_id,e.event_type,e.latitude,e.longitude,e.payload_json,"
+                    "e.occurred_at,e.version,e.updated_at "
+                    "FROM trip_events e JOIN trips t ON t.id=e.trip_id "
+                    "WHERE e.trip_id=? AND e.user_id=? AND e.deleted_at IS NULL "
+                    "AND t.user_id=? AND t.deleted_at IS NULL "
+                    "ORDER BY e.occurred_at DESC,e.id DESC",
+                    (trip_id, user_id, user_id),
+                ),
+                (
+                    "SELECT p.id,p.trip_id,p.catch_id,p.content_type,p.byte_size,p.captured_at,"
+                    "p.version,p.updated_at "
+                    "FROM photos p JOIN trips t ON t.id=p.trip_id "
+                    "WHERE p.trip_id=? AND p.user_id=? AND p.deleted_at IS NULL "
+                    "AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL "
+                    "AND p.byte_size IS NOT NULL AND t.user_id=? AND t.deleted_at IS NULL "
+                    "ORDER BY p.captured_at DESC,p.id DESC",
+                    (trip_id, user_id, user_id),
+                ),
+            ]
         )
+        if not results[0].rows:
+            return None
+        catches = [dict(row) for row in results[1].rows]
+        events = [
+            {
+                "id": row["id"],
+                "trip_id": row["trip_id"],
+                "event_type": row["event_type"],
+                "latitude": row["latitude"],
+                "longitude": row["longitude"],
+                "details": json.loads(row["payload_json"]),
+                "occurred_at": row["occurred_at"],
+                "version": int(row["version"]),
+                "updated_at": row["updated_at"],
+            }
+            for row in results[2].rows
+        ]
+        return {
+            "trip": journal_trip(results[0].rows[0]),
+            "catches": catches,
+            "events": events,
+            "photos": [journal_photo(row) for row in results[3].rows],
+        }
+
+    async def create_trip(self, body: TripCreateRequest, user_id: str) -> tuple[str, dict | None]:
+        now = isoformat(utc_now())
+        values = self._write_values(body)
+        result = await self.db.execute(
+            "INSERT OR IGNORE INTO trips("
+            "id,user_id,spot_name,fishing_mode,latitude,longitude,participants_json,"
+            "target_species_json,equipment,initial_bait,current_bait,water_temperature,"
+            "air_temperature_c,wind_speed_kph,air_pressure_hpa,weather_summary,"
+            "weather_description,weather_source,weather_observed_at,catch_rating,catch_review,"
+            "notes,started_at,finished_at,version,deleted_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (str(body.id), user_id, *values, 1, None, now),
+        )
+        owner = await self.db.fetch_one("SELECT user_id,deleted_at FROM trips WHERE id=?", (str(body.id),))
+        if not owner or owner["user_id"] != user_id or owner["deleted_at"] is not None:
+            return "conflict", None
+        trip = await self.get_trip(str(body.id), user_id)
+        if result.rows_affected == 0 and trip is not None:
+            # A client-generated ID makes an identical retry safe after a lost response. Silently
+            # accepting different data would be data loss: the client would believe its edits were
+            # saved even though the original representation remained canonical.
+            if self._stored_write_values(trip) != values:
+                return "mismatch", trip
+        return ("created" if result.rows_affected == 1 else "existing"), trip
+
+    async def update_trip(
+        self, trip_id: str, body: TripUpdateRequest, user_id: str
+    ) -> tuple[str, dict | None]:
+        now = isoformat(utc_now())
+        results = await self.db.batch(
+            [
+                (
+                    "UPDATE trips SET spot_name=?,fishing_mode=?,latitude=?,longitude=?,"
+                    "participants_json=?,target_species_json=?,equipment=?,initial_bait=?,"
+                    "current_bait=?,water_temperature=?,air_temperature_c=?,wind_speed_kph=?,"
+                    "air_pressure_hpa=?,weather_summary=?,weather_description=?,weather_source=?,"
+                    "weather_observed_at=?,catch_rating=?,catch_review=?,notes=?,started_at=?,"
+                    "finished_at=?,version=version+1,updated_at=? "
+                    "WHERE id=? AND user_id=? AND deleted_at IS NULL AND version=?",
+                    (*self._write_values(body), now, trip_id, user_id, body.version),
+                ),
+                (
+                    TRIP_SELECT + " WHERE t.id=? AND t.user_id=? AND t.deleted_at IS NULL",
+                    (trip_id, user_id),
+                ),
+            ]
+        )
+        current = journal_trip(results[1].rows[0]) if results[1].rows else None
+        if results[0].rows_affected == 1:
+            return "updated", current
+        return ("conflict", current) if current else ("not_found", None)
+
+    async def delete_trip(
+        self,
+        trip_id: str,
+        user_id: str,
+        expected_version: int,
+        expected_photo_count: int,
+    ) -> tuple[str, dict | None, list[str]]:
+        results = await self.db.batch(
+            [
+                (
+                    "SELECT t.version,"
+                    "(SELECT COUNT(*) FROM catches c WHERE c.trip_id=t.id "
+                    "AND c.user_id=t.user_id AND c.deleted_at IS NULL) "
+                    "AS catch_count,"
+                    "(SELECT COUNT(*) FROM trip_events e WHERE e.trip_id=t.id "
+                    "AND e.user_id=t.user_id AND e.deleted_at IS NULL) "
+                    "AS event_count,"
+                    "(SELECT COUNT(*) FROM photos p WHERE p.trip_id=t.id "
+                    "AND p.user_id=t.user_id AND p.deleted_at IS NULL "
+                    "AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL "
+                    "AND p.byte_size IS NOT NULL) "
+                    "AS photo_count "
+                    "FROM trips t WHERE t.id=? AND t.user_id=? AND t.deleted_at IS NULL",
+                    (trip_id, user_id),
+                ),
+                (
+                    "SELECT p.storage_key FROM photos p JOIN trips t ON t.id=p.trip_id "
+                    "WHERE p.trip_id=? AND p.user_id=? AND p.deleted_at IS NULL "
+                    "AND p.storage_key IS NOT NULL AND t.user_id=? AND t.deleted_at IS NULL",
+                    (trip_id, user_id, user_id),
+                ),
+                (
+                    "DELETE FROM trips WHERE id=? AND user_id=? AND deleted_at IS NULL AND version=? "
+                    "AND (SELECT COUNT(*) FROM photos p WHERE p.trip_id=trips.id "
+                    "AND p.user_id=trips.user_id AND p.deleted_at IS NULL "
+                    "AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL "
+                    "AND p.byte_size IS NOT NULL)=?",
+                    (trip_id, user_id, expected_version, expected_photo_count),
+                ),
+            ]
+        )
+        if not results[0].rows:
+            return "not_found", None, []
+        summary = results[0].rows[0]
+        if (
+            int(summary["version"]) != expected_version
+            or int(summary["photo_count"]) != expected_photo_count
+            or results[2].rows_affected != 1
+        ):
+            return "conflict", {
+                "version": int(summary["version"]),
+                "photo_count": int(summary["photo_count"]),
+            }, []
+        response = {
+            "trip_id": trip_id,
+            "catch_count": int(summary["catch_count"]),
+            "event_count": int(summary["event_count"]),
+            "photo_count": int(summary["photo_count"]),
+        }
+        keys = [row["storage_key"] for row in results[1].rows if row.get("storage_key")]
+        return "deleted", response, keys
+
+    async def photo_parent_exists(
+        self, trip_id: str, catch_id: str | None, user_id: str
+    ) -> bool:
+        trip = await self.db.fetch_one(
+            "SELECT 1 FROM trips WHERE id=? AND user_id=? AND deleted_at IS NULL",
+            (trip_id, user_id),
+        )
+        if not trip:
+            return False
+        if catch_id is None:
+            return True
+        catch = await self.db.fetch_one(
+            "SELECT 1 FROM catches WHERE id=? AND trip_id=? AND user_id=? AND deleted_at IS NULL",
+            (catch_id, trip_id, user_id),
+        )
+        return catch is not None
+
+    async def photo_by_id(self, photo_id: str) -> dict | None:
+        return await self.db.fetch_one("SELECT * FROM photos WHERE id=?", (photo_id,))
+
+    async def photo_capacity_available(self, trip_id: str, user_id: str) -> bool:
+        row = await self.db.fetch_one(
+            "SELECT COUNT(*) AS value FROM photos WHERE trip_id=? AND user_id=? "
+            "AND deleted_at IS NULL AND storage_key IS NOT NULL "
+            "AND content_type IS NOT NULL AND byte_size IS NOT NULL",
+            (trip_id, user_id),
+        )
+        return int(row["value"]) < MAX_PHOTOS_PER_TRIP
+
+    async def save_photo(
+        self,
+        *,
+        photo_id: str,
+        trip_id: str,
+        catch_id: str | None,
+        user_id: str,
+        storage_key: str,
+        content_type: str,
+        byte_size: int,
+        captured_at: str,
+    ) -> tuple[str, dict | None]:
+        now = isoformat(utc_now())
+        await self.db.execute(
+            "INSERT INTO photos(id,user_id,trip_id,catch_id,storage_key,content_type,byte_size,"
+            "captured_at,version,deleted_at,updated_at) "
+            "SELECT ?,?,?,?,?,?,?,?,1,NULL,? "
+            "WHERE (SELECT COUNT(*) FROM photos WHERE trip_id=? AND user_id=? "
+            "AND deleted_at IS NULL AND storage_key IS NOT NULL "
+            "AND content_type IS NOT NULL AND byte_size IS NOT NULL) < ? "
+            "ON CONFLICT(id) DO UPDATE SET catch_id=excluded.catch_id,"
+            "storage_key=excluded.storage_key,content_type=excluded.content_type,"
+            "byte_size=excluded.byte_size,captured_at=excluded.captured_at,"
+            "updated_at=excluded.updated_at "
+            "WHERE photos.user_id=excluded.user_id AND photos.trip_id=excluded.trip_id "
+            "AND photos.deleted_at IS NULL AND photos.storage_key IS NULL",
+            (
+                photo_id,
+                user_id,
+                trip_id,
+                catch_id,
+                storage_key,
+                content_type,
+                byte_size,
+                captured_at,
+                now,
+                trip_id,
+                user_id,
+                MAX_PHOTOS_PER_TRIP,
+            ),
+        )
+        row = await self.photo_by_id(photo_id)
+        if row is None:
+            outcome = (
+                "conflict"
+                if await self.photo_capacity_available(trip_id, user_id)
+                else "limit"
+            )
+            return outcome, None
+        if (
+            row["user_id"] != user_id
+            or row["trip_id"] != trip_id
+            or row["deleted_at"] is not None
+        ):
+            return "conflict", None
+        if not row["storage_key"] or row["content_type"] is None or row["byte_size"] is None:
+            if row["storage_key"] == storage_key:
+                # The attempt may already be canonical even though its response metadata is
+                # unusable. Treat this as ambiguous so the caller preserves the object.
+                raise RuntimeError("Persisted photo metadata is incomplete")
+            outcome = (
+                "conflict"
+                if await self.photo_capacity_available(trip_id, user_id)
+                else "limit"
+            )
+            return outcome, None
+        outcome = "saved" if row["storage_key"] == storage_key else "existing"
+        return outcome, journal_photo(row)

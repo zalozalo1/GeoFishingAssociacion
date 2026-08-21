@@ -1,0 +1,785 @@
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+
+import pytest
+
+TRIP_ID = "11111111-1111-4111-8111-111111111111"
+PHOTO_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+OTHER_PHOTO_ID = "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb"
+ALLOWED_ORIGIN = "https://admin.example.com"
+
+
+class FakeResponse:
+    def __init__(self, body="", *, status=200, headers=None):
+        self.body = body
+        self.status = status
+        self.headers = headers or {}
+
+
+def assert_secure_cors_error(response, expected_body):
+    assert response.body == expected_body
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["Access-Control-Allow-Origin"] == ALLOWED_ORIGIN
+    assert response.headers["Vary"] == "Origin"
+
+
+class FakeDurableStub:
+    def __init__(self, response, calls):
+        self.response = response
+        self.calls = calls
+
+    async def fetch(self, request):
+        self.calls.append(request)
+        return self.response
+
+
+class FakeDurableNamespace:
+    def __init__(self, response, calls, names):
+        self.response = response
+        self.calls = calls
+        self.names = names
+
+    def getByName(self, name):
+        self.names.append(name)
+        return FakeDurableStub(self.response, self.calls)
+
+
+@pytest.fixture
+def worker_module(monkeypatch):
+    asgi_calls = []
+    fake_asgi = ModuleType("asgi")
+
+    async def fetch(app, request, env):
+        asgi_calls.append((app, request, env))
+        return "asgi-response"
+
+    fake_asgi.fetch = fetch
+    fake_workers = ModuleType("workers")
+    fake_workers.DurableObject = type("DurableObject", (), {})
+    fake_workers.Response = FakeResponse
+    fake_workers.WorkerEntrypoint = type("WorkerEntrypoint", (), {})
+    monkeypatch.setitem(sys.modules, "asgi", fake_asgi)
+    monkeypatch.setitem(sys.modules, "workers", fake_workers)
+
+    worker_path = Path(__file__).resolve().parents[1] / "src" / "worker.py"
+    spec = importlib.util.spec_from_file_location("geofishing_worker_test", worker_path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module, asgi_calls
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://api.example.com/api/v1/auth/login",
+        "https://api.example.com/api/v1/auth/login?source=admin",
+        "https://api.example.com/api/v1/auth/register",
+        "https://api.example.com/api/v1/auth/%6cogin",
+        "https://api.example.com/api%2fv1/auth/register",
+    ],
+)
+def test_password_auth_matcher_accepts_only_exact_post_paths(worker_module, url):
+    module, _ = worker_module
+    request = SimpleNamespace(method="POST", url=url)
+    assert module.is_password_auth_request(request)
+
+
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        ("GET", "https://api.example.com/api/v1/auth/login"),
+        ("POST", "https://api.example.com/api/v1/auth/login/"),
+        ("POST", "https://api.example.com/api/v1/auth/refresh"),
+        ("POST", "https://api.example.com/other/api/v1/auth/register"),
+    ],
+)
+def test_password_auth_matcher_rejects_every_other_route(worker_module, method, url):
+    module, _ = worker_module
+    request = SimpleNamespace(method=method, url=url)
+    assert not module.is_password_auth_request(request)
+
+
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        (
+            "PUT",
+            f"https://api.example.com/api/v1/trips/{TRIP_ID}/photos/{PHOTO_ID}",
+        ),
+        (
+            "PUT",
+            f"https://api.example.com/api/v1/tr%69ps/{TRIP_ID}/ph%6ftos/{PHOTO_ID}"
+            "?retry=1",
+        ),
+        (
+            "PUT",
+            "https://api.example.com/api/v1/trips/not-a-uuid/photos/also-not-a-uuid",
+        ),
+        (
+            "GET",
+            f"https://api.example.com/api/v1/photos/{PHOTO_ID}/content",
+        ),
+        (
+            "GET",
+            f"https://api.example.com/api/v1/ph%6ftos/{PHOTO_ID}/c%6fntent?cache=1",
+        ),
+        (
+            "GET",
+            "https://api.example.com/api/v1/photos/not-a-uuid/content",
+        ),
+    ],
+)
+def test_photo_io_matcher_accepts_exact_once_decoded_routes(
+    worker_module, method, url
+):
+    module, _ = worker_module
+    request = SimpleNamespace(method=method, url=url)
+    assert module.photo_io_object_name(request) is not None
+
+
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        (
+            "POST",
+            f"https://api.example.com/api/v1/trips/{TRIP_ID}/photos/{PHOTO_ID}",
+        ),
+        (
+            "PUT",
+            f"https://api.example.com/api/v1/trips/{TRIP_ID}/photos/{PHOTO_ID}/",
+        ),
+        (
+            "PUT",
+            f"https://api.example.com/api/v1/trips/{TRIP_ID}%2Fextra/photos/{PHOTO_ID}",
+        ),
+        (
+            "PUT",
+            f"https://api.example.com/api/v1/trips/{TRIP_ID}/photos/{PHOTO_ID}%2Fextra",
+        ),
+        (
+            "PUT",
+            f"https://api.example.com/api/v1/trips/{TRIP_ID}/ph%256ftos/{PHOTO_ID}",
+        ),
+        (
+            "HEAD",
+            f"https://api.example.com/api/v1/photos/{PHOTO_ID}/content",
+        ),
+        (
+            "GET",
+            f"https://api.example.com/api/v1/photos/{PHOTO_ID}/content/",
+        ),
+        (
+            "GET",
+            f"https://api.example.com/api/v1/photos/{PHOTO_ID}/metadata",
+        ),
+    ],
+)
+def test_photo_io_matcher_rejects_other_routes_after_one_decode(
+    worker_module, method, url
+):
+    module, _ = worker_module
+    request = SimpleNamespace(method=method, url=url)
+    assert module.photo_io_object_name(request) is None
+
+
+def test_photo_io_shards_by_canonical_photo_id(worker_module):
+    module, _ = worker_module
+    upload = SimpleNamespace(
+        method="PUT",
+        url=f"https://api.example.com/api/v1/trips/{TRIP_ID}/photos/{PHOTO_ID.upper()}",
+    )
+    content = SimpleNamespace(
+        method="GET",
+        url=f"https://api.example.com/api/v1/photos/{PHOTO_ID}/content",
+    )
+    other = SimpleNamespace(
+        method="GET",
+        url=f"https://api.example.com/api/v1/photos/{OTHER_PHOTO_ID}/content",
+    )
+
+    upload_name = module.photo_io_object_name(upload)
+    assert upload_name == module.photo_io_object_name(content)
+    assert upload_name != module.photo_io_object_name(other)
+    assert upload_name.startswith("photo-io-v1-")
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected_status", "expected_body"),
+    [
+        ({}, 411, '{"detail":"Content-Length required"}'),
+        ({"content-length": "not-a-number"}, 400, '{"detail":"Invalid Content-Length"}'),
+        ({"content-length": "1, 1"}, 400, '{"detail":"Invalid Content-Length"}'),
+        (
+            [("content-length", "1"), ("Content-Length", "1")],
+            400,
+            '{"detail":"Invalid Content-Length"}',
+        ),
+        (
+            {"content-length": str(64 * 1024 + 1)},
+            413,
+            '{"detail":"Request body too large"}',
+        ),
+    ],
+)
+async def test_worker_body_guard_rejects_unsafe_json_framing_before_asgi(
+    worker_module, headers, expected_status, expected_body
+):
+    module, asgi_calls = worker_module
+    request = SimpleNamespace(
+        method="POST",
+        url="https://api.example.com/api/v1/auth/refresh",
+        headers=headers,
+    )
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace()
+
+    response = await entrypoint.fetch(request)
+    assert response.status == expected_status
+    assert response.body == expected_body
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert asgi_calls == []
+
+
+async def test_worker_body_guard_accepts_exact_ordinary_boundary(worker_module):
+    module, asgi_calls = worker_module
+    request = SimpleNamespace(
+        method="POST",
+        url="https://api.example.com/api/v1/auth/refresh",
+        headers={"content-length": str(64 * 1024)},
+    )
+    durable_calls = []
+    names = []
+    env = SimpleNamespace(
+        API_RUNTIME=FakeDurableNamespace(
+            "api-runtime-response", durable_calls, names
+        )
+    )
+    entrypoint = module.Default()
+    entrypoint.env = env
+
+    assert await entrypoint.fetch(request) == "api-runtime-response"
+    assert names == ["api-runtime-v1"]
+    assert durable_calls == [request]
+    assert asgi_calls == []
+
+
+async def test_worker_body_guard_uses_photo_cap_for_encoded_upload_route(worker_module):
+    module, asgi_calls = worker_module
+    max_photo_bytes = 1_000
+    url = f"https://api.example.com/api/v1/tr%69ps/{TRIP_ID}/ph%6ftos/{PHOTO_ID}"
+    decoded_path = f"/api/v1/trips/{TRIP_ID}/photos/{PHOTO_ID}"
+    limit = module.body_limit_for_request("PUT", decoded_path, max_photo_bytes)
+    dispatched = []
+
+    class Stub:
+        async def fetch(self, request):
+            dispatched.append(request)
+            return "photo-durable-response"
+
+    class Namespace:
+        def getByName(self, _name):
+            return Stub()
+
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace(
+        APP_MAX_PHOTO_BYTES=str(max_photo_bytes), PHOTO_IO=Namespace()
+    )
+    exact = SimpleNamespace(
+        method="PUT", url=url, headers={"content-length": str(limit)}
+    )
+    assert await entrypoint.fetch(exact) == "photo-durable-response"
+    assert dispatched == [exact]
+
+    oversized = SimpleNamespace(
+        method="PUT", url=url, headers={"content-length": str(limit + 1)}
+    )
+    response = await entrypoint.fetch(oversized)
+    assert response.status == 413
+    assert response.body == '{"detail":"Request body too large"}'
+    assert dispatched == [exact]
+    assert asgi_calls == []
+
+
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        ("GET", "https://api.example.com/health"),
+        ("HEAD", "https://api.example.com/health"),
+        ("DELETE", f"https://api.example.com/api/v1/trips/{TRIP_ID}?version=1"),
+        ("OPTIONS", "https://api.example.com/api/v1/auth/login"),
+        (
+            "POST",
+            "https://api.example.com/api/v1/admin/users/user-1/approve",
+        ),
+    ],
+)
+async def test_worker_does_not_require_length_for_bodyless_routes(
+    worker_module, method, url
+):
+    module, asgi_calls = worker_module
+    request = SimpleNamespace(method=method, url=url, headers={})
+    durable_calls = []
+    names = []
+    env = SimpleNamespace(
+        API_RUNTIME=FakeDurableNamespace(
+            "api-runtime-response", durable_calls, names
+        )
+    )
+    entrypoint = module.Default()
+    entrypoint.env = env
+
+    assert await entrypoint.fetch(request) == "api-runtime-response"
+    assert names == ["api-runtime-v1"]
+    assert durable_calls == [request]
+    assert asgi_calls == []
+
+
+async def test_worker_accepts_zero_length_bodyless_post(worker_module):
+    module, asgi_calls = worker_module
+    request = SimpleNamespace(
+        method="POST",
+        url="https://api.example.com/api/v1/admin/users/user-1/approve",
+        headers={"content-length": "0"},
+    )
+    durable_calls = []
+    names = []
+    env = SimpleNamespace(
+        API_RUNTIME=FakeDurableNamespace(
+            "api-runtime-response", durable_calls, names
+        )
+    )
+    entrypoint = module.Default()
+    entrypoint.env = env
+
+    assert await entrypoint.fetch(request) == "api-runtime-response"
+    assert names == ["api-runtime-v1"]
+    assert durable_calls == [request]
+    assert asgi_calls == []
+
+
+async def test_worker_treats_falsey_native_null_as_an_absent_body(worker_module):
+    module, asgi_calls = worker_module
+
+    class NativeNull:
+        def __bool__(self):
+            return False
+
+    request = SimpleNamespace(
+        method="GET",
+        url="https://api.example.com/health",
+        headers={},
+        body=NativeNull(),
+    )
+    durable_calls = []
+    names = []
+    env = SimpleNamespace(
+        API_RUNTIME=FakeDurableNamespace(
+            "api-runtime-response", durable_calls, names
+        )
+    )
+    entrypoint = module.Default()
+    entrypoint.env = env
+
+    assert await entrypoint.fetch(request) == "api-runtime-response"
+    assert names == ["api-runtime-v1"]
+    assert durable_calls == [request]
+    assert asgi_calls == []
+
+
+async def test_worker_guard_prefers_native_js_headers_without_httpmessage_conversion(
+    worker_module,
+):
+    module, asgi_calls = worker_module
+
+    class RawHeaders:
+        values = {"content-length": "0"}
+
+        def has(self, name):
+            return name in self.values
+
+        def get(self, name):
+            return self.values.get(name)
+
+    class Request:
+        method = "GET"
+        url = "https://api.example.com/health"
+        body = None
+        js_object = SimpleNamespace(headers=RawHeaders())
+
+        @property
+        def headers(self):
+            raise AssertionError("the heavier HTTPMessage conversion must not run")
+
+    request = Request()
+    durable_calls = []
+    names = []
+    env = SimpleNamespace(
+        API_RUNTIME=FakeDurableNamespace(
+            "api-runtime-response", durable_calls, names
+        )
+    )
+    entrypoint = module.Default()
+    entrypoint.env = env
+
+    assert await entrypoint.fetch(request) == "api-runtime-response"
+    assert names == ["api-runtime-v1"]
+    assert durable_calls == [request]
+    assert asgi_calls == []
+
+
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        ("GET", "https://api.example.com/health"),
+        ("GET", f"https://api.example.com/api/v1/photos/{PHOTO_ID}/content"),
+        ("DELETE", f"https://api.example.com/api/v1/trips/{TRIP_ID}?version=1"),
+    ],
+)
+async def test_worker_rejects_undeclared_body_on_other_methods_before_asgi(
+    worker_module, method, url
+):
+    module, asgi_calls = worker_module
+    request = SimpleNamespace(method=method, url=url, headers={}, body=object())
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace()
+
+    response = await entrypoint.fetch(request)
+    assert response.status == 413
+    assert response.body == '{"detail":"Request body too large"}'
+    assert asgi_calls == []
+
+
+async def test_worker_rejects_declared_get_body_and_preserves_allowed_cors(worker_module):
+    module, asgi_calls = worker_module
+    request = SimpleNamespace(
+        method="GET",
+        url="https://api.example.com/health",
+        headers={
+            "content-length": "1",
+            "origin": "https://admin.example.com",
+        },
+        body=object(),
+    )
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace(
+        APP_ALLOWED_ORIGINS='["https://admin.example.com"]'
+    )
+
+    response = await entrypoint.fetch(request)
+    assert response.status == 413
+    assert response.headers["Access-Control-Allow-Origin"] == "https://admin.example.com"
+    assert response.headers["Vary"] == "Origin"
+    assert asgi_calls == []
+
+
+async def test_default_dispatches_password_auth_to_durable_object(worker_module):
+    module, asgi_calls = worker_module
+    request = SimpleNamespace(
+        method="POST",
+        url="https://api.example.com/api/v1/auth/login",
+        headers={"content-length": "2"},
+    )
+    durable_calls = []
+
+    class Stub:
+        async def fetch(self, received):
+            durable_calls.append(received)
+            return "durable-response"
+
+    class Namespace:
+        def getByName(self, name):
+            assert name == "password-auth-v1"
+            return Stub()
+
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace(PASSWORD_AUTH=Namespace())
+
+    assert await entrypoint.fetch(request) == "durable-response"
+    assert durable_calls == [request]
+    assert asgi_calls == []
+
+
+async def test_default_fails_closed_when_durable_object_is_unavailable(worker_module):
+    module, asgi_calls = worker_module
+    request = SimpleNamespace(
+        method="POST",
+        url="https://api.example.com/api/v1/auth/register",
+        headers={"content-length": "2", "origin": ALLOWED_ORIGIN},
+    )
+
+    class UnavailableNamespace:
+        def getByName(self, _name):
+            raise RuntimeError("binding unavailable")
+
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace(
+        PASSWORD_AUTH=UnavailableNamespace(),
+        APP_ALLOWED_ORIGINS=f'["{ALLOWED_ORIGIN}"]',
+    )
+
+    response = await entrypoint.fetch(request)
+    assert response.status == 503
+    assert_secure_cors_error(
+        response, '{"detail":"Authentication service unavailable"}'
+    )
+    assert asgi_calls == []
+
+
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        (
+            "PUT",
+            f"https://api.example.com/api/v1/trips/{TRIP_ID}/photos/{PHOTO_ID}",
+        ),
+        (
+            "GET",
+            f"https://api.example.com/api/v1/photos/{PHOTO_ID}/content",
+        ),
+    ],
+)
+async def test_default_dispatches_photo_io_to_its_sharded_durable_object(
+    worker_module, method, url
+):
+    module, asgi_calls = worker_module
+    request = SimpleNamespace(
+        method=method,
+        url=url,
+        body=object() if method == "PUT" else None,
+        headers={"content-length": "100"} if method == "PUT" else {},
+    )
+    durable_calls = []
+    names = []
+
+    class Stub:
+        async def fetch(self, received):
+            durable_calls.append(received)
+            return "photo-durable-response"
+
+    class Namespace:
+        def getByName(self, name):
+            names.append(name)
+            return Stub()
+
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace(PHOTO_IO=Namespace())
+
+    assert await entrypoint.fetch(request) == "photo-durable-response"
+    assert names == [module.photo_io_object_name(request)]
+    assert durable_calls == [request]
+    assert asgi_calls == []
+
+
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        (
+            "PUT",
+            f"https://api.example.com/api/v1/trips/{TRIP_ID}/photos/{PHOTO_ID}",
+        ),
+        (
+            "GET",
+            f"https://api.example.com/api/v1/photos/{PHOTO_ID}/content",
+        ),
+    ],
+)
+async def test_default_fails_closed_when_photo_io_object_is_unavailable(
+    worker_module, method, url
+):
+    module, asgi_calls = worker_module
+    request = SimpleNamespace(
+        method=method,
+        url=url,
+        headers={
+            **({"content-length": "100"} if method == "PUT" else {}),
+            "origin": ALLOWED_ORIGIN,
+        },
+    )
+
+    class UnavailableNamespace:
+        def getByName(self, _name):
+            raise RuntimeError("binding unavailable")
+
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace(
+        PHOTO_IO=UnavailableNamespace(),
+        APP_ALLOWED_ORIGINS=f'["{ALLOWED_ORIGIN}"]',
+    )
+
+    response = await entrypoint.fetch(request)
+    assert response.status == 503
+    assert_secure_cors_error(response, '{"detail":"Photo service unavailable"}')
+    assert asgi_calls == []
+
+
+async def test_remaining_route_dispatches_to_api_runtime_durable_object(worker_module):
+    module, asgi_calls = worker_module
+    request = SimpleNamespace(method="GET", url="https://api.example.com/health")
+    durable_calls = []
+    names = []
+    env = SimpleNamespace(
+        API_RUNTIME=FakeDurableNamespace(
+            "api-runtime-response", durable_calls, names
+        )
+    )
+    entrypoint = module.Default()
+    entrypoint.env = env
+
+    assert await entrypoint.fetch(request) == "api-runtime-response"
+    assert names == ["api-runtime-v1"]
+    assert durable_calls == [request]
+    assert asgi_calls == []
+
+
+async def test_default_fails_closed_when_api_runtime_is_unavailable(worker_module):
+    module, asgi_calls = worker_module
+    request = SimpleNamespace(
+        method="GET",
+        url="https://api.example.com/health",
+        headers={"origin": ALLOWED_ORIGIN},
+    )
+
+    class UnavailableNamespace:
+        def getByName(self, _name):
+            raise RuntimeError("binding unavailable")
+
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace(
+        API_RUNTIME=UnavailableNamespace(),
+        APP_ALLOWED_ORIGINS=f'["{ALLOWED_ORIGIN}"]',
+    )
+
+    response = await entrypoint.fetch(request)
+    assert response.status == 503
+    assert_secure_cors_error(response, '{"detail":"API service unavailable"}')
+    assert asgi_calls == []
+
+
+async def test_durable_object_rechecks_its_private_execution_boundary(worker_module):
+    module, asgi_calls = worker_module
+    durable = module.PasswordAuthDurableObject()
+    durable.env = SimpleNamespace()
+    invalid = SimpleNamespace(
+        method="POST", url="https://api.example.com/api/v1/auth/refresh"
+    )
+
+    response = await durable.fetch(invalid)
+    assert response.status == 404
+    assert asgi_calls == []
+
+    valid_without_length = SimpleNamespace(
+        method="POST",
+        url="https://api.example.com/api/v1/auth/login",
+        headers={},
+    )
+    response = await durable.fetch(valid_without_length)
+    assert response.status == 411
+    assert asgi_calls == []
+
+
+async def test_photo_durable_object_rechecks_its_private_execution_boundary(worker_module):
+    module, asgi_calls = worker_module
+    durable = module.PhotoIoDurableObject()
+    durable.env = SimpleNamespace()
+    invalid = SimpleNamespace(method="GET", url="https://api.example.com/health")
+
+    response = await durable.fetch(invalid)
+    assert response.status == 404
+    assert asgi_calls == []
+
+    upload_without_length = SimpleNamespace(
+        method="PUT",
+        url=f"https://api.example.com/api/v1/trips/{TRIP_ID}/photos/{PHOTO_ID}",
+        headers={},
+    )
+    response = await durable.fetch(upload_without_length)
+    assert response.status == 411
+    assert asgi_calls == []
+
+    valid = SimpleNamespace(
+        method="GET",
+        url=f"https://api.example.com/api/v1/photos/{PHOTO_ID}/content",
+    )
+    assert await durable.fetch(valid) == "asgi-response"
+    assert asgi_calls == [(module.asgi_app, valid, durable.env)]
+
+
+@pytest.mark.parametrize(
+    ("method", "url", "headers"),
+    [
+        (
+            "POST",
+            "https://api.example.com/api/v1/auth/%6cogin",
+            {"content-length": "2"},
+        ),
+        (
+            "GET",
+            f"https://api.example.com/api/v1/ph%6ftos/{PHOTO_ID}/content",
+            {},
+        ),
+    ],
+)
+async def test_api_runtime_rejects_dedicated_routes(
+    worker_module, method, url, headers
+):
+    module, asgi_calls = worker_module
+    durable = module.ApiRuntimeDurableObject()
+    durable.env = SimpleNamespace()
+    request = SimpleNamespace(method=method, url=url, headers=headers)
+
+    response = await durable.fetch(request)
+    assert response.status == 404
+    assert asgi_calls == []
+
+
+async def test_api_runtime_executes_remaining_asgi_route(worker_module):
+    module, asgi_calls = worker_module
+    durable = module.ApiRuntimeDurableObject()
+    durable.env = SimpleNamespace()
+    request = SimpleNamespace(
+        method="POST",
+        url="https://api.example.com/api/v1/auth/refresh",
+        headers={"content-length": "2"},
+    )
+
+    assert await durable.fetch(request) == "asgi-response"
+    assert asgi_calls == [(module.asgi_app, request, durable.env)]
+
+
+@pytest.mark.parametrize(
+    ("worker_request", "expected_status"),
+    [
+        (
+            SimpleNamespace(
+                method="POST",
+                url="https://api.example.com/api/v1/auth/refresh",
+                headers={},
+            ),
+            411,
+        ),
+        (
+            SimpleNamespace(
+                method="GET",
+                url="https://api.example.com/health",
+                headers={},
+                body=object(),
+            ),
+            413,
+        ),
+    ],
+)
+async def test_api_runtime_rechecks_body_framing_before_asgi(
+    worker_module, worker_request, expected_status
+):
+    module, asgi_calls = worker_module
+    durable = module.ApiRuntimeDurableObject()
+    durable.env = SimpleNamespace()
+
+    response = await durable.fetch(worker_request)
+    assert response.status == expected_status
+    assert asgi_calls == []

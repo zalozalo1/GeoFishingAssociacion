@@ -16,7 +16,7 @@ export default function LogFinishedTripScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { padding: spacing.md, paddingBottom: 52 }, hero: { minHeight: 190, borderRadius: radii.lg, overflow: 'hidden',
+  content: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: spacing.md, paddingBottom: 52 }, hero: { minHeight: 190, borderRadius: radii.lg, overflow: 'hidden',
     backgroundColor: colors.navy, padding: spacing.lg, justifyContent: 'flex-end', marginBottom: spacing.lg },
   sun: { position: 'absolute', width: 126, height: 126, borderRadius: 63, backgroundColor: colors.accent, top: -32, right: -18, opacity: 0.94 },
   waterOne: { position: 'absolute', width: '115%', height: 58, borderRadius: 50, backgroundColor: '#0E6572', right: -40, bottom: -20, transform: [{ rotate: '-4deg' }] },

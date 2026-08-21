@@ -1,0 +1,225 @@
+import json
+from collections.abc import Awaitable, Callable, Sequence
+from typing import Any
+
+ORDINARY_BODY_BYTES = 64 * 1024
+MULTIPART_OVERHEAD_BYTES = 32 * 1024
+DEFAULT_MAX_PHOTO_BYTES = 10 * 1024 * 1024
+
+_BODY_LIMIT_DETAILS = {
+    400: "Invalid Content-Length",
+    411: "Content-Length required",
+    413: "Request body too large",
+}
+_AUTH_BODY_PATHS = frozenset(
+    {
+        "/api/v1/auth/register",
+        "/api/v1/auth/login",
+        "/api/v1/auth/refresh",
+        "/api/v1/auth/logout",
+    }
+)
+
+
+class InvalidContentLength(ValueError):
+    """The request's Content-Length cannot be trusted."""
+
+
+class RequestBodyTooLarge(BaseException):
+    """Private control-flow signal that body parsers must not translate into a 400."""
+
+
+def photo_upload_id(method: str, normalized_path: str) -> str | None:
+    segments = normalized_path.split("/")
+    if not (
+        method == "PUT"
+        and len(segments) == 7
+        and segments[:4] == ["", "api", "v1", "trips"]
+        and segments[4]
+        and segments[5] == "photos"
+        and segments[6]
+    ):
+        return None
+    return segments[6]
+
+
+def photo_content_id(method: str, normalized_path: str) -> str | None:
+    segments = normalized_path.split("/")
+    if not (
+        method == "GET"
+        and len(segments) == 6
+        and segments[:4] == ["", "api", "v1", "photos"]
+        and segments[4]
+        and segments[5] == "content"
+    ):
+        return None
+    return segments[4]
+
+
+def body_bearing_api_request(method: str, normalized_path: str) -> bool:
+    """Identify current API routes whose endpoint contract requires a request body."""
+    if method == "POST":
+        return normalized_path in _AUTH_BODY_PATHS or normalized_path == "/api/v1/trips"
+    if method != "PUT":
+        return False
+    if photo_upload_id(method, normalized_path) is not None:
+        return True
+    segments = normalized_path.split("/")
+    return bool(
+        len(segments) == 5
+        and segments[:4] == ["", "api", "v1", "trips"]
+        and segments[4]
+    )
+
+
+def body_limit_for_request(
+    method: str,
+    normalized_path: str,
+    max_photo_bytes: int,
+    *,
+    ordinary_body_bytes: int = ORDINARY_BODY_BYTES,
+    multipart_overhead_bytes: int = MULTIPART_OVERHEAD_BYTES,
+) -> int:
+    if photo_upload_id(method, normalized_path) is not None:
+        return max_photo_bytes + multipart_overhead_bytes
+    return ordinary_body_bytes
+
+
+def parse_content_length_values(values: Sequence[str | bytes]) -> int | None:
+    """Parse one Content-Length value; duplicates and combined values are invalid."""
+    if not values:
+        return None
+    if len(values) != 1:
+        raise InvalidContentLength
+    raw_value = values[0]
+    if isinstance(raw_value, bytes):
+        try:
+            raw = raw_value.decode("ascii")
+        except UnicodeDecodeError as exc:
+            raise InvalidContentLength from exc
+    else:
+        raw = raw_value
+    raw = raw.strip()
+    # A short decimal bound avoids expensive arbitrary-precision parsing of hostile input.
+    if not raw or len(raw) > 20 or not raw.isascii() or not raw.isdecimal():
+        raise InvalidContentLength
+    try:
+        return int(raw)
+    except ValueError as exc:  # pragma: no cover - guarded above, retained for fail-closed safety
+        raise InvalidContentLength from exc
+
+
+def asgi_content_length_values(scope: dict[str, Any]) -> list[bytes]:
+    return [
+        value
+        for name, value in scope.get("headers", [])
+        if bytes(name).lower() == b"content-length"
+    ]
+
+
+def max_photo_bytes_from_scope(scope: dict[str, Any], fallback: int) -> int:
+    services = scope.get("geofishing.services")
+    if services is None:
+        app = scope.get("app")
+        services = getattr(getattr(app, "state", None), "services", None)
+    configured = getattr(getattr(services, "settings", None), "max_photo_bytes", fallback)
+    try:
+        value = int(configured)
+    except (TypeError, ValueError):
+        return fallback
+    return value if value > 0 else fallback
+
+
+def body_limit_error_json(status: int) -> str:
+    return json.dumps({"detail": _BODY_LIMIT_DETAILS[status]}, separators=(",", ":"))
+
+
+async def send_body_limit_error(send: Callable[[dict[str, Any]], Awaitable[None]], status: int) -> None:
+    body = body_limit_error_json(status).encode()
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json; charset=utf-8"),
+                (b"content-length", str(len(body)).encode()),
+                (b"cache-control", b"no-store"),
+                (b"x-content-type-options", b"nosniff"),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
+class RequestBodyLimitMiddleware:
+    """Reject oversized HTTP bodies before FastAPI parses JSON or multipart data."""
+
+    def __init__(
+        self,
+        app,
+        *,
+        default_max_photo_bytes: int = DEFAULT_MAX_PHOTO_BYTES,
+        ordinary_body_bytes: int = ORDINARY_BODY_BYTES,
+        multipart_overhead_bytes: int = MULTIPART_OVERHEAD_BYTES,
+    ) -> None:
+        self.app = app
+        self.default_max_photo_bytes = default_max_photo_bytes
+        self.ordinary_body_bytes = ordinary_body_bytes
+        self.multipart_overhead_bytes = multipart_overhead_bytes
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        method = str(scope["method"])
+        # ASGI scope["path"] has already undergone the server/adapter's single decode pass.
+        normalized_path = str(scope.get("path", ""))
+        max_photo_bytes = max_photo_bytes_from_scope(
+            scope, self.default_max_photo_bytes
+        )
+        limit = body_limit_for_request(
+            method,
+            normalized_path,
+            max_photo_bytes,
+            ordinary_body_bytes=self.ordinary_body_bytes,
+            multipart_overhead_bytes=self.multipart_overhead_bytes,
+        )
+        try:
+            content_length = parse_content_length_values(
+                asgi_content_length_values(scope)
+            )
+        except InvalidContentLength:
+            await send_body_limit_error(send, 400)
+            return
+        if content_length is not None and content_length > limit:
+            await send_body_limit_error(send, 413)
+            return
+
+        received = 0
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    raise RequestBodyTooLarge
+            return message
+
+        response_started = False
+
+        async def tracked_send(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except RequestBodyTooLarge:
+            # FastAPI consumes request models/forms before it starts a response. Stop at
+            # the first over-limit chunk and never request/drain the remainder.
+            if response_started:
+                raise
+            await send_body_limit_error(send, 413)

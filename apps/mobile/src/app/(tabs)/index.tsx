@@ -1,14 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { ImageBackground, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import { ImageBackground, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Avatar, Card, MetricChip } from '@/components/ui';
+import { Avatar, Card, ErrorState, InlineError, LoadingState, MetricChip } from '@/components/ui';
 import { colors, radii, spacing } from '@/constants/colors';
-import { getSummary, listTrips } from '@/data/database';
+import { useJournalOverviewQuery } from '@/hooks/use-trips';
 import { useAuthStore } from '@/stores/auth-store';
-import type { Trip } from '@/types/models';
 
 const hero = require('../../../assets/images/fisherman-hero.jpg');
 
@@ -23,16 +21,16 @@ function ActionCard({ icon, title, body, onPress, primary = false }: { icon: key
 
 export default function Home() {
   const user = useAuthStore((state) => state.user);
-  const [recent, setRecent] = useState<Trip | null>(null);
-  const [summary, setSummary] = useState({ totalTrips: 0, totalCatches: 0, pendingChanges: 0 });
-  const load = useCallback(async () => {
-    if (!user) return;
-    const [trips, nextSummary] = await Promise.all([listTrips(user.id), getSummary(user.id)]);
-    setRecent(trips[0] ?? null); setSummary(nextSummary);
-  }, [user]);
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  const overview = useJournalOverviewQuery(Boolean(user));
   if (!user) return null;
-  return <SafeAreaView style={styles.safe}><ScrollView contentContainerStyle={styles.content}>
+  if (overview.isPending) return <SafeAreaView style={styles.safe}><LoadingState label="Loading your journal" /></SafeAreaView>;
+  if (overview.isError && !overview.data) return <SafeAreaView style={styles.safe}><ErrorState body={overview.error.message} onRetry={() => void overview.refetch()} /></SafeAreaView>;
+  const { recentTrip: recent, totalCatches, totalTrips } = overview.data;
+  return <SafeAreaView style={styles.safe}><ScrollView
+    contentContainerStyle={styles.content}
+    refreshControl={<RefreshControl refreshing={overview.isRefetching} onRefresh={() => void overview.refetch()} tintColor={colors.primary} />}
+  >
+    {overview.isError ? <InlineError body={overview.error.message} onRetry={() => void overview.refetch()} /> : null}
     <View style={styles.topbar}>
       <View><Text style={styles.eyebrow}>GOOD TO SEE YOU</Text><Text style={styles.greeting}>{user.name.split(' ')[0]}, let&apos;s fish.</Text></View>
       <Avatar name={user.name} size={46} />
@@ -47,10 +45,10 @@ export default function Home() {
       <ActionCard primary icon="journal-outline" title="Add Fishing Trip" body="Save the place, conditions, setup, and memories from your day" onPress={() => router.push('/trip/log')} />
     </View>
 
-    <View style={styles.sectionRow}><Text style={styles.section}>Your season</Text><Text style={styles.sectionHint}>Offline-first journal</Text></View>
+    <View style={styles.sectionRow}><Text style={styles.section}>Your season</Text><Text style={styles.sectionHint}>Saved to your account</Text></View>
     <View style={styles.stats}>
-      <Card style={styles.stat}><View style={styles.statIcon}><Ionicons name="map-outline" size={21} color={colors.primaryDark} /></View><Text style={styles.number}>{summary.totalTrips}</Text><Text style={styles.muted}>trips saved</Text></Card>
-      <Card style={styles.stat}><View style={[styles.statIcon, styles.coralIcon]}><Ionicons name="fish-outline" size={21} color={colors.coral} /></View><Text style={styles.number}>{summary.totalCatches}</Text><Text style={styles.muted}>catches logged</Text></Card>
+      <Card style={styles.stat}><View style={styles.statIcon}><Ionicons name="map-outline" size={21} color={colors.primaryDark} /></View><Text style={styles.number}>{totalTrips}</Text><Text style={styles.muted}>trips saved</Text></Card>
+      <Card style={styles.stat}><View style={[styles.statIcon, styles.coralIcon]}><Ionicons name="fish-outline" size={21} color={colors.coral} /></View><Text style={styles.number}>{totalCatches}</Text><Text style={styles.muted}>catches logged</Text></Card>
     </View>
 
     {recent ? <Pressable accessibilityRole="button" onPress={() => router.push(`/trip/${recent.id}`)}>
@@ -60,12 +58,11 @@ export default function Home() {
         <View style={styles.chips}><MetricChip icon="fish-outline">{recent.catchCount ?? 0} catches</MetricChip><MetricChip icon={recent.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{recent.fishingMode}</MetricChip>{recent.airPressureHpa ? <MetricChip icon="speedometer-outline">{Math.round(recent.airPressureHpa)} hPa</MetricChip> : null}</View>
       </Card>
     </Pressable> : null}
-    {summary.pendingChanges > 0 ? <View style={styles.sync}><Ionicons name="cloud-upload-outline" size={16} color={colors.primaryDark} /><Text style={styles.syncText}>{summary.pendingChanges} changes waiting to sync</Text></View> : null}
   </ScrollView></SafeAreaView>;
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background }, content: { padding: spacing.md, paddingBottom: 36, gap: spacing.md },
+  safe: { flex: 1, backgroundColor: colors.background }, content: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: spacing.md, paddingBottom: 36, gap: spacing.md },
   topbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 2, marginBottom: 2 },
   eyebrow: { color: colors.primary, fontSize: 11, fontWeight: '900', letterSpacing: 1.3 }, greeting: { color: colors.ink, fontSize: 25, fontWeight: '900', letterSpacing: -0.6, marginTop: 3 },
   hero: { minHeight: 230, borderRadius: radii.lg, overflow: 'hidden', justifyContent: 'flex-end' }, heroImage: { borderRadius: radii.lg },
@@ -82,5 +79,4 @@ const styles = StyleSheet.create({
   coralIcon: { backgroundColor: '#FFF0E7' }, number: { fontSize: 29, fontWeight: '900', color: colors.ink }, muted: { color: colors.muted, marginTop: 1 },
   recent: { gap: 8 }, recentTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, kicker: { color: colors.primary, fontSize: 10, fontWeight: '900', letterSpacing: 1.2 },
   recentTitle: { color: colors.ink, fontSize: 20, fontWeight: '900', marginTop: 2 }, date: { color: colors.muted }, chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 3 },
-  sync: { flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center' }, syncText: { color: colors.primaryDark, fontSize: 12, fontWeight: '700' },
 });

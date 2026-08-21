@@ -28,8 +28,8 @@ Open `http://localhost:3000`. Set `FASTAPI_BASE_URL` to the FastAPI origin witho
 
 A multi-stage Docker image is also provided. It builds the Next.js standalone output from the root
 npm workspace and runs as a non-root user. Compose sets `FASTAPI_BASE_URL=http://api:8000` on the
-private container network. Keep one admin replica because refresh coordination is process-local;
-see `../../docs/docker.md` for local and manual production instructions.
+private container network. Compose defaults to one admin replica, but refresh correctness does not
+depend on a single process; see `../../docs/docker.md` for local and manual production instructions.
 
 ## Checks
 
@@ -47,7 +47,11 @@ The browser sends credentials to a same-origin Next.js route handler. That handl
 
 Admin browser requests go through route handlers under `/api/admin`. The handlers attach the access token server-side and attempt one refresh after a `401`. Concurrent requests carrying the same rotating refresh token are coalesced within one Next.js server process, and a successful result is reused for 10 seconds so overlapping browser requests do not replay the old token. Cross-site mutation requests are rejected. FastAPI remains the security boundary: every admin endpoint must validate the JWT, active user status, and administrator role. The Next.js controls and route layout are user-experience protections, not authorization.
 
-The refresh coordinator is process-local. A multi-process or multi-instance dashboard must add shared refresh coordination, route one browser session consistently to one process, or use a backend refresh-rotation grace/idempotency design. Deploying multiple instances without one of those safeguards can still race on the same rotating refresh token. This repository intentionally does not choose or deploy that infrastructure.
+The refresh coordinator is process-local and remains a latency optimization. FastAPI also provides
+a narrow 10-second rotation-idempotency window backed by D1: overlapping requests with the exact old
+token receive the same verified successor, so requests landing on different Next.js isolates do not
+revoke the winning session. Reuse after that window or after the successor rotates still revokes the
+family. Keep the local coalescer, monitor refresh failures, and test the deployed multi-isolate path.
 
 Use HTTPS in any non-local environment. Cookies are automatically marked `Secure` in production; `AUTH_COOKIE_SECURE=true` can enforce that behavior during local HTTPS testing.
 
@@ -59,7 +63,7 @@ All upstream paths below are relative to `{FASTAPI_BASE_URL}/api/v1`.
 | ------ | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `POST` | `/auth/login`                                 | Accepts `{ email, password }`; returns `{ access_token, refresh_token, token_type }`                                 |
 | `POST` | `/auth/refresh`                               | Accepts `{ refresh_token }`; returns a new access token and rotated refresh token                                    |
-| `POST` | `/auth/logout`                                | Accepts `{ refresh_token }`; revokes the refresh token when supported                                                |
+| `POST` | `/auth/logout`                                | Accepts `{ refresh_token }`; revokes the entire refresh-token family                                                 |
 | `GET`  | `/auth/me`                                    | Returns the authenticated user including `role: "admin"` (or `is_admin: true`)                                       |
 | `GET`  | `/admin/stats`                                | Returns user counts keyed by `pending_users`, `active_users`, `suspended_users`, `rejected_users`, and `total_users` |
 | `GET`  | `/admin/users?status=&search=&limit=&offset=` | Returns `{ items: AdminUser[], total }`; a bare array is tolerated during early backend development                  |
