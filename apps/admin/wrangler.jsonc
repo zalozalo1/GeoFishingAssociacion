@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "geofishing-admin",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-08-13",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "vars": {
+    // Server-only base URL of the deployed FastAPI Worker. Never NEXT_PUBLIC_*.
+    "FASTAPI_BASE_URL": "https://geofishing-api.zalochkheidze.workers.dev",
+    // The dashboard is served over HTTPS on workers.dev.
+    "AUTH_COOKIE_SECURE": "true",
+    // The Worker receives the original request; there is no trusted proxy in front of it.
+    "TRUST_PROXY_HEADERS": "false"
+  }
+}
