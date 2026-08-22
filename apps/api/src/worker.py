@@ -155,11 +155,15 @@ def pre_asgi_body_guard(request: Any, env: Any) -> Response | None:
         )
     except InvalidContentLength:
         return body_limit_response(400, request, env)
-    request_body = getattr(request, "body", None)
-    # Pyodide's native `jsnull` is falsey, while a ReadableStream proxy is truthy.
-    has_body_stream = bool(request_body)
     if not body_bearing_api_request(method, normalized_path):
-        if has_body_stream or (content_length is not None and content_length > 0):
+        # Stream presence cannot be used here. workerd exposes a non-null, empty
+        # ReadableStream for an ordinary bodyless POST/DELETE, so `bool(request.body)`
+        # is true even when no bytes were sent and no Content-Length was declared.
+        # Treating that as a body rejected every admin action and every trip delete
+        # with 413. Only a declared positive length proves a body before the ASGI
+        # adapter runs; RequestBodyLimitMiddleware still counts streamed bytes against
+        # the ordinary 64 KiB limit for these routes.
+        if content_length is not None and content_length > 0:
             return body_limit_response(413, request, env)
         return None
     if content_length is None:

@@ -507,10 +507,17 @@ class JournalRepository:
         if not results[0].rows:
             return "not_found", None, []
         summary = results[0].rows[0]
+        # `rows_affected` counts cascaded rows as well as the trip itself: D1 reports
+        # SQLite's total change count, so a trip with dependent photos/catches/events
+        # reports 1 + len(dependents). Requiring exactly 1 rejected every trip that had
+        # any dependent row, returning 409 to the client *after* the delete had already
+        # committed -- which also skipped R2 cleanup and orphaned the objects. The SQL
+        # predicate already enforces the version and photo-count guard, so any positive
+        # count means the trip row matched and was removed.
         if (
             int(summary["version"]) != expected_version
             or int(summary["photo_count"]) != expected_photo_count
-            or results[2].rows_affected != 1
+            or results[2].rows_affected < 1
         ):
             return "conflict", {
                 "version": int(summary["version"]),

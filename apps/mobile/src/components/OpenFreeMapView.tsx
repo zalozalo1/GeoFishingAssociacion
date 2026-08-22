@@ -17,6 +17,11 @@ export interface OpenFreeMapMarker extends MapCoordinate {
   selected?: boolean;
 }
 
+export interface MapUserLocation extends MapCoordinate {
+  /** Radius in metres drawn as the translucent halo around the dot. */
+  accuracy?: number | null;
+}
+
 export interface OpenFreeMapHandle {
   focusCoordinates: (coordinates: MapCoordinate[], singleMarkerZoom?: number) => void;
 }
@@ -24,6 +29,7 @@ export interface OpenFreeMapHandle {
 interface OpenFreeMapViewProps {
   accessibilityLabel: string;
   markers: OpenFreeMapMarker[];
+  userLocation?: MapUserLocation | null;
   onMapPress?: (coordinate: MapCoordinate) => void;
   onMarkerDragEnd?: (id: string, coordinate: MapCoordinate) => void;
   onMarkerPress?: (id: string) => void;
@@ -32,7 +38,8 @@ interface OpenFreeMapViewProps {
 type MapCommand =
   | { type: 'focus'; coordinates: MapCoordinate[]; singleMarkerZoom: number }
   | { type: 'markers'; markers: OpenFreeMapMarker[] }
-  | { type: 'resize' };
+  | { type: 'resize' }
+  | { type: 'userLocation'; location: MapUserLocation | null };
 
 type MapMessage =
   | { type: 'error' }
@@ -150,6 +157,44 @@ const MAP_DOCUMENT = `<!doctype html>
       height: 12px;
     }
 
+    .user-location {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 28px;
+      height: 28px;
+      pointer-events: none;
+    }
+
+    .user-location-halo {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background: rgba(26, 115, 232, 0.28);
+      transform: scale(0.55);
+      animation: user-location-pulse 2.4s ease-out infinite;
+    }
+
+    .user-location-core {
+      position: absolute;
+      inset: 5px;
+      box-sizing: border-box;
+      border: 3px solid #ffffff;
+      border-radius: 50%;
+      background: #1a73e8;
+      box-shadow: 0 2px 6px rgba(16, 47, 58, 0.45);
+    }
+
+    @keyframes user-location-pulse {
+      0% { transform: scale(0.55); opacity: 0.85; }
+      70% { transform: scale(1.9); opacity: 0; }
+      100% { transform: scale(1.9); opacity: 0; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .user-location-halo { animation: none; opacity: 0.5; }
+    }
+
     .map-attribution {
       position: absolute;
       z-index: 2;
@@ -191,6 +236,11 @@ const MAP_DOCUMENT = `<!doctype html>
       var mapMarkers = new Map();
       var pendingFocus = null;
       var pendingMarkers = [];
+      var pendingUserLocation = null;
+      var userMarker = null;
+      var ACCURACY_SOURCE = 'user-accuracy';
+      var ACCURACY_MAX_METERS = 4000;
+      var EARTH_RADIUS_M = 6378137;
 
       function post(message) {
         if (window.ReactNativeWebView) {
@@ -295,10 +345,85 @@ const MAP_DOCUMENT = `<!doctype html>
         });
       }
 
+      function accuracyRing(location) {
+        var radius = Math.min(location.accuracy, ACCURACY_MAX_METERS);
+        var latitudeSpan = (radius / EARTH_RADIUS_M) * (180 / Math.PI);
+        var longitudeSpan = latitudeSpan / Math.max(0.01, Math.cos(location.latitude * Math.PI / 180));
+        var ring = [];
+        for (var step = 0; step <= 64; step += 1) {
+          var angle = (step / 64) * 2 * Math.PI;
+          ring.push([
+            location.longitude + longitudeSpan * Math.cos(angle),
+            location.latitude + latitudeSpan * Math.sin(angle),
+          ]);
+        }
+        return {
+          type: 'FeatureCollection',
+          features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } }],
+        };
+      }
+
+      function drawAccuracy(collection) {
+        var source = map.getSource(ACCURACY_SOURCE);
+        if (source) {
+          source.setData(collection);
+          return;
+        }
+        map.addSource(ACCURACY_SOURCE, { type: 'geojson', data: collection });
+        map.addLayer({
+          id: ACCURACY_SOURCE + '-fill',
+          type: 'fill',
+          source: ACCURACY_SOURCE,
+          paint: { 'fill-color': '#1a73e8', 'fill-opacity': 0.12 },
+        });
+        map.addLayer({
+          id: ACCURACY_SOURCE + '-line',
+          type: 'line',
+          source: ACCURACY_SOURCE,
+          paint: { 'line-color': '#1a73e8', 'line-opacity': 0.35, 'line-width': 1 },
+        });
+      }
+
+      var EMPTY_COLLECTION = { type: 'FeatureCollection', features: [] };
+
+      function setUserLocation(location) {
+        pendingUserLocation = location && isCoordinate(location) ? location : null;
+        if (!loaded || !map) return;
+
+        if (!pendingUserLocation) {
+          if (userMarker) { userMarker.remove(); userMarker = null; }
+          if (map.getSource(ACCURACY_SOURCE)) drawAccuracy(EMPTY_COLLECTION);
+          return;
+        }
+
+        var position = [pendingUserLocation.longitude, pendingUserLocation.latitude];
+        if (!userMarker) {
+          var element = document.createElement('div');
+          element.className = 'user-location';
+          element.setAttribute('aria-label', 'Your current location');
+          var halo = document.createElement('span');
+          halo.className = 'user-location-halo';
+          var core = document.createElement('span');
+          core.className = 'user-location-core';
+          element.appendChild(halo);
+          element.appendChild(core);
+          userMarker = new window.maplibregl.Marker({ element: element, pitchAlignment: 'map' })
+            .setLngLat(position)
+            .addTo(map);
+        } else {
+          userMarker.setLngLat(position);
+        }
+
+        var accuracy = pendingUserLocation.accuracy;
+        var hasAccuracy = typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy > 0;
+        drawAccuracy(hasAccuracy ? accuracyRing(pendingUserLocation) : EMPTY_COLLECTION);
+      }
+
       window.GeoFishingMap = {
         receive: function (command) {
           if (!command || typeof command.type !== 'string') return;
           if (command.type === 'markers') replaceMarkers(command.markers);
+          if (command.type === 'userLocation') setUserLocation(command.location);
           if (command.type === 'resize' && map) {
             map.resize();
             window.setTimeout(function () { if (map) map.resize(); }, 120);
@@ -343,6 +468,7 @@ const MAP_DOCUMENT = `<!doctype html>
             loaded = true;
             if (loadTimer) window.clearTimeout(loadTimer);
             replaceMarkers(pendingMarkers);
+            setUserLocation(pendingUserLocation);
             if (pendingFocus) {
               focusCoordinates(pendingFocus.coordinates, pendingFocus.singleMarkerZoom);
             }
@@ -440,6 +566,7 @@ function commandScript(command: MapCommand): string {
 export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProps>(function OpenFreeMapView({
   accessibilityLabel,
   markers,
+  userLocation = null,
   onMapPress,
   onMarkerDragEnd,
   onMarkerPress,
@@ -447,6 +574,7 @@ export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProp
   const webViewRef = useRef<WebView>(null);
   const readyRef = useRef(false);
   const markersRef = useRef(markers);
+  const userLocationRef = useRef(userLocation);
   const lastFocusRef = useRef<MapCommand & { type: 'focus' } | null>(null);
   const [phase, setPhase] = useState<'error' | 'loading' | 'ready'>('loading');
 
@@ -471,6 +599,11 @@ export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProp
     if (readyRef.current) sendCommand({ type: 'markers', markers });
   }, [markers, sendCommand]);
 
+  useEffect(() => {
+    userLocationRef.current = userLocation;
+    if (readyRef.current) sendCommand({ type: 'userLocation', location: userLocation });
+  }, [sendCommand, userLocation]);
+
   const handleMessage = useCallback((event: WebViewMessageEvent) => {
     const message = parseMapMessage(event.nativeEvent.data);
     if (!message) return;
@@ -479,6 +612,7 @@ export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProp
       readyRef.current = true;
       setPhase('ready');
       sendCommand({ type: 'markers', markers: markersRef.current });
+      sendCommand({ type: 'userLocation', location: userLocationRef.current });
       if (lastFocusRef.current) sendCommand(lastFocusRef.current);
       sendCommand({ type: 'resize' });
       return;

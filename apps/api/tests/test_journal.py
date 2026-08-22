@@ -703,3 +703,50 @@ def test_journal_openapi_contract_and_legacy_sync_absence():
     assert set(paths["/api/v1/trips/{trip_id}"]) >= {"get", "put", "delete"}
     assert "id" in schema["components"]["schemas"]["TripCreateRequest"]["required"]
     assert "version" in schema["components"]["schemas"]["TripUpdateRequest"]["required"]
+
+
+class _CascadeDeleteDb:
+    """Stub D1: reports SQLite's total change count, which includes cascaded rows."""
+
+    def __init__(self, cascaded: int) -> None:
+        self.cascaded = cascaded
+
+    async def batch(self, statements):
+        from geofishing_api.db.base import QueryResult
+
+        return [
+            QueryResult(rows=[{
+                "version": 1, "catch_count": 0, "event_count": 0, "photo_count": 2,
+            }]),
+            QueryResult(rows=[{"storage_key": "users/u/photos/a"}]),
+            # 1 trip row + however many dependents cascaded.
+            QueryResult(rows_affected=1 + self.cascaded),
+        ]
+
+
+@pytest.mark.parametrize("cascaded", [0, 1, 2, 7])
+async def test_delete_accepts_cascaded_change_counts(cascaded):
+    """D1 counts ON DELETE CASCADE rows in meta.changes.
+
+    Requiring exactly one changed row made every trip holding a photo, catch, or
+    event report 409 after the delete had already committed, which also skipped
+    R2 cleanup. Any positive count means the guarded predicate matched.
+    """
+    from geofishing_api.repositories import JournalRepository
+
+    repository = JournalRepository(_CascadeDeleteDb(cascaded))
+    outcome, result, keys = await repository.delete_trip("trip-1", "user-1", 1, 2)
+
+    assert outcome == "deleted"
+    assert result["trip_id"] == "trip-1"
+    assert keys == ["users/u/photos/a"]
+
+
+async def test_delete_still_conflicts_when_predicate_matches_nothing():
+    from geofishing_api.repositories import JournalRepository
+
+    repository = JournalRepository(_CascadeDeleteDb(-1))  # 1 + (-1) == 0 rows changed
+    outcome, result, keys = await repository.delete_trip("trip-1", "user-1", 1, 2)
+
+    assert outcome == "conflict"
+    assert keys == []

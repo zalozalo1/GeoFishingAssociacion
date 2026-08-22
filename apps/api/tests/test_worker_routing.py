@@ -440,17 +440,59 @@ async def test_worker_guard_prefers_native_js_headers_without_httpmessage_conver
         ("DELETE", f"https://api.example.com/api/v1/trips/{TRIP_ID}?version=1"),
     ],
 )
-async def test_worker_rejects_undeclared_body_on_other_methods_before_asgi(
+async def test_worker_admits_undeclared_empty_stream_on_other_methods(
     worker_module, method, url
 ):
+    """workerd gives bodyless POST/DELETE a non-null, empty ReadableStream.
+
+    A truthy `request.body` therefore cannot mean "carries a body". Rejecting on it
+    made every admin action and every trip delete fail with 413 against a real
+    Worker, while these test doubles passed because they omitted `body` entirely.
+    Undeclared framing is admitted here; RequestBodyLimitMiddleware still bounds
+    anything that actually streams in.
+    """
     module, asgi_calls = worker_module
     request = SimpleNamespace(method=method, url=url, headers={}, body=object())
+    durable_calls = []
+    names = []
     entrypoint = module.Default()
-    entrypoint.env = SimpleNamespace()
+    entrypoint.env = SimpleNamespace(
+        PHOTO_IO=FakeDurableNamespace("photo-io-response", durable_calls, names),
+        API_RUNTIME=FakeDurableNamespace(
+            "api-runtime-response", durable_calls, names
+        ),
+    )
 
     response = await entrypoint.fetch(request)
-    assert response.status == 413
-    assert response.body == '{"detail":"Request body too large"}'
+    assert response in ("api-runtime-response", "photo-io-response")
+    assert asgi_calls == []
+
+
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        ("POST", "https://api.example.com/api/v1/admin/users/user-1/approve"),
+        ("POST", "https://api.example.com/api/v1/admin/users/user-1/suspend"),
+        ("DELETE", f"https://api.example.com/api/v1/trips/{TRIP_ID}?version=1&photo_count=0"),
+    ],
+)
+async def test_worker_admin_actions_and_delete_survive_empty_body_stream(
+    worker_module, method, url
+):
+    """Regression: these are the routes the 413 bug actually broke in production."""
+    module, asgi_calls = worker_module
+    request = SimpleNamespace(method=method, url=url, headers={}, body=object())
+    durable_calls = []
+    names = []
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace(
+        API_RUNTIME=FakeDurableNamespace(
+            "api-runtime-response", durable_calls, names
+        )
+    )
+
+    assert await entrypoint.fetch(request) == "api-runtime-response"
+    assert names == ["api-runtime-v1"]
     assert asgi_calls == []
 
 
@@ -763,10 +805,12 @@ async def test_api_runtime_executes_remaining_asgi_route(worker_module):
             411,
         ),
         (
+            # A declared length is the only proof of a body on a bodyless route:
+            # workerd hands an empty stream to ordinary bodyless requests too.
             SimpleNamespace(
                 method="GET",
                 url="https://api.example.com/health",
-                headers={},
+                headers={"content-length": "1"},
                 body=object(),
             ),
             413,

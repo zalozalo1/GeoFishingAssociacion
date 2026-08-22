@@ -53,6 +53,7 @@ export default function MapScreen() {
     <FlatList
       contentContainerStyle={styles.content}
       data={trips}
+      keyboardShouldPersistTaps="handled"
       keyExtractor={(item) => item.id}
       refreshControl={<RefreshControl refreshing={tripsQuery.isRefetching}
         onRefresh={() => void tripsQuery.refetch()} tintColor={colors.primary} />}
