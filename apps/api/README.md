@@ -91,9 +91,12 @@ The script only promotes an existing local account; it never accepts or stores a
 
 ## Authentication and authorization
 
-- Registration fields are name, email, and password; the initial status is `pending`.
+- Registration fields are name, email, and password; the initial status is `pending` and the
+  email address starts unconfirmed.
 - Passwords use Argon2id. Plain-text passwords are never persisted.
-- Login is allowed only for `active` accounts.
+- Login requires a confirmed email address **and** an `active` status, in that order: an
+  unconfirmed address returns 403 with a message the client uses to reopen the code screen,
+  which a generic "account is pending" response could not.
 - Access JWTs default to 15 minutes. Refresh JWTs default to 30 days, are rotated on every use,
   and only their SHA-256 hashes are stored. A direct concurrent/lost-response retry within
   `APP_REFRESH_ROTATION_GRACE_SECONDS` (10 seconds by default) reconstructs and returns the exact
@@ -104,6 +107,53 @@ The script only promotes an existing local account; it never accepts or stores a
 - Allowed V1 transitions are `pending -> active`, `pending -> rejected`, `active -> suspended`,
   and `suspended -> active`. Rejected is terminal. An administrator cannot self-suspend.
 
+## Email verification and transactional mail
+
+Registration proves address ownership with a six-digit code before an administrator reviews
+anything, and approval is announced by email.
+
+Flow:
+
+1. `POST /api/v1/auth/register` creates the pending account, stores one challenge, and emails the
+   code. The response carries `verification_email_sent` so the app can offer "resend" instead of
+   claiming a mail was delivered that never left.
+2. `POST /api/v1/auth/verify-email` with `{email, code}` confirms the address. Re-submitting the
+   winning code stays successful so a lost response cannot strand the app on the code screen.
+3. The member then waits on the "awaiting confirmation" screen.
+4. `POST /api/v1/admin/users/{id}/approve` activates the account and emails the member; `reject`
+   emails them as well.
+
+`POST /api/v1/auth/resend-verification` issues a replacement code, which resets the attempt
+counter and retires the previous one.
+
+Hardening:
+
+- Only an HMAC fingerprint of the code (keyed with `APP_JWT_SECRET`) is stored, so a leaked row
+  cannot be reversed across the small six-digit space.
+- Codes expire after `APP_EMAIL_VERIFICATION_TTL_MINUTES` and allow
+  `APP_EMAIL_VERIFICATION_MAX_ATTEMPTS` wrong guesses before requiring a resend.
+- `verify-email` and `resend-verification` answer identically for an unknown address, a wrong
+  code, an expired code, and a throttled resend, so neither endpoint becomes an
+  account-existence oracle.
+- Every send is best-effort: a mail outage is logged and never fails registration or turns a
+  committed approval into an error the administrator would retry.
+
+Transports:
+
+| Runtime | Adapter | Notes |
+| --- | --- | --- |
+| Uvicorn / Docker | `emails/smtp.py` | stdlib `smtplib`, run off the event loop |
+| Python Worker | `emails/smtp_socket.py` | SMTP over `cloudflare:sockets`; Pyodide has no `socket` |
+
+Configure with `APP_SMTP_HOST`, `APP_SMTP_PORT`, `APP_SMTP_SECURITY` (`starttls`, `ssl`, or
+`none`), `APP_SMTP_USERNAME`, `APP_SMTP_PASSWORD`, `APP_EMAIL_FROM_ADDRESS`, and
+`APP_EMAIL_FROM_NAME`. Leaving `APP_SMTP_HOST` empty disables delivery and logs each rendered
+message instead, which keeps local registration usable without a mail account.
+
+**Cloudflare blocks outbound port 25.** On the Worker only the submission ports work: 587 with
+`starttls` or 465 with `ssl`. Set `APP_SMTP_PASSWORD` with `wrangler secret put`, never in
+`wrangler.toml`.
+
 Admin API contract:
 
 - `GET /api/v1/admin/stats`
@@ -112,6 +162,8 @@ Admin API contract:
 - `POST /api/v1/admin/users/{id}/reject`
 - `POST /api/v1/admin/users/{id}/suspend`
 - `POST /api/v1/admin/users/{id}/reactivate`
+
+Approve and reject email the member; suspend and reactivate do not.
 
 ## Backend-first journal contract
 
@@ -257,15 +309,28 @@ hardening paths. See `../../docs/architecture.md` for the evaluated trade-off.
    `npx wrangler@4.122.0 d1 migrations apply <database-name> --remote`. The configured
    `d1_migrations` table records successful files and a failed migration is rolled back. Run `list`
    again and explicitly verify the expected tables, refresh-token `issued_at` column, journal
-   indexes, foreign-key cascades, and a restore before deployment. Migration `0007` is intentionally
-   not rerunnable outside that ledger. If a database predates the ledger, stop and perform an
-   audited schema/data baseline; never mark files applied or replay them by guesswork.
+   indexes, foreign-key cascades, and a restore before deployment. Migrations `0007` and `0008` are
+   intentionally not rerunnable outside that ledger: `0008` adds `users.email_verified_at`, creates
+   `email_verifications`, and backfills every pre-existing account as verified so accounts created
+   before email verification existed are not locked out of login. Apply it **before** deploying the
+   Worker; the login path reads that column and a Worker running ahead of the migration returns 500.
+   If a database predates the ledger, stop and perform an audited schema/data baseline; never mark
+   files applied or replay them by guesswork.
 5. Register the first admin through the deployed API, then manually update that known user's
    `role='admin'` and `status='active'` in D1. Review the email and database target carefully.
 6. Set `APP_JWT_SECRET` with at least 32 cryptographically random characters as a Worker secret.
    Never put it in `wrangler.toml` or source control.
 7. Set exact dashboard origins in `APP_ALLOWED_ORIGINS`; wildcard origins are intentionally not
    supported.
+7b. For transactional email, set `APP_SMTP_HOST`, `APP_SMTP_PORT`, `APP_SMTP_SECURITY`,
+   `APP_SMTP_USERNAME`, `APP_EMAIL_FROM_ADDRESS`, and `APP_EMAIL_FROM_NAME` in `wrangler.toml`
+   `[vars]`, and set `APP_SMTP_PASSWORD` as a Worker secret. Cloudflare refuses outbound port 25,
+   so use 587 with `starttls` or 465 with `ssl`; port 25 is rejected before any connection is
+   attempted. Publish SPF/DKIM/DMARC for the sending domain, then send one real registration and
+   one approval through the deployed Worker and confirm both arrive: the Workers SMTP transport
+   talks to `cloudflare:sockets` and cannot be exercised from a local test run. While
+   `APP_SMTP_HOST` is empty the Worker logs each message and members never receive a code, so
+   registration cannot complete.
 8. Before exposing the API publicly, manually configure reviewed edge or gateway rate limits for
    `POST /api/v1/auth/login`, `POST /api/v1/auth/register`, `POST /api/v1/auth/refresh`, photo
    upload/content, and abusive general API traffic. Add measured per-member trip/storage quotas for

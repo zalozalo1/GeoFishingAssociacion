@@ -5,8 +5,11 @@ from geofishing_api.schemas.auth import (
     RefreshRequest,
     RegisterRequest,
     RegistrationResponse,
+    ResendVerificationRequest,
     TokenPair,
     UserResponse,
+    VerificationResponse,
+    VerifyEmailRequest,
 )
 from geofishing_api.schemas.common import MessageResponse
 from geofishing_api.schemas.journal import (
@@ -37,6 +40,7 @@ __all__ = [
     "RefreshRequest",
     "RegisterRequest",
     "RegistrationResponse",
+    "ResendVerificationRequest",
     "TokenPair",
     "TripCreateRequest",
     "TripDetailResponse",
@@ -48,4 +52,6 @@ __all__ = [
     "UserListResponse",
     "UserResponse",
     "UserStatusResponse",
+    "VerificationResponse",
+    "VerifyEmailRequest",
 ]

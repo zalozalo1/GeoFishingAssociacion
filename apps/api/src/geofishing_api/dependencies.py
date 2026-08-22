@@ -7,8 +7,10 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from geofishing_api.config import Settings, get_settings
 from geofishing_api.db.base import Database
+from geofishing_api.emails import EmailSender, build_email_sender
 from geofishing_api.enums import UserRole, UserStatus
 from geofishing_api.repositories import (
+    EmailVerificationRepository,
     JournalRepository,
     RefreshTokenRepository,
     UserRepository,
@@ -25,19 +27,28 @@ class Services:
     db: Database
     photos: PhotoStorage
     security: SecurityService
+    emails: EmailSender
     users: UserRepository
     refresh_tokens: RefreshTokenRepository
+    verifications: EmailVerificationRepository
     journal: JournalRepository
 
 
-def build_services(settings: Settings, db: Database, photos: PhotoStorage) -> Services:
+def build_services(
+    settings: Settings,
+    db: Database,
+    photos: PhotoStorage,
+    emails: EmailSender | None = None,
+) -> Services:
     return Services(
         settings=settings,
         db=db,
         photos=photos,
         security=SecurityService(settings),
+        emails=emails if emails is not None else build_email_sender(settings),
         users=UserRepository(db),
         refresh_tokens=RefreshTokenRepository(db),
+        verifications=EmailVerificationRepository(db),
         journal=JournalRepository(db),
     )
 

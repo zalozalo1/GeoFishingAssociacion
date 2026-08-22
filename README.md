@@ -51,6 +51,13 @@ uv run uvicorn geofishing_api.main:app --reload
 The API creates its local SQLite database and applies local migrations at startup. Follow
 the API README's explicit first-administrator step before using the dashboard.
 
+Registration now confirms the email address with a six-digit code before an administrator
+reviews it, and approval is announced by email. Set `APP_SMTP_*` and `APP_EMAIL_FROM_ADDRESS`
+in `apps/api/.env` to send real mail; while `APP_SMTP_HOST` is empty the API logs each rendered
+message instead, so the code appears in the API console and local registration still works.
+Cloudflare Workers cannot open outbound port 25 -- use 587 with STARTTLS or 465 with implicit
+TLS. See the API README's "Email verification and transactional mail" section.
+
 Prepare the admin dashboard:
 
 ```powershell

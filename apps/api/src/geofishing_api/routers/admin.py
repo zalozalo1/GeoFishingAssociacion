@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Query, status
 
 from geofishing_api.dependencies import CurrentAdmin, ServicesDep
+from geofishing_api.emails import approval_email, rejection_email, send_best_effort
 from geofishing_api.enums import UserStatus
 from geofishing_api.routers.auth import user_response
 from geofishing_api.schemas import AdminStats, UserListResponse, UserStatusResponse
@@ -59,12 +60,22 @@ async def transition(
 
 @router.post("/users/{user_id}/approve", response_model=UserStatusResponse)
 async def approve(user_id: str, admin: CurrentAdmin, services: ServicesDep) -> UserStatusResponse:
-    return await transition(user_id, UserStatus.PENDING, UserStatus.ACTIVE, admin, services)
+    result = await transition(user_id, UserStatus.PENDING, UserStatus.ACTIVE, admin, services)
+    # The decision is already committed, so a mail outage must not turn a successful
+    # approval into an error the administrator would retry against an active account.
+    await send_best_effort(
+        services.emails, approval_email(str(result.user.email), result.user.name)
+    )
+    return result
 
 
 @router.post("/users/{user_id}/reject", response_model=UserStatusResponse)
 async def reject(user_id: str, admin: CurrentAdmin, services: ServicesDep) -> UserStatusResponse:
-    return await transition(user_id, UserStatus.PENDING, UserStatus.REJECTED, admin, services)
+    result = await transition(user_id, UserStatus.PENDING, UserStatus.REJECTED, admin, services)
+    await send_best_effort(
+        services.emails, rejection_email(str(result.user.email), result.user.name)
+    )
+    return result
 
 
 @router.post("/users/{user_id}/suspend", response_model=UserStatusResponse)

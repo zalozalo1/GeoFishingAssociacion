@@ -23,7 +23,9 @@ interface AuthState {
   bootstrap: () => Promise<void>;
   retryVerification: () => Promise<void>;
   login: (email: string, password: string) => Promise<User>;
-  register: (name: string, email: string, password: string) => Promise<User>;
+  register: (name: string, email: string, password: string) => Promise<api.RegistrationResult>;
+  verifyEmail: (email: string, code: string) => Promise<User>;
+  resendVerification: (email: string) => Promise<string>;
   refreshProfile: () => Promise<void>;
   logout: () => Promise<void>;
   clearError: () => void;
@@ -157,16 +159,46 @@ export const useAuthStore = create<AuthState>((set) => ({
     const generation = beginSessionTransition();
     set({ busy: true, error: null });
     try {
-      const user = await api.register(
+      const result = await api.register(
         { name: name.trim(), email: email.trim().toLowerCase(), password },
         generation,
       );
+      assertSessionGeneration(generation);
+      set({ user: result.user, busy: false, verificationError: null });
+      return result;
+    } catch (error) {
+      if (isSessionCancelled(error)) throw error;
+      const message = error instanceof Error ? error.message : 'Unable to register';
+      set({ busy: false, error: message });
+      throw error;
+    }
+  },
+  verifyEmail: async (email, code) => {
+    const generation = getSessionGeneration();
+    set({ busy: true, error: null });
+    try {
+      const user = await api.verifyEmail(email.trim().toLowerCase(), code, generation);
       assertSessionGeneration(generation);
       set({ user, busy: false, verificationError: null });
       return user;
     } catch (error) {
       if (isSessionCancelled(error)) throw error;
-      const message = error instanceof Error ? error.message : 'Unable to register';
+      const message = error instanceof Error ? error.message : 'Unable to confirm this code';
+      set({ busy: false, error: message });
+      throw error;
+    }
+  },
+  resendVerification: async (email) => {
+    const generation = getSessionGeneration();
+    set({ busy: true, error: null });
+    try {
+      const message = await api.resendVerification(email.trim().toLowerCase(), generation);
+      assertSessionGeneration(generation);
+      set({ busy: false });
+      return message;
+    } catch (error) {
+      if (isSessionCancelled(error)) throw error;
+      const message = error instanceof Error ? error.message : 'Unable to send a new code';
       set({ busy: false, error: message });
       throw error;
     }

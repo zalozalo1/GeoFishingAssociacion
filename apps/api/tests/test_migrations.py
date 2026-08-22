@@ -115,3 +115,47 @@ def test_refresh_issued_at_migration_backfills_existing_tokens():
         assert row == (1_785_571_200,)
     finally:
         connection.close()
+
+
+def test_email_verification_migration_backfills_pre_existing_accounts():
+    migrations = Path(__file__).parents[1] / "migrations"
+    connection = sqlite3.connect(":memory:")
+    try:
+        connection.executescript((migrations / "0001_initial.sql").read_text(encoding="utf-8"))
+        connection.execute(
+            "INSERT INTO users(id,name,email,password_hash,status,role,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (
+                "user-1", "Angler", "angler@example.com", "hash", "active", "user",
+                "2026-08-01T08:00:00.000Z", "2026-08-01T08:00:00.000Z",
+            ),
+        )
+
+        connection.executescript(
+            (migrations / "0008_email_verification.sql").read_text(encoding="utf-8")
+        )
+
+        # Accounts created before verification existed must not be locked out of login,
+        # which now refuses any user whose email_verified_at is NULL.
+        assert connection.execute(
+            "SELECT email_verified_at FROM users WHERE id='user-1'"
+        ).fetchone() == ("2026-08-01T08:00:00.000Z",)
+
+        connection.execute(
+            "INSERT INTO email_verifications(user_id,code_hash,expires_at,sent_at,created_at) "
+            "VALUES(?,?,?,?,?)",
+            (
+                "user-1", "fingerprint", "2026-08-01T08:15:00.000Z",
+                "2026-08-01T08:00:00.000Z", "2026-08-01T08:00:00.000Z",
+            ),
+        )
+        assert connection.execute(
+            "SELECT attempts FROM email_verifications WHERE user_id='user-1'"
+        ).fetchone() == (0,)
+
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("DELETE FROM users WHERE id='user-1'")
+        # The challenge is worthless without its account and must not outlive it.
+        assert connection.execute("SELECT COUNT(*) FROM email_verifications").fetchone() == (0,)
+    finally:
+        connection.close()

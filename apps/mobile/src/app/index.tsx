@@ -8,6 +8,9 @@ export default function Index() {
   const { ready, user } = useAuthStore();
   if (!ready) return <View style={styles.loading}><ActivityIndicator color={colors.primary} size="large" /></View>;
   if (!user) return <Redirect href="/(auth)/login" />;
+  if (!user.emailVerified && user.status === 'pending') {
+    return <Redirect href={{ pathname: '/(auth)/verify-email', params: { email: user.email } }} />;
+  }
   if (user.status !== 'active') return <Redirect href="/(auth)/pending" />;
   return <Redirect href="/(tabs)" />;
 }

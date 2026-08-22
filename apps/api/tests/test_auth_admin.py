@@ -2,7 +2,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from conftest import login
+from conftest import login, verify_email
 
 from geofishing_api.config import Settings
 from geofishing_api.security import SecurityService, TokenError
@@ -10,16 +10,27 @@ from geofishing_api.time import isoformat, utc_now
 
 
 async def test_pending_registration_requires_admin_approval(context):
-    client, _ = context
+    client, services = context
     register = await client.post("/api/v1/auth/register", json={
         "name": "Angler", "email": "angler@example.com", "password": "StrongPassword123!",
     })
     assert register.status_code == 201
     assert register.json()["user"]["status"] == "pending"
+    assert register.json()["user"]["email_verified"] is False
+    unverified = await client.post("/api/v1/auth/login", json={
+        "email": "angler@example.com", "password": "StrongPassword123!",
+    })
+    assert unverified.status_code == 403
+    assert "not confirmed" in unverified.json()["detail"]
+
+    verified = await verify_email(client, services, "angler@example.com")
+    assert verified["user"]["email_verified"] is True
+    assert verified["user"]["status"] == "pending"
     denied = await client.post("/api/v1/auth/login", json={
         "email": "angler@example.com", "password": "StrongPassword123!",
     })
     assert denied.status_code == 403
+    assert denied.json()["detail"] == "Account is pending"
 
     admin = await login(client, "admin@example.com", "AdminPassword123!")
     user_id = register.json()["user"]["id"]
@@ -29,6 +40,8 @@ async def test_pending_registration_requires_admin_approval(context):
     )
     assert approved.status_code == 200
     assert approved.json()["user"]["status"] == "active"
+    approval = services.emails.sent_to("angler@example.com")[-1]
+    assert "approved" in approval.subject
     await login(client, "angler@example.com", "StrongPassword123!")
 
 
@@ -183,11 +196,12 @@ async def test_logout_with_old_token_revokes_current_successor(context):
 
 
 async def test_suspension_revokes_tokens_and_access(context):
-    client, _ = context
+    client, services = context
     registered = await client.post("/api/v1/auth/register", json={
         "name": "Active Angler", "email": "active@example.com", "password": "StrongPassword123!",
     })
     user_id = registered.json()["user"]["id"]
+    await verify_email(client, services, "active@example.com")
     admin = await login(client, "admin@example.com", "AdminPassword123!")
     admin_headers = {"Authorization": f"Bearer {admin['access_token']}"}
     await client.post(f"/api/v1/admin/users/{user_id}/approve", headers=admin_headers)

@@ -7,6 +7,7 @@ export interface User {
   email: string;
   status: UserStatus;
   role: UserRole;
+  emailVerified: boolean;
 }
 
 export type FishingMode = 'shore' | 'boat';

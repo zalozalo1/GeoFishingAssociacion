@@ -182,6 +182,7 @@ export function apiUrl(path: string): string {
 
 interface ApiUser {
   id: string; name: string; email: string; status: User['status']; role?: User['role'];
+  email_verified?: boolean;
 }
 
 interface AuthResponse {
@@ -190,17 +191,51 @@ interface AuthResponse {
   user: ApiUser;
 }
 
-const mapUser = (user: ApiUser): User => ({ ...user, role: user.role ?? 'user' });
+interface RegistrationResponse {
+  user: ApiUser;
+  verification_email_sent?: boolean;
+}
+
+export interface RegistrationResult {
+  user: User;
+  verificationEmailSent: boolean;
+}
+
+const mapUser = (user: ApiUser): User => ({
+  ...user,
+  role: user.role ?? 'user',
+  emailVerified: user.email_verified ?? false,
+});
 
 export async function register(input: { name: string; email: string; password: string },
-  generation: number): Promise<User> {
-  const data = await publicApiFetch<{ user?: ApiUser } & ApiUser>('/api/v1/auth/register', {
+  generation: number): Promise<RegistrationResult> {
+  const data = await publicApiFetch<RegistrationResponse & ApiUser>('/api/v1/auth/register', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }, generation);
   const user = mapUser(data.user ?? data);
   await savePendingUser(user, generation);
   assertSessionGeneration(generation);
+  return { user, verificationEmailSent: data.verification_email_sent ?? false };
+}
+
+export async function verifyEmail(email: string, code: string, generation: number): Promise<User> {
+  const data = await publicApiFetch<{ user: ApiUser }>('/api/v1/auth/verify-email', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, code }),
+  }, generation);
+  const user = mapUser(data.user);
+  // The account still has no tokens: verification only proves the address.
+  await savePendingUser(user, generation);
+  assertSessionGeneration(generation);
   return user;
+}
+
+export async function resendVerification(email: string, generation: number): Promise<string> {
+  const data = await publicApiFetch<{ message?: string }>('/api/v1/auth/resend-verification', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  }, generation);
+  return data.message ?? 'If that address has an account awaiting confirmation, a new code is on its way.';
 }
 
 export async function login(email: string, password: string, generation: number): Promise<User> {

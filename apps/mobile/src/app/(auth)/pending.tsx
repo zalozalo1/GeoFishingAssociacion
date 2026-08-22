@@ -11,7 +11,9 @@ export default function PendingScreen() {
   const status = user?.status ?? 'pending';
   const copy = status === 'rejected' ? ['Registration not approved', 'Contact the association if you believe this was a mistake.']
     : status === 'suspended' ? ['Account suspended', 'Your journal is unavailable until an administrator reactivates the account.']
-      : ['Registration received', 'Your account is pending administrator approval. Check again when you have a connection.'];
+      : ['Awaiting confirmation',
+        'Your email address is confirmed. An administrator is reviewing your registration, '
+        + 'and we will email you as soon as your account is approved.'];
   return <SafeAreaView style={styles.safe}><View style={styles.content}>
     <View style={styles.icon}><Text style={styles.iconText}>✓</Text></View><Text style={styles.title}>{copy[0]}</Text><Text style={styles.body}>{copy[1]}</Text>
     {user?.email ? <Text style={styles.email}>{user.email}</Text> : null}

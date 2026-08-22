@@ -74,7 +74,11 @@ function parseSession(value: string | null): PersistedSessionV1 {
       version: 1,
       access_token: hasCompleteTokenPair ? accessToken : null,
       refresh_token: hasCompleteTokenPair ? refreshToken : null,
-      cached_user: isUser(parsed.cached_user) ? parsed.cached_user : null,
+      // Sessions written before email verification existed have no flag; treat the
+      // absent value as unverified rather than letting `undefined` reach the router.
+      cached_user: isUser(parsed.cached_user)
+        ? { ...parsed.cached_user, emailVerified: parsed.cached_user.emailVerified === true }
+        : null,
     };
   } catch {
     return emptySession();

@@ -1,11 +1,14 @@
 import hmac
+import logging
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, status
 
+from geofishing_api import verification
 from geofishing_api.dependencies import CurrentUser, ServicesDep
+from geofishing_api.emails import send_best_effort, verification_email
 from geofishing_api.enums import UserRole, UserStatus
 from geofishing_api.schemas import (
     LoginRequest,
@@ -14,17 +17,58 @@ from geofishing_api.schemas import (
     RefreshRequest,
     RegisterRequest,
     RegistrationResponse,
+    ResendVerificationRequest,
     TokenPair,
     UserResponse,
+    VerificationResponse,
+    VerifyEmailRequest,
 )
 from geofishing_api.security import TokenError
 from geofishing_api.time import isoformat, parse_datetime, utc_now
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+# Deliberately identical for a wrong code, an expired code, an account with no live
+# challenge, and an address that was never registered: the endpoint is unauthenticated,
+# so distinguishing them would turn it into an account-existence oracle.
+INVALID_CODE_DETAIL = "That verification code is invalid or has expired. Request a new one."
+
+# Resend never confirms whether an address is registered either.
+RESEND_MESSAGE = (
+    "If that address has an account awaiting confirmation, a new code is on its way."
+)
 
 
 def user_response(user: dict) -> UserResponse:
-    return UserResponse.model_validate({key: user[key] for key in UserResponse.model_fields})
+    fields = {
+        key: user[key] for key in UserResponse.model_fields if key != "email_verified"
+    }
+    fields["email_verified"] = user.get("email_verified_at") is not None
+    return UserResponse.model_validate(fields)
+
+
+async def issue_verification_code(services: Any, user: dict) -> bool:
+    """Store a fresh challenge and mail it. Returns whether SMTP accepted the message."""
+    code = verification.generate_code()
+    now = isoformat(utc_now())
+    await services.verifications.upsert({
+        "user_id": user["id"],
+        "code_hash": verification.fingerprint(services.settings, user["id"], code),
+        "expires_at": verification.expiry(services.settings),
+        "sent_at": now,
+        "created_at": now,
+    })
+    return await send_best_effort(
+        services.emails,
+        verification_email(
+            user["email"],
+            user["name"],
+            code,
+            services.settings.email_verification_ttl_minutes,
+        ),
+    )
 
 
 async def store_refresh(services, token: str, claims) -> None:
@@ -138,7 +182,56 @@ async def register(body: RegisterRequest, services: ServicesDep) -> Registration
                 status.HTTP_409_CONFLICT, "An account with this email already exists"
             ) from None
         raise
-    return RegistrationResponse(user=user_response(user))
+    sent = await issue_verification_code(services, user)
+    return RegistrationResponse(user=user_response(user), verification_email_sent=sent)
+
+
+@router.post("/verify-email", response_model=VerificationResponse)
+async def verify_email(body: VerifyEmailRequest, services: ServicesDep) -> VerificationResponse:
+    user = await services.users.by_email(str(body.email).strip().lower())
+    if not user:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, INVALID_CODE_DETAIL)
+    if user["email_verified_at"] is not None:
+        # A retried submission of the winning code must stay successful, otherwise a
+        # lost response leaves the app stuck on the code screen.
+        return VerificationResponse(user=user_response(user))
+    record = await services.verifications.get(user["id"])
+    if record is None or verification.is_expired(record):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, INVALID_CODE_DETAIL)
+    if int(record["attempts"]) >= services.settings.email_verification_max_attempts:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Too many incorrect codes were entered. Request a new code.",
+        )
+    if not verification.matches(
+        services.settings, user["id"], body.code, str(record["code_hash"])
+    ):
+        await services.verifications.record_failed_attempt(user["id"])
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, INVALID_CODE_DETAIL)
+    await services.verifications.consume(
+        user["id"], str(record["code_hash"]), isoformat(utc_now())
+    )
+    verified = await services.users.get(user["id"])
+    if verified is None or verified["email_verified_at"] is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Your email could not be confirmed right now. Please try again.",
+        )
+    return VerificationResponse(user=user_response(verified))
+
+
+@router.post("/resend-verification", response_model=MessageResponse)
+async def resend_verification(
+    body: ResendVerificationRequest, services: ServicesDep
+) -> MessageResponse:
+    user = await services.users.by_email(str(body.email).strip().lower())
+    if user is not None and user["email_verified_at"] is None:
+        record = await services.verifications.get(user["id"])
+        # Silently skipping a throttled resend keeps the response identical for every
+        # address, so the throttle window cannot be used to probe for accounts.
+        if verification.resend_allowed(record, services.settings):
+            await issue_verification_code(services, user)
+    return MessageResponse(message=RESEND_MESSAGE)
 
 
 @router.post("/login", response_model=TokenPair)
@@ -149,6 +242,13 @@ async def login(body: LoginRequest, services: ServicesDep) -> TokenPair:
     valid = services.security.verify_password(hash_value, body.password)
     if not user or not valid:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
+    if user["email_verified_at"] is None:
+        # Checked before status so the app can send the user back to the code screen
+        # instead of showing a generic "awaiting approval" wall they cannot clear.
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Your email address is not confirmed yet. Enter the code we emailed you.",
+        )
     if user["status"] != UserStatus.ACTIVE:
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"Account is {user['status']}")
     access, expires_in = services.security.create_access_token(user["id"], user["role"])

@@ -109,8 +109,17 @@ export function UsersPanel({ pendingOnly = false }: { pendingOnly?: boolean }) {
         throw new Error(
           (body as ApiErrorBody).detail ?? `Could not ${action} user`,
         );
+      const outcome =
+        action === "approve"
+          ? "approved"
+          : action === "reactivate"
+            ? "reactivated"
+            : action === "suspend"
+              ? "suspended"
+              : "rejected";
+      const emailed = action === "approve" || action === "reject";
       setNotice(
-        `${user.name} was ${action === "approve" ? "approved" : action === "reactivate" ? "reactivated" : action === "suspend" ? "suspended" : "rejected"}.`,
+        `${user.name} was ${outcome}.${emailed ? ` We emailed ${user.email}.` : ""}`,
       );
       await load();
     } catch (reason) {
@@ -223,7 +232,14 @@ export function UsersPanel({ pendingOnly = false }: { pendingOnly?: boolean }) {
                         </span>
                         <div>
                           <strong>{user.name}</strong>
-                          <small>{user.email}</small>
+                          <small>
+                            {user.email}
+                            {user.email_verified === false ? (
+                              <span className="email-flag" title="This person has not entered the code we emailed them">
+                                unconfirmed email
+                              </span>
+                            ) : null}
+                          </small>
                         </div>
                       </div>
                     </td>

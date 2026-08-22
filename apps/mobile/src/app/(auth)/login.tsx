@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Field, PrimaryButton } from '@/components/ui';
 import { colors, radii, spacing } from '@/constants/colors';
+import { ApiError } from '@/services/api-error';
 import { useAuthStore } from '@/stores/auth-store';
 
 export default function LoginScreen() {
@@ -17,7 +18,13 @@ export default function LoginScreen() {
     try {
       const user = await login(email, password);
       router.replace(user.status === 'active' ? '/(tabs)' : '/(auth)/pending');
-    } catch { /* Store exposes the actionable message. */ }
+    } catch (reason) {
+      // A 403 for an unconfirmed address is actionable: the code screen can clear it,
+      // while the generic error text on this screen cannot.
+      if (reason instanceof ApiError && reason.status === 403 && /not confirmed/i.test(reason.message)) {
+        router.replace({ pathname: '/(auth)/verify-email', params: { email: email.trim().toLowerCase() } });
+      }
+    }
   };
   return <SafeAreaView style={styles.safe}>
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>

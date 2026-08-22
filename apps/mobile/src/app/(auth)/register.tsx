@@ -13,12 +13,18 @@ export default function RegisterScreen() {
   const valid = name.trim().length >= 2 && /\S+@\S+\.\S+/.test(email) && password.length >= 10;
   const submit = async () => {
     if (!valid) return;
-    try { await register(name, email, password); router.replace('/(auth)/pending'); } catch { /* Render store error. */ }
+    try {
+      const { user, verificationEmailSent } = await register(name, email, password);
+      router.replace({
+        pathname: '/(auth)/verify-email',
+        params: { email: user.email, emailSent: String(verificationEmailSent) },
+      });
+    } catch { /* Render store error. */ }
   };
   return <SafeAreaView style={styles.safe}><KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={styles.eyebrow}>Join the association</Text><Text style={styles.title}>Create account</Text>
-      <Text style={styles.subtitle}>An administrator will review your registration before journal access is enabled.</Text>
+      <Text style={styles.subtitle}>We email you a code to confirm your address. An administrator then reviews your registration before journal access is enabled.</Text>
       <Field label="Full name" value={name} onChangeText={setName} autoComplete="name" />
       <Field label="Email" value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" keyboardType="email-address" />
       <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="new-password"

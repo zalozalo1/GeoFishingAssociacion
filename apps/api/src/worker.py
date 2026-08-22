@@ -11,6 +11,7 @@ from workers import DurableObject, Response, WorkerEntrypoint
 from geofishing_api.config import Settings
 from geofishing_api.db.d1 import D1Database
 from geofishing_api.dependencies import build_services
+from geofishing_api.emails import build_email_sender
 from geofishing_api.main import create_app
 from geofishing_api.request_limits import (
     DEFAULT_MAX_PHOTO_BYTES,
@@ -32,6 +33,26 @@ def env_value(env: Any, name: str, default: Any = None) -> Any:
     if hasattr(value, "to_py"):
         value = value.to_py()
     return value
+
+
+def smtp_settings(env: Any) -> dict[str, Any]:
+    """Read the optional SMTP bindings; absent values leave email delivery disabled."""
+    values: dict[str, Any] = {
+        "smtp_host": env_value(env, "APP_SMTP_HOST") or None,
+        "smtp_security": env_value(env, "APP_SMTP_SECURITY", "starttls"),
+        "smtp_username": env_value(env, "APP_SMTP_USERNAME") or None,
+        "smtp_password": env_value(env, "APP_SMTP_PASSWORD") or None,
+        "email_from_address": env_value(env, "APP_EMAIL_FROM_ADDRESS") or None,
+        "email_from_name": env_value(env, "APP_EMAIL_FROM_NAME", "GeoFishing Associacion"),
+    }
+    for key, name, default in (
+        ("smtp_port", "APP_SMTP_PORT", 587),
+        ("email_verification_ttl_minutes", "APP_EMAIL_VERIFICATION_TTL_MINUTES", 15),
+        ("email_verification_max_attempts", "APP_EMAIL_VERIFICATION_MAX_ATTEMPTS", 5),
+        ("email_verification_resend_seconds", "APP_EMAIL_VERIFICATION_RESEND_SECONDS", 60),
+    ):
+        values[key] = int(env_value(env, name, default))
+    return values
 
 
 worker_app = create_app(local_runtime=False)
@@ -219,9 +240,15 @@ class ServiceInjectionMiddleware:
             ),
             allowed_origins=origins,
             max_photo_bytes=int(env_value(env, "APP_MAX_PHOTO_BYTES", 10 * 1024 * 1024)),
+            **smtp_settings(env),
         )
         scope["geofishing.services"] = build_services(
-            settings, D1Database(env.DB), R2BindingPhotoStorage(env.PHOTO_BUCKET)
+            settings,
+            D1Database(env.DB),
+            R2BindingPhotoStorage(env.PHOTO_BUCKET),
+            # Pyodide has no socket layer, so smtplib cannot run here. The Workers
+            # transport speaks SMTP over cloudflare:sockets instead.
+            build_email_sender(settings, workers_runtime=True),
         )
         await self.app(scope, receive, send)
 

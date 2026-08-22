@@ -73,6 +73,7 @@ async def create_active_user(services) -> tuple[str, dict[str, str]]:
             "password_hash": admin["password_hash"],
             "status": UserStatus.ACTIVE,
             "role": UserRole.USER,
+            "email_verified_at": now,
             "created_at": now,
             "updated_at": now,
         }

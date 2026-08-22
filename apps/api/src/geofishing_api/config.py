@@ -28,6 +28,35 @@ class Settings(BaseSettings):
     r2_secret_access_key: str | None = None
     r2_bucket: str | None = None
 
+    # Transactional email. Cloudflare Workers refuse outbound port 25, so the
+    # submission ports are the only usable ones on the deployed runtime.
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_timeout_seconds: int = Field(default=15, ge=1, le=120)
+    email_from_address: str | None = None
+    email_from_name: str = "GeoFishing Associacion"
+    email_verification_ttl_minutes: int = Field(default=15, ge=1, le=120)
+    email_verification_max_attempts: int = Field(default=5, ge=1, le=20)
+    email_verification_resend_seconds: int = Field(default=60, ge=0, le=3600)
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host and self.email_from_address)
+
+    @model_validator(mode="after")
+    def validate_email_settings(self) -> "Settings":
+        if self.smtp_host and not self.email_from_address:
+            raise ValueError("APP_EMAIL_FROM_ADDRESS is required when APP_SMTP_HOST is set")
+        if self.smtp_configured and self.smtp_security == "none" and self.smtp_username:
+            raise ValueError(
+                "APP_SMTP_SECURITY=none would send SMTP credentials in the clear; "
+                "use starttls or ssl"
+            )
+        return self
+
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
         if self.env == "production" and len(self.jwt_secret) < 32:

@@ -8,6 +8,7 @@ export interface AdminUser {
   email: string;
   status: UserStatus;
   role: "user" | "admin";
+  email_verified?: boolean;
   created_at: string;
   updated_at?: string | null;
 }

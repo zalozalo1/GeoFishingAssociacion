@@ -9,9 +9,13 @@ from geofishing_api.time import isoformat, utc_now
 async def promote(email: str) -> None:
     settings = get_settings()
     db = SQLiteDatabase(settings.database_path)
+    now = isoformat(utc_now())
+    # A hand-bootstrapped administrator has no way to receive a code when SMTP is not
+    # configured locally, so promotion also settles the email-verification gate.
     result = await db.execute(
-        "UPDATE users SET role='admin', status='active', updated_at=? WHERE email=?",
-        (isoformat(utc_now()), email.strip().lower()),
+        "UPDATE users SET role='admin', status='active', "
+        "email_verified_at=COALESCE(email_verified_at, ?), updated_at=? WHERE email=?",
+        (now, now, email.strip().lower()),
     )
     if result.rows_affected != 1:
         raise SystemExit("No matching local user; register the account first")

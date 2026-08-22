@@ -48,3 +48,17 @@ APP_JWT_AUDIENCE = "geofishing-clients"
 APP_REFRESH_ROTATION_GRACE_SECONDS = "10"
 APP_ALLOWED_ORIGINS = "[\"https://admin.example.com\"]"
 # Set APP_JWT_SECRET as a Worker secret, never here.
+
+# Transactional email. Cloudflare refuses outbound port 25, so only the submission
+# ports work: 587 with APP_SMTP_SECURITY=starttls, or 465 with ssl.
+# Leave APP_SMTP_HOST unset to disable sending; the Worker then logs each message.
+# Set APP_SMTP_PASSWORD with `wrangler secret put`, never here.
+APP_SMTP_HOST = ""
+APP_SMTP_PORT = "587"
+APP_SMTP_SECURITY = "starttls"
+APP_SMTP_USERNAME = ""
+APP_EMAIL_FROM_ADDRESS = ""
+APP_EMAIL_FROM_NAME = "GeoFishing Associacion"
+APP_EMAIL_VERIFICATION_TTL_MINUTES = "15"
+APP_EMAIL_VERIFICATION_MAX_ATTEMPTS = "5"
+APP_EMAIL_VERIFICATION_RESEND_SECONDS = "60"
