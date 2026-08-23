@@ -17,7 +17,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#082F49",
+        "backgroundColor": "#052430",
         "foregroundImage": "./assets/images/geofishing-icon.png"
       },
       "package": "ge.geofishing.association",
@@ -50,7 +50,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#052430",
           "image": "./assets/images/geofishing-icon.png",
           "imageWidth": 180
         }

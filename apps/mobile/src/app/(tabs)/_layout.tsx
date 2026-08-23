@@ -1,20 +1,56 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, Tabs } from 'expo-router';
+import { Platform, StyleSheet } from 'react-native';
 
-import { colors } from '@/constants/colors';
+import { colors, spacing, type } from '@/constants/theme';
 import { useAuthStore } from '@/stores/auth-store';
+
+/** Solid glyphs mark the tab you are on; outlines mark the ones you are not. */
+const icons: Record<string, { active: keyof typeof Ionicons.glyphMap; idle: keyof typeof Ionicons.glyphMap }> = {
+  index: { active: 'home', idle: 'home-outline' },
+  trips: { active: 'book', idle: 'book-outline' },
+  map: { active: 'map', idle: 'map-outline' },
+  profile: { active: 'person-circle', idle: 'person-circle-outline' },
+};
 
 export default function TabsLayout() {
   const user = useAuthStore((state) => state.user);
   if (user?.status !== 'active') return <Redirect href={user ? '/(auth)/pending' : '/(auth)/login'} />;
-  return <Tabs screenOptions={({ route }) => ({ headerShown: false, tabBarActiveTintColor: colors.primary,
-    tabBarInactiveTintColor: colors.muted, tabBarStyle: { height: 72, paddingTop: 7, paddingBottom: 9, backgroundColor: colors.surface,
-      borderTopColor: colors.border },
-    tabBarLabelStyle: { fontSize: 12, fontWeight: '700' }, tabBarIcon: ({ color, size }) => {
-      const icons: Record<string, keyof typeof Ionicons.glyphMap> = { index: 'home', trips: 'book', map: 'map', profile: 'person' };
-      return <Ionicons name={icons[route.name] ?? 'ellipse'} color={color} size={size} />;
-    } })}>
-    <Tabs.Screen name="index" options={{ title: 'Home' }} /><Tabs.Screen name="trips" options={{ title: 'Journal' }} />
-    <Tabs.Screen name="map" options={{ title: 'Map' }} /><Tabs.Screen name="profile" options={{ title: 'Profile' }} />
+
+  return <Tabs
+    screenOptions={({ route }) => ({
+      headerShown: false,
+      tabBarActiveTintColor: colors.primary,
+      tabBarInactiveTintColor: colors.faint,
+      tabBarStyle: styles.bar,
+      tabBarItemStyle: styles.item,
+      tabBarLabelStyle: styles.label,
+      tabBarIcon: ({ color, focused, size }) => {
+        const glyph = icons[route.name];
+        return <Ionicons
+          color={color}
+          name={focused ? glyph?.active ?? 'ellipse' : glyph?.idle ?? 'ellipse-outline'}
+          size={size}
+        />;
+      },
+    })}
+  >
+    <Tabs.Screen name="index" options={{ title: 'Home' }} />
+    <Tabs.Screen name="trips" options={{ title: 'Journal' }} />
+    <Tabs.Screen name="map" options={{ title: 'Map' }} />
+    <Tabs.Screen name="profile" options={{ title: 'Profile' }} />
   </Tabs>;
 }
+
+const styles = StyleSheet.create({
+  bar: {
+    height: Platform.OS === 'ios' ? 84 : 68,
+    paddingTop: spacing.sm,
+    paddingBottom: Platform.OS === 'ios' ? spacing.xl : spacing.sm,
+    backgroundColor: colors.surface,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.border,
+  },
+  item: { paddingVertical: 2 },
+  label: { ...type.caption, fontSize: 11, fontWeight: '600' },
+});

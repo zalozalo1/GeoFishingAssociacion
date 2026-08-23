@@ -2,7 +2,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 
-import { colors, radii, spacing } from '@/constants/colors';
+import { colors, radii, spacing } from '@/constants/theme';
 
 export interface MapCoordinate {
   latitude: number;

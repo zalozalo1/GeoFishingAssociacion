@@ -144,3 +144,10 @@ export async function clearReaction(tripId: string): Promise<ReactionSummary> {
     `/api/v1/trips/${encodeURIComponent(tripId)}/reaction`, { method: 'DELETE' },
   ));
 }
+
+/** The per-reaction breakdown for one trip, fetched only when a member opens it. */
+export async function getReactionSummary(tripId: string, signal?: AbortSignal): Promise<ReactionSummary> {
+  return mapReactionSummary(await apiFetch<ReactionSummaryDto>(
+    `/api/v1/trips/${encodeURIComponent(tripId)}/reactions`, { signal },
+  ));
+}

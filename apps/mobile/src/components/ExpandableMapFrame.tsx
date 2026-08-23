@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Keyboard, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { colors, radii, spacing } from '@/constants/colors';
+import { colors, radii, shadow, spacing, type } from '@/constants/theme';
 
 interface ExpandableMapFrameProps {
   height: number;
@@ -65,13 +65,27 @@ export function ExpandableMapFrame({
 }
 
 const styles = StyleSheet.create({
-  frame: { overflow: 'hidden', borderRadius: radii.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: '#DCEEEA' },
-  expandButton: { position: 'absolute', zIndex: 5, right: spacing.sm, top: spacing.sm, width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255, 255, 255, 0.97)', borderWidth: 1, borderColor: colors.border, shadowColor: '#102A2E', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.18, shadowRadius: 5, elevation: 4 },
+  frame: {
+    overflow: 'hidden', borderRadius: radii.lg, borderWidth: 1, borderColor: colors.borderSoft,
+    backgroundColor: colors.backgroundAlt,
+  },
+  expandButton: {
+    position: 'absolute', zIndex: 5, right: spacing.md, top: spacing.md, width: 44, height: 44,
+    borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.glass,
+    ...shadow.md,
+  },
   pressed: { opacity: 0.78, transform: [{ scale: 0.96 }] },
-  modal: { flex: 1, backgroundColor: colors.navy },
-  modalHeader: { minHeight: 76, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.md, backgroundColor: colors.navy },
-  modalTitleCopy: { flex: 1 }, modalEyebrow: { color: '#9DDDD3', fontSize: 10, fontWeight: '900', letterSpacing: 1.2 },
-  modalTitle: { color: colors.white, fontSize: 21, fontWeight: '900', marginTop: 2 },
-  closeButton: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primary },
-  fullMap: { flex: 1, overflow: 'hidden', backgroundColor: '#DCEEEA' },
+  modal: { flex: 1, backgroundColor: colors.navyDeep },
+  modalHeader: {
+    minHeight: 68, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm,
+    flexDirection: 'row', alignItems: 'center', gap: spacing.md, backgroundColor: colors.navyDeep,
+  },
+  modalTitleCopy: { flex: 1, gap: 2 },
+  modalEyebrow: { ...type.overline, color: '#8FCFC7' },
+  modalTitle: { ...type.subhead, color: colors.white },
+  closeButton: {
+    width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.primary,
+  },
+  fullMap: { flex: 1, overflow: 'hidden', backgroundColor: colors.backgroundAlt },
 });

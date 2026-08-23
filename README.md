@@ -16,8 +16,9 @@ start commands deploys infrastructure or application code.
 | [`apps/api`](apps/api) | Python, FastAPI, SQLite/D1, filesystem/R2 | Authentication, journal REST API, photos, and server-enforced administration |
 | [`apps/admin`](apps/admin) | Next.js, React, TypeScript | Pending-registration review and user status management |
 
-See [`docs/mobile-evaluation.md`](docs/mobile-evaluation.md) for the mobile practice and performance
-review. [`docs/architecture.md`](docs/architecture.md) defines the trust boundaries, remote-state
+See [`docs/design-system.md`](docs/design-system.md) for the mobile design tokens, primitives and
+interaction patterns, and [`docs/mobile-evaluation.md`](docs/mobile-evaluation.md) for the mobile
+practice and performance review. [`docs/architecture.md`](docs/architecture.md) defines the trust boundaries, remote-state
 model, Cloudflare limits, and cutover decision. [`docs/version-baseline.md`](docs/version-baseline.md)
 records the stable versions verified before implementation, and [`docs/docker.md`](docs/docker.md)
 covers the local Compose workflow and manual single-server deployment option.

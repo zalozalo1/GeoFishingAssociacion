@@ -1,6 +1,7 @@
 import {
   useInfiniteQuery,
   useMutation,
+  useQuery,
   useQueryClient,
   type InfiniteData,
   type QueryClient,
@@ -11,6 +12,7 @@ import {
   createComment,
   deleteComment,
   getCommentPage,
+  getReactionSummary,
   getReplyPage,
   setReaction,
   type CommentPage,
@@ -23,6 +25,7 @@ import { tripKeys } from './use-trips';
 export const socialKeys = {
   comments: (tripId: string) => ['social', 'comments', tripId] as const,
   replies: (commentId: string) => ['social', 'replies', commentId] as const,
+  reactions: (tripId: string) => ['social', 'reactions', tripId] as const,
 };
 
 type TripPageData = InfiniteData<{ items: TripFeedItem[]; nextCursor: string | null }>;
@@ -129,6 +132,9 @@ export function useSetReactionMutation() {
           reactionSummary: summary.counts,
         } : data
       ));
+      // The breakdown sheet reads this key; the answer we just received is the freshest
+      // view of it, so it is written rather than refetched.
+      client.setQueryData(socialKeys.reactions(tripId), summary);
     },
   });
 }
@@ -166,5 +172,20 @@ export function useDeleteCommentMutation() {
       void client.invalidateQueries({ queryKey: tripKeys.pagesRoot });
       void client.invalidateQueries({ queryKey: tripKeys.detail(tripId) });
     },
+  });
+}
+
+/**
+ * The per-reaction breakdown behind a trip's total.
+ *
+ * Feed rows carry only a total, which is all a scrolling member needs; the breakdown is
+ * fetched when one of them actually asks who felt what.
+ */
+export function useReactionSummaryQuery(tripId: string | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: socialKeys.reactions(tripId ?? ''),
+    queryFn: ({ signal }) => getReactionSummary(tripId!, signal),
+    enabled: enabled && Boolean(tripId),
+    staleTime: 15_000,
   });
 }

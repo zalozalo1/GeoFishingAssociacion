@@ -1,15 +1,48 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useMemo } from 'react';
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AuthenticatedImage } from '@/components/authenticated-image';
 import { TripPostCard } from '@/components/trip-post-card';
-import { Card, EmptyState, InlineError, PrimaryButton, ScreenHeader } from '@/components/ui';
-import { colors, radii, spacing } from '@/constants/colors';
+import {
+  Avatar,
+  Badge,
+  BottomSheet,
+  Button,
+  EmptyState,
+  IconButton,
+  InlineError,
+  SegmentedControl,
+  SheetAction,
+  Skeleton,
+  type SegmentOption,
+} from '@/components/ui';
+import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme';
 import { useTripCardActions } from '@/hooks/use-trip-actions';
 import { useJournalOverviewQuery, useTripsQuery } from '@/hooks/use-trips';
 import { useAuthStore } from '@/stores/auth-store';
+import type { TripFeedItem } from '@/types/models';
+import { shortDate } from '@/utils/format';
+
+type ViewMode = 'grid' | 'list';
+
+const MODES: readonly SegmentOption<ViewMode>[] = [
+  { value: 'grid', label: 'Photos', icon: 'grid-outline' },
+  { value: 'list', label: 'Posts', icon: 'reorder-four-outline' },
+];
+
+const GRID_GAP = 2;
 
 export default function Profile() {
   const user = useAuthStore((state) => state.user);
@@ -23,103 +56,228 @@ export default function Profile() {
   const tripsQuery = useTripsQuery('mine', Boolean(user));
   const overview = useJournalOverviewQuery(Boolean(user));
   const { confirmDelete, react } = useTripCardActions();
+  const [mode, setMode] = useState<ViewMode>('grid');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const { width } = useWindowDimensions();
   const trips = useMemo(() => tripsQuery.data?.pages.flatMap((page) => page.items) ?? [], [tripsQuery.data]);
+  const tile = Math.floor((Math.min(width, layout.maxWidth) - GRID_GAP * 2) / 3);
 
   if (!user) return null;
+
   const refreshAll = () => {
     void refreshProfile();
     void tripsQuery.refetch();
     void overview.refetch();
   };
 
-  return <SafeAreaView style={styles.safe} edges={['top']}>
+  const signOut = async () => {
+    setSettingsOpen(false);
+    await logout();
+    router.replace('/(auth)/login');
+  };
+
+  return <SafeAreaView edges={['top']} style={styles.safe}>
     <FlatList
       contentContainerStyle={styles.content}
+      columnWrapperStyle={mode === 'grid' ? styles.gridRow : undefined}
       data={trips}
+      ItemSeparatorComponent={mode === 'list' ? Separator : undefined}
+      key={mode}
       keyExtractor={(item) => item.id}
-      ItemSeparatorComponent={() => <View style={styles.separator} />}
+      numColumns={mode === 'grid' ? 3 : 1}
+      onEndReached={() => {
+        if (tripsQuery.hasNextPage && !tripsQuery.isFetchingNextPage) void tripsQuery.fetchNextPage();
+      }}
+      onEndReachedThreshold={0.5}
       refreshControl={<RefreshControl
         refreshing={busy || (tripsQuery.isRefetching && !tripsQuery.isFetchingNextPage)}
         onRefresh={refreshAll}
         tintColor={colors.primary}
       />}
-      onEndReached={() => { if (tripsQuery.hasNextPage && !tripsQuery.isFetchingNextPage) void tripsQuery.fetchNextPage(); }}
-      onEndReachedThreshold={0.4}
-      ListHeaderComponent={<View style={styles.headerBlock}>
-        <ScreenHeader eyebrow="Association member" title="Profile" />
-        <Card>
-          <Text style={styles.name}>{user.name}</Text>
-          <Text style={styles.meta}>{user.email}</Text>
-          <Text style={styles.badge}>{user.status}</Text>
-          {overview.data ? <View style={styles.stats}>
-            <View style={styles.stat}>
-              <Text style={styles.statNumber}>{overview.data.totalTrips}</Text>
-              <Text style={styles.statLabel}>trips shared</Text>
-            </View>
-            <View style={styles.statDivider} />
-            <View style={styles.stat}>
-              <Text style={styles.statNumber}>{overview.data.totalCatches}</Text>
-              <Text style={styles.statLabel}>catches logged</Text>
-            </View>
-          </View> : null}
-        </Card>
-        {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
-        <PrimaryButton title="Refresh account" busy={busy} onPress={() => void refreshProfile()} />
-        <PrimaryButton title="Sign out" variant="secondary" disabled={busy} onPress={async () => {
-          await logout();
-          router.replace('/(auth)/login');
-        }} />
-
-        <View style={styles.sectionRow}>
-          <Text style={styles.section}>Your trips</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Add fishing trip"
-            onPress={() => router.push('/trip/log')} style={styles.addButton}>
-            <Ionicons name="add" size={22} color={colors.white} />
-          </Pressable>
+      ListHeaderComponent={<View style={styles.header}>
+        <View style={styles.cover}>
+          <View style={styles.coverBubble} />
+          <View style={styles.coverBubbleSmall} />
+          <IconButton
+            color={colors.white}
+            icon="settings-outline"
+            label="Account settings"
+            onPress={() => setSettingsOpen(true)}
+            style={styles.settingsButton}
+          />
         </View>
-        {tripsQuery.isError ? <InlineError body={tripsQuery.error.message}
-          onRetry={() => void tripsQuery.refetch()} /> : null}
+
+        <View style={styles.identity}>
+          <Avatar name={user.name} ring size={92} style={styles.avatar} />
+          <Text numberOfLines={1} style={styles.name}>{user.name}</Text>
+          <Text numberOfLines={1} style={styles.email}>{user.email}</Text>
+          <View style={styles.badges}>
+            <Badge tone={user.status === 'active' ? 'success' : 'accent'}>{user.status}</Badge>
+            {user.role === 'admin' ? <Badge tone="brand">admin</Badge> : null}
+          </View>
+        </View>
+
+        <View style={[styles.statsCard, shadow.sm]}>
+          <Stat label="trips shared" value={overview.data?.totalTrips} />
+          <View style={styles.statDivider} />
+          <Stat label="catches logged" value={overview.data?.totalCatches} />
+        </View>
+
+        <Button
+          icon="add"
+          title="Log a fishing trip"
+          onPress={() => router.push('/trip/log')}
+          style={styles.logButton}
+        />
+
+        {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
+        {tripsQuery.isError ? <View style={styles.inlineError}>
+          <InlineError body={tripsQuery.error.message} onRetry={() => void tripsQuery.refetch()} />
+        </View> : null}
+
+        <View style={styles.modeRow}>
+          <SegmentedControl onChange={setMode} options={MODES} value={mode} />
+        </View>
       </View>}
+      ListEmptyComponent={tripsQuery.isPending
+        ? <View style={styles.loadingGrid}>
+          {[0, 1, 2, 3, 4, 5].map((cell) => <Skeleton height={tile} key={cell} radius={0} width={tile} />)}
+        </View>
+        : <EmptyState
+          icon="journal-outline"
+          title="No trips yet"
+          body="Save a fishing trip and it appears here, and on the club journal for every member."
+          action={<Button icon="add" title="Log a trip" onPress={() => router.push('/trip/log')} />}
+        />}
       ListFooterComponent={tripsQuery.isFetchingNextPage
         ? <ActivityIndicator color={colors.primary} style={styles.footerLoader} />
         : tripsQuery.isFetchNextPageError
-          ? <View style={styles.footerError}><InlineError body={tripsQuery.error.message}
-            onRetry={() => void tripsQuery.fetchNextPage()} /></View>
+          ? <View style={styles.inlineError}>
+            <InlineError body={tripsQuery.error.message} onRetry={() => void tripsQuery.fetchNextPage()} />
+          </View>
           : null}
-      ListEmptyComponent={tripsQuery.isPending
-        ? <ActivityIndicator color={colors.primary} style={styles.footerLoader} />
-        : <EmptyState title="No trips yet"
-          body="Save a fishing trip and it appears here, and on the club journal for every member." />}
-      renderItem={({ item }) => <TripPostCard
-        item={item}
-        onDelete={() => confirmDelete(item)}
-        onEdit={() => router.push({ pathname: '/trip/edit', params: { id: item.id } })}
-        onOpen={() => router.push(`/trip/${item.id}`)}
-        onOpenComments={() => router.push({ pathname: '/trip/comments', params: { id: item.id } })}
-        onReact={(reaction) => void react(item, reaction)}
-        viewerId={user.id}
-      />}
+      renderItem={({ item }) => mode === 'grid'
+        ? <GridTile item={item} size={tile} onOpen={() => router.push(`/trip/${item.id}`)} />
+        : <TripPostCard
+          item={item}
+          onDelete={() => confirmDelete(item)}
+          onEdit={() => router.push({ pathname: '/trip/edit', params: { id: item.id } })}
+          onOpen={() => router.push(`/trip/${item.id}`)}
+          onReact={(reaction) => void react(item, reaction)}
+          viewerId={user.id}
+        />}
     />
+
+    <BottomSheet
+      onClose={() => setSettingsOpen(false)}
+      subtitle={user.email}
+      title="Account"
+      visible={settingsOpen}
+    >
+      <SheetAction
+        icon="refresh-outline"
+        label="Refresh account"
+        description="Check your membership status with the association"
+        onPress={() => { setSettingsOpen(false); void refreshProfile(); }}
+      />
+      <SheetAction
+        icon="log-out-outline"
+        label="Sign out"
+        description="Clears this device's session and cached journal"
+        tone="danger"
+        onPress={() => void signOut()}
+      />
+    </BottomSheet>
   </SafeAreaView>;
+}
+
+function Stat({ value, label }: { value: number | undefined; label: string }) {
+  return <View accessibilityLabel={`${value ?? 0} ${label}`} style={styles.stat}>
+    {value == null
+      ? <Skeleton height={24} width={34} />
+      : <Text style={styles.statValue}>{value}</Text>}
+    <Text style={styles.statLabel}>{label}</Text>
+  </View>;
+}
+
+/** One photo in the profile grid: the trip's cover, or its name when it has no photo. */
+function GridTile({ item, size, onOpen }: { item: TripFeedItem; size: number; onOpen: () => void }) {
+  return <Pressable
+    accessibilityLabel={`Trip at ${item.spotName}, ${shortDate(item.startedAt)}`}
+    accessibilityRole="button"
+    onPress={onOpen}
+    style={({ pressed }) => [{ width: size, height: size }, styles.tile, pressed && styles.tilePressed]}
+  >
+    {item.coverPhotoId
+      ? <AuthenticatedImage
+        accessibilityLabel=""
+        ownerId={item.userId}
+        photoId={item.coverPhotoId}
+        style={styles.tileImage}
+        version={item.updatedAt}
+      />
+      : <View style={styles.tileEmpty}>
+        <Ionicons color={colors.primary} name="fish-outline" size={22} />
+        <Text numberOfLines={2} style={styles.tileName}>{item.spotName}</Text>
+      </View>}
+    {item.catchCount ? <View style={styles.tileBadge}>
+      <Ionicons color={colors.white} name="fish" size={11} />
+      <Text style={styles.tileBadgeText}>{item.catchCount}</Text>
+    </View> : null}
+  </Pressable>;
+}
+
+function Separator() {
+  return <View style={styles.separator} />;
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
-  content: { width: '100%', maxWidth: 720, alignSelf: 'center', paddingBottom: 36, flexGrow: 1 },
-  headerBlock: { padding: spacing.lg, paddingBottom: spacing.sm, gap: spacing.md },
-  separator: { height: 10, backgroundColor: colors.background },
-  name: { fontSize: 22, fontWeight: '900', color: colors.ink },
-  meta: { color: colors.muted, marginTop: 5 },
-  badge: { alignSelf: 'flex-start', color: colors.primary, fontWeight: '800', marginTop: 16, textTransform: 'uppercase' },
-  stats: { flexDirection: 'row', alignItems: 'center', marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: colors.border },
-  stat: { flex: 1, alignItems: 'center' },
-  statDivider: { width: 1, alignSelf: 'stretch', backgroundColor: colors.border },
-  statNumber: { fontSize: 24, fontWeight: '900', color: colors.ink },
-  statLabel: { color: colors.muted, fontSize: 12, marginTop: 2 },
-  error: { color: colors.danger, textAlign: 'center' },
-  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: spacing.sm },
-  section: { color: colors.ink, fontSize: 20, fontWeight: '900' },
-  addButton: { width: 42, height: 42, borderRadius: radii.md, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
-  footerLoader: { paddingVertical: spacing.lg },
-  footerError: { paddingHorizontal: spacing.lg },
+  content: { width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center', paddingBottom: spacing.huge, flexGrow: 1 },
+  header: { paddingBottom: spacing.md },
+  cover: { height: 108, backgroundColor: colors.navy, overflow: 'hidden' },
+  coverBubble: {
+    position: 'absolute', width: 210, height: 210, borderRadius: 105,
+    backgroundColor: colors.primaryDark, right: -54, top: -96, opacity: 0.85,
+  },
+  coverBubbleSmall: {
+    position: 'absolute', width: 92, height: 92, borderRadius: 46,
+    backgroundColor: colors.primary, left: -22, bottom: -46, opacity: 0.5,
+  },
+  settingsButton: { position: 'absolute', right: spacing.md, top: spacing.md },
+  identity: { alignItems: 'center', paddingHorizontal: spacing.lg, gap: 3, marginTop: -46 },
+  avatar: { marginBottom: spacing.sm },
+  name: { ...type.title, color: colors.ink, textAlign: 'center' },
+  email: { ...type.callout, color: colors.muted },
+  badges: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
+  statsCard: {
+    flexDirection: 'row', alignItems: 'center', marginHorizontal: spacing.lg, marginTop: spacing.lg,
+    paddingVertical: spacing.md, borderRadius: radii.lg, backgroundColor: colors.surface,
+    borderWidth: 1, borderColor: colors.borderSoft,
+  },
+  stat: { flex: 1, alignItems: 'center', gap: 3 },
+  statDivider: { width: StyleSheet.hairlineWidth, alignSelf: 'stretch', backgroundColor: colors.border },
+  statValue: { ...type.title, color: colors.ink },
+  statLabel: { ...type.caption, color: colors.muted },
+  logButton: { marginHorizontal: spacing.lg, marginTop: spacing.md },
+  error: { ...type.callout, color: colors.danger, textAlign: 'center', marginTop: spacing.md },
+  inlineError: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
+  modeRow: { paddingHorizontal: spacing.lg, marginTop: spacing.lg },
+  gridRow: { gap: GRID_GAP },
+  separator: { height: spacing.sm },
+  tile: { backgroundColor: colors.surfaceSunken, marginBottom: GRID_GAP, overflow: 'hidden' },
+  tilePressed: { opacity: 0.8 },
+  tileImage: { ...StyleSheet.absoluteFill },
+  tileEmpty: {
+    ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center',
+    gap: 4, padding: spacing.sm, backgroundColor: colors.primaryFaint,
+  },
+  tileName: { ...type.caption, fontSize: 10, color: colors.primaryDark, textAlign: 'center' },
+  tileBadge: {
+    position: 'absolute', right: 5, bottom: 5, flexDirection: 'row', alignItems: 'center', gap: 3,
+    paddingHorizontal: 6, height: 20, borderRadius: 10, backgroundColor: 'rgba(5, 36, 48, 0.66)',
+  },
+  tileBadgeText: { ...type.caption, fontSize: 10, fontWeight: '800', color: colors.white },
+  loadingGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: GRID_GAP },
+  footerLoader: { paddingVertical: spacing.xl },
 });

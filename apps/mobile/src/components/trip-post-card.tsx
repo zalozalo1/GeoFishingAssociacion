@@ -1,11 +1,23 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AdaptivePhoto } from '@/components/adaptive-photo';
+import { CommentsSheet } from '@/components/comments-sheet';
 import { ReactionBar } from '@/components/reaction-bar';
-import { Avatar, IconButton, MetricChip } from '@/components/ui';
-import { colors, radii, spacing } from '@/constants/colors';
+import { ReactionSummarySheet } from '@/components/reaction-summary-sheet';
+import { Avatar, BottomSheet, Chip, IconButton, SheetAction } from '@/components/ui';
+import { DEFAULT_REACTION, reactionStyles } from '@/constants/reactions';
+import { colors, radii, spacing, type } from '@/constants/theme';
 import type { Reaction, TripFeedItem } from '@/types/models';
+import { plural, relativeTime, shortDate } from '@/utils/format';
+
+/** iOS will not present a second modal while the first is still dismissing. */
+const SHEET_HANDOFF_MS = 240;
+
+const DOUBLE_TAP_MS = 260;
+/** Enough of the story to know whether to open the trip; the rest lives on its page. */
+const NOTE_PREVIEW_LINES = 2;
 
 interface TripPostCardProps {
   item: TripFeedItem;
@@ -15,66 +27,230 @@ interface TripPostCardProps {
   onEdit: () => void;
   onDelete: () => void;
   onReact: (reaction: Reaction | null) => void;
-  onOpenComments: () => void;
 }
 
+/**
+ * One trip as it appears in a feed.
+ *
+ * The photo leads, because that is what a member scrolls for; the words and measurements
+ * follow it. Everything destructive is behind the overflow menu, so a mis-tap next to the
+ * author's name can no longer delete a trip.
+ */
 export function TripPostCard({
-  item, viewerId, onOpen, onEdit, onDelete, onReact, onOpenComments,
+  item, viewerId, onOpen, onEdit, onDelete, onReact,
 }: TripPostCardProps) {
-  const date = new Date(item.startedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
   const isOwn = item.userId === viewerId;
+  const lastTap = useRef(0);
+  const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [burst] = useState(() => new Animated.Value(0));
+
+  // A card can leave the list while its single-tap timer is still pending.
+  useEffect(() => () => { if (openTimer.current) clearTimeout(openTimer.current); }, []);
+
+  // A double tap on the photo is the fastest way to say "nice one"; it only ever adds a
+  // reaction, because silently removing one on an accidental double tap reads as a bug.
+  const handlePhotoTap = useCallback(() => {
+    const now = Date.now();
+    if (now - lastTap.current < DOUBLE_TAP_MS) {
+      lastTap.current = 0;
+      burst.setValue(0);
+      Animated.sequence([
+        Animated.spring(burst, { toValue: 1, useNativeDriver: true, speed: 20, bounciness: 12 }),
+        Animated.timing(burst, { toValue: 0, duration: 260, delay: 260, useNativeDriver: true }),
+      ]).start();
+      if (!item.viewerReaction) onReact(DEFAULT_REACTION);
+      return;
+    }
+    lastTap.current = now;
+    // A single tap still opens the trip; it simply waits long enough to know it was single.
+    openTimer.current = setTimeout(() => { if (lastTap.current === now) onOpen(); }, DOUBLE_TAP_MS);
+  }, [burst, item.viewerReaction, onOpen, onReact]);
+
+  const burstStyle = {
+    opacity: burst,
+    transform: [
+      { scale: burst.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }) },
+    ],
+  };
+  const reactionStyle = reactionStyles[item.viewerReaction ?? DEFAULT_REACTION];
+
   return <View style={styles.card}>
-    <View style={styles.authorRow}>
-      <Avatar name={item.author.name} />
-      <View style={styles.authorCopy}>
-        <Text style={styles.author}>{item.author.name}{isOwn ? <Text style={styles.youTag}>  ·  You</Text> : null}</Text>
-        <Text style={styles.location} numberOfLines={1}>{item.spotName} · {date}</Text>
+    <View style={styles.header}>
+      <Avatar name={item.author.name} size={38} />
+      <View style={styles.headerCopy}>
+        <View style={styles.nameRow}>
+          <Text numberOfLines={1} style={styles.author}>{item.author.name}</Text>
+          {isOwn ? <View style={styles.youTag}><Text style={styles.youTagText}>You</Text></View> : null}
+        </View>
+        <Text numberOfLines={1} style={styles.meta}>
+          {item.spotName} · {relativeTime(item.startedAt)}
+        </Text>
       </View>
-      {isOwn ? <>
-        <IconButton icon="create-outline" label={`Edit trip at ${item.spotName}`} color={colors.primaryDark} onPress={onEdit} />
-        <IconButton icon="trash-outline" label={`Delete trip at ${item.spotName}`} color={colors.muted} onPress={onDelete} />
-      </> : null}
+      <IconButton
+        icon="ellipsis-horizontal"
+        label={`More actions for the trip at ${item.spotName}`}
+        onPress={() => setMenuOpen(true)}
+        style={styles.menuButton}
+      />
     </View>
-    {item.coverPhotoId ? <Pressable accessibilityRole="button" accessibilityLabel={`Open trip at ${item.spotName}`} onPress={onOpen}>
-      <AdaptivePhoto accessibilityLabel={`Fishing trip at ${item.spotName} by ${item.author.name}`} ownerId={item.userId}
-        photoId={item.coverPhotoId} style={styles.media} version={item.updatedAt}>
-        <View style={styles.catchBadge}><Ionicons name="fish" size={16} color={colors.white} /><Text style={styles.catchBadgeText}>{item.catchCount ?? 0}</Text></View>
+
+    {item.coverPhotoId ? <Pressable
+      accessibilityHint="Double tap to react"
+      accessibilityLabel={`Open the trip at ${item.spotName}`}
+      accessibilityRole="button"
+      onPress={handlePhotoTap}
+    >
+      <AdaptivePhoto
+        accessibilityLabel={`Fishing trip at ${item.spotName} by ${item.author.name}`}
+        ownerId={item.userId}
+        photoId={item.coverPhotoId}
+        style={styles.media}
+        version={item.updatedAt}
+      >
+        <View style={styles.mediaOverlay}>
+          {item.catchCount ? <View style={styles.mediaBadge}>
+            <Ionicons color={colors.white} name="fish" size={14} />
+            <Text style={styles.mediaBadgeText}>{item.catchCount}</Text>
+          </View> : null}
+          {item.photoCount > 1 ? <View style={styles.mediaBadge}>
+            <Ionicons color={colors.white} name="images" size={13} />
+            <Text style={styles.mediaBadgeText}>{item.photoCount}</Text>
+          </View> : null}
+        </View>
+        <View pointerEvents="none" style={styles.burstLayer}>
+          <Animated.View style={burstStyle}>
+            <Ionicons color={colors.white} name={reactionStyle.icon} size={92} style={styles.burstIcon} />
+          </Animated.View>
+        </View>
       </AdaptivePhoto>
     </Pressable> : null}
+
     <ReactionBar
       commentCount={item.commentCount}
-      onOpenComments={onOpenComments}
+      onOpenBreakdown={() => setBreakdownOpen(true)}
+      onOpenComments={() => setCommentsOpen(true)}
       onReact={onReact}
       reactionCount={item.reactionCount}
       viewerReaction={item.viewerReaction}
     />
-    <Pressable accessibilityRole="button" onPress={onOpen} style={styles.caption}>
-      <Text style={styles.spot}>{item.spotName}</Text>
-      {item.notes ? <Text numberOfLines={3} style={styles.notes}>{item.notes}</Text> : null}
-      {item.catchRating ? <View accessibilityLabel={`${item.catchRating} out of 5 stars`} style={styles.rating}>
-        {[1, 2, 3, 4, 5].map((star) => <Ionicons key={star} name={star <= item.catchRating! ? 'star' : 'star-outline'} size={17} color={colors.accent} />)}
+
+    <Pressable
+      accessibilityHint="Opens the full trip"
+      accessibilityLabel={`Trip at ${item.spotName}`}
+      accessibilityRole="button"
+      onPress={onOpen}
+      style={({ pressed }) => [styles.body, pressed && styles.bodyPressed]}
+    >
+      {item.catchRating ? <View accessibilityLabel={`Rated ${item.catchRating} out of 5`} style={styles.stars}>
+        {[1, 2, 3, 4, 5].map((star) => <Ionicons
+          color={star <= item.catchRating! ? colors.accent : colors.border}
+          key={star}
+          name="star"
+          size={13}
+        />)}
       </View> : null}
-      {item.catchReview ? <Text numberOfLines={3} style={styles.review}>{item.catchReview}</Text> : null}
-      <View style={styles.metrics}>
-        <MetricChip icon={item.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{item.fishingMode}</MetricChip>
-        <MetricChip icon="fish-outline">{item.catchCount ?? 0} catches</MetricChip>
-        {item.airPressureHpa ? <MetricChip icon="speedometer-outline">{Math.round(item.airPressureHpa)} hPa</MetricChip> : null}
+
+      {item.notes ? <Text numberOfLines={NOTE_PREVIEW_LINES} style={styles.notes}>{item.notes}</Text> : null}
+
+      <View style={styles.chips}>
+        <Chip icon={item.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{item.fishingMode}</Chip>
+        <Chip icon="fish-outline" tone="brand">{plural(item.catchCount ?? 0, 'catch', 'catches')}</Chip>
+        {item.biteCount ? <Chip icon="flash-outline">{plural(item.biteCount, 'bite')}</Chip> : null}
+        {item.airPressureHpa ? <Chip icon="speedometer-outline">{Math.round(item.airPressureHpa)} hPa</Chip> : null}
       </View>
-      <Text style={styles.view}>{item.catchCount ? `View ${item.catchCount} catches and trip details` : 'View trip details'}</Text>
     </Pressable>
+
+    <BottomSheet
+      onClose={() => setMenuOpen(false)}
+      subtitle={`${item.spotName} · ${shortDate(item.startedAt)}`}
+      title={isOwn ? 'Your trip' : `${item.author.name}'s trip`}
+      visible={menuOpen}
+    >
+      <SheetAction
+        icon="open-outline"
+        label="Open trip"
+        description="Catches, conditions, photos and the map"
+        onPress={() => { setMenuOpen(false); onOpen(); }}
+      />
+      <SheetAction
+        icon="chatbubbles-outline"
+        label="Comments"
+        description={item.commentCount ? plural(item.commentCount, 'comment') : 'Start the conversation'}
+        onPress={() => {
+          setMenuOpen(false);
+          setTimeout(() => setCommentsOpen(true), SHEET_HANDOFF_MS);
+        }}
+      />
+      {isOwn ? <>
+        <SheetAction
+          icon="create-outline"
+          label="Edit trip"
+          description="Change any detail; photos stay in place"
+          onPress={() => { setMenuOpen(false); onEdit(); }}
+        />
+        <SheetAction
+          icon="trash-outline"
+          label="Delete trip"
+          description="Removes the trip, its catches, photos and comments"
+          tone="danger"
+          onPress={() => { setMenuOpen(false); onDelete(); }}
+        />
+      </> : null}
+    </BottomSheet>
+
+    {/* Mounted on demand: a feed holds many cards, and an unopened sheet should cost nothing. */}
+    {breakdownOpen ? <ReactionSummarySheet
+      onClose={() => setBreakdownOpen(false)}
+      onReact={onReact}
+      spotName={item.spotName}
+      tripId={item.id}
+      viewerReaction={item.viewerReaction}
+      visible
+    /> : null}
+
+    {commentsOpen ? <CommentsSheet
+      authorName={item.author.name}
+      commentCount={item.commentCount}
+      onClose={() => setCommentsOpen(false)}
+      spotName={item.spotName}
+      tripId={item.id}
+      tripOwnerId={item.userId}
+      visible
+    /> : null}
   </View>;
 }
 
 const styles = StyleSheet.create({
-  card: { width: '100%', backgroundColor: colors.surface },
-  authorRow: { minHeight: 68, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center' }, authorCopy: { flex: 1, marginLeft: 10 },
-  author: { color: colors.ink, fontSize: 15, fontWeight: '900' }, youTag: { color: colors.muted, fontSize: 12, fontWeight: '700' },
-  location: { color: colors.muted, fontSize: 12, marginTop: 2 },
-  media: { width: '100%', justifyContent: 'flex-start', alignItems: 'flex-end', padding: 12,
-    overflow: 'hidden', backgroundColor: colors.water },
-  catchBadge: { minHeight: 36, paddingHorizontal: 12, borderRadius: radii.pill,
-    flexDirection: 'row', gap: 6, alignItems: 'center', backgroundColor: 'rgba(5,43,64,0.85)' }, catchBadgeText: { color: colors.white, fontWeight: '900' },
-  caption: { paddingHorizontal: spacing.md, paddingBottom: spacing.md, paddingTop: spacing.sm }, spot: { color: colors.ink, fontSize: 18, fontWeight: '900' }, notes: { color: colors.inkSoft, lineHeight: 20, marginTop: 4 },
-  rating: { flexDirection: 'row', gap: 2, marginTop: 10 }, review: { color: colors.inkSoft, lineHeight: 20, marginTop: 5 },
-  metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 12 }, view: { color: colors.muted, fontSize: 13, fontWeight: '700', marginTop: 12 },
+  card: { width: '100%', backgroundColor: colors.surface, paddingBottom: 2 },
+  header: {
+    minHeight: 54, paddingHorizontal: spacing.lg, paddingVertical: spacing.xs,
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+  },
+  // Pulled outward so the glyph, not the touch target, lines up with the content edge.
+  menuButton: { marginRight: -spacing.sm },
+  headerCopy: { flex: 1, gap: 2 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  author: { ...type.bodyStrong, fontWeight: '700', color: colors.ink, flexShrink: 1 },
+  youTag: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: radii.xs, backgroundColor: colors.primaryFaint },
+  youTagText: { ...type.caption, fontSize: 10, fontWeight: '800', color: colors.primaryDark },
+  meta: { ...type.caption, color: colors.muted },
+  media: { width: '100%', backgroundColor: colors.surfaceSunken, overflow: 'hidden' },
+  mediaOverlay: {
+    position: 'absolute', top: spacing.md, right: spacing.md, flexDirection: 'row', gap: spacing.sm,
+  },
+  mediaBadge: {
+    minHeight: 30, paddingHorizontal: 10, borderRadius: radii.pill, flexDirection: 'row',
+    alignItems: 'center', gap: 5, backgroundColor: 'rgba(5, 36, 48, 0.66)',
+  },
+  mediaBadgeText: { ...type.caption, fontWeight: '800', color: colors.white },
+  burstLayer: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
+  burstIcon: { textShadowColor: 'rgba(5, 36, 48, 0.45)', textShadowRadius: 18, textShadowOffset: { width: 0, height: 4 } },
+  body: { paddingHorizontal: spacing.lg, paddingTop: spacing.xs, paddingBottom: spacing.md, gap: 6 },
+  bodyPressed: { backgroundColor: colors.surfaceSunken },
+  stars: { flexDirection: 'row', gap: 2 },
+  notes: { ...type.callout, color: colors.inkSoft },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
 });

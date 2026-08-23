@@ -10,7 +10,7 @@ import {
 } from '@/components/OpenFreeMapView';
 import { ExpandableMapFrame } from '@/components/ExpandableMapFrame';
 import { MapSearchBar } from '@/components/MapSearchBar';
-import { colors, radii, spacing } from '@/constants/colors';
+import { colors, radii, shadow, spacing, type } from '@/constants/theme';
 import { useUserLocation } from '@/hooks/use-user-location';
 import type { PlaceResult } from '@/services/geocoding';
 
@@ -147,40 +147,17 @@ function LocationMapCanvas({ compact, compactHeight, coordinate, editable, marke
 
 const styles = StyleSheet.create({
   hint: {
-    position: 'absolute',
-    bottom: spacing.sm,
-    left: spacing.sm,
-    right: spacing.sm,
-    minHeight: 38,
-    paddingHorizontal: 12,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
+    position: 'absolute', bottom: spacing.md, left: spacing.md, right: spacing.md, minHeight: 36,
+    paddingHorizontal: spacing.md, borderRadius: radii.pill, backgroundColor: colors.glass,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm,
   },
-  hintText: { color: colors.ink, fontSize: 13, fontWeight: '700' },
+  hintText: { ...type.caption, fontWeight: '700', color: colors.inkSoft },
   locate: {
-    position: 'absolute',
-    zIndex: 5,
-    top: spacing.sm,
-    right: spacing.sm,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.96)',
-    borderWidth: 1,
-    borderColor: colors.border,
-    shadowColor: '#102A2E',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.16,
-    shadowRadius: 5,
-    elevation: 3,
+    position: 'absolute', zIndex: 5, top: spacing.md, right: spacing.md, width: 44, height: 44,
+    borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.glass,
+    ...shadow.md,
   },
-  compactLocate: { right: 66 },
-  compactEditableLocate: { top: 64 },
+  compactLocate: { right: 68 },
+  compactEditableLocate: { top: 68 },
   pressed: { opacity: 0.78, transform: [{ scale: 0.96 }] },
 });

@@ -1,33 +1,79 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
-import { router, useLocalSearchParams } from 'expo-router';
-import { Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, type ImageLoadEventData } from 'expo-image';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { useState } from 'react';
+import {
+  Alert,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 
 import { AuthenticatedImage } from '@/components/authenticated-image';
-import { ReactionBar, reactionLabel } from '@/components/reaction-bar';
-import { Avatar, Card, ErrorState, IconButton, InlineError, LoadingState, MetricChip } from '@/components/ui';
+import { CommentsSheet } from '@/components/comments-sheet';
 import { LocationPickerMap } from '@/components/LocationPickerMap';
-import { colors, radii, spacing } from '@/constants/colors';
+import {
+  clampPhotoAspectRatio,
+  DEFAULT_PHOTO_ASPECT_RATIO,
+  recallPhotoAspectRatio,
+  rememberPhotoAspectRatio,
+} from '@/components/photo-aspect';
+import { ReactionBar } from '@/components/reaction-bar';
+import { ReactionSummarySheet } from '@/components/reaction-summary-sheet';
+import {
+  Avatar,
+  BottomSheet,
+  Card,
+  Chip,
+  ErrorState,
+  IconButton,
+  InlineError,
+  LoadingState,
+  SectionHeader,
+  SheetAction,
+} from '@/components/ui';
+import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme';
 import { useSetReactionMutation } from '@/hooks/use-social';
 import { useDeleteTripMutation, useTripDetailsQuery } from '@/hooks/use-trips';
 import { useAuthStore } from '@/stores/auth-store';
-import type { Reaction } from '@/types/models';
+import type { PhotoRecord, Reaction } from '@/types/models';
+import { clockTime, durationLabel, longDate, plural, shortDate } from '@/utils/format';
+
+/** iOS will not present a second modal while the first is still dismissing. */
+const SHEET_HANDOFF_MS = 240;
 
 const fallback = require('../../../assets/images/fisherman-hero.jpg');
 
 export default function Detail() {
-  const { id } = useLocalSearchParams<{ id: string }>(); const user = useAuthStore((state) => state.user);
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const user = useAuthStore((state) => state.user);
   const detailsQuery = useTripDetailsQuery(id, Boolean(user));
   const deleteMutation = useDeleteTripMutation();
   const reactionMutation = useSetReactionMutation();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const { width } = useWindowDimensions();
+  const mediaWidth = Math.min(width, layout.wideMaxWidth);
+
   if (!user) return null;
   if (detailsQuery.isPending) return <LoadingState label="Loading trip details" />;
-  if (detailsQuery.isError && !detailsQuery.data) return <ErrorState title="Trip unavailable" body={detailsQuery.error.message}
-    onRetry={() => void detailsQuery.refetch()} />;
+  if (detailsQuery.isError && !detailsQuery.data) return <ErrorState
+    title="Trip unavailable"
+    body={detailsQuery.error.message}
+    onRetry={() => void detailsQuery.refetch()}
+  />;
+
   const details = detailsQuery.data;
   const { trip } = details;
-  const cover = details.photos[0];
   const isOwn = trip.userId === user.id;
+  const duration = durationLabel(trip.startedAt, trip.endedAt);
+
   const react = async (reaction: Reaction | null) => {
     try {
       await reactionMutation.mutateAsync({ tripId: trip.id, reaction, previous: trip.viewerReaction });
@@ -35,104 +81,467 @@ export default function Detail() {
       Alert.alert('Could not save your reaction', error instanceof Error ? error.message : 'Try again');
     }
   };
-  const confirmDelete = () => Alert.alert(`Delete ${trip.spotName}?`, `This removes the trip, ${details.catches.length} catches, ${details.photos.length} photos and every comment on it.`, [
-    { text: 'Keep trip', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => {
+
+  const confirmDelete = () => Alert.alert(
+    `Delete ${trip.spotName}?`,
+    `This removes the trip, ${plural(details.catches.length, 'catch', 'catches')}, ${plural(details.photos.length, 'photo')} and every comment on it.`,
+    [{ text: 'Keep trip', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => {
       try {
         await deleteMutation.mutateAsync({ id: trip.id, version: trip.version, photoCount: trip.photoCount });
         router.replace('/(tabs)/trips');
       } catch (error) {
         Alert.alert('Could not delete trip', error instanceof Error ? error.message : 'Try again');
       }
-    } },
-  ]);
-  const duration = Math.max(0, new Date(trip.endedAt).getTime() - new Date(trip.startedAt).getTime());
-  const durationLabel = `${Math.floor(duration / 3600000)}h ${Math.floor((duration % 3600000) / 60000)}m`;
-  const hasWeatherMetrics = Boolean(trip.airPressureHpa || trip.waterTemperature != null
+    } }],
+  );
+
+  const hasConditions = Boolean(trip.airPressureHpa || trip.waterTemperature != null
     || trip.airTemperatureC != null || trip.windSpeedKph != null || trip.weatherSummary);
-  return <ScrollView contentContainerStyle={styles.content}
-    refreshControl={<RefreshControl refreshing={detailsQuery.isRefetching}
-      onRefresh={() => void detailsQuery.refetch()} tintColor={colors.primary} />}>
-    {detailsQuery.isError ? <View style={styles.inlineError}><InlineError body={detailsQuery.error.message}
-      onRetry={() => void detailsQuery.refetch()} /></View> : null}
-    <View style={styles.authorRow}><Avatar name={trip.author.name} /><View style={styles.authorCopy}><Text style={styles.author}>{trip.author.name}{isOwn ? <Text style={styles.youTag}>  ·  You</Text> : null}</Text><Text style={styles.authorMeta}>{new Date(trip.startedAt).toLocaleString()}</Text></View>{isOwn ? <><IconButton icon="create-outline" label={`Edit trip at ${trip.spotName}`} color={colors.primaryDark} onPress={() => router.push({ pathname: '/trip/edit', params: { id: trip.id } })} /><IconButton icon="trash-outline" label={`Delete trip at ${trip.spotName}`} color={colors.danger} onPress={confirmDelete} /></> : null}</View>
-    <View style={styles.hero}>
-      {cover ? <AuthenticatedImage accessibilityLabel={`Fishing trip at ${trip.spotName}`} ownerId={trip.userId}
-        photoId={cover.id} version={cover.version} style={styles.heroImage} />
-        : <Image accessibilityLabel="Fishing" source={fallback} style={styles.heroImage} contentFit="cover" />}
-      {!cover ? <View style={styles.scrim} /> : null}<View style={styles.heroCopy}><Text style={styles.spot}>{trip.spotName}</Text><Text style={styles.date}>{durationLabel} · {trip.fishingMode}</Text></View>
-    </View>
-    <ReactionBar
-      commentCount={trip.commentCount}
-      onOpenComments={() => router.push({ pathname: '/trip/comments', params: { id: trip.id } })}
+
+  return <>
+    <Stack.Screen options={{ title: trip.spotName }} />
+    <ScrollView
+      contentContainerStyle={styles.content}
+      refreshControl={<RefreshControl
+        refreshing={detailsQuery.isRefetching}
+        onRefresh={() => void detailsQuery.refetch()}
+        tintColor={colors.primary}
+      />}
+    >
+      {detailsQuery.isError ? <View style={styles.inlineError}>
+        <InlineError body={detailsQuery.error.message} onRetry={() => void detailsQuery.refetch()} />
+      </View> : null}
+
+      <Gallery photos={details.photos} ownerId={trip.userId} spotName={trip.spotName} width={mediaWidth} />
+
+      <View style={styles.headline}>
+        <View style={styles.authorRow}>
+          <Avatar name={trip.author.name} size={44} />
+          <View style={styles.authorCopy}>
+            <View style={styles.nameRow}>
+              <Text numberOfLines={1} style={styles.author}>{trip.author.name}</Text>
+              {isOwn ? <View style={styles.youTag}><Text style={styles.youTagText}>You</Text></View> : null}
+            </View>
+            <Text numberOfLines={1} style={styles.authorMeta}>{longDate(trip.startedAt)}</Text>
+          </View>
+          <IconButton
+            icon="ellipsis-horizontal"
+            label="Trip actions"
+            onPress={() => setMenuOpen(true)}
+          />
+        </View>
+
+        <Text style={styles.spot}>{trip.spotName}</Text>
+        <View style={styles.headlineChips}>
+          <Chip icon="time-outline">{duration} on the water</Chip>
+          <Chip icon={trip.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{trip.fishingMode}</Chip>
+          <Chip icon="calendar-outline">{clockTime(trip.startedAt)} – {clockTime(trip.endedAt)}</Chip>
+        </View>
+
+        {trip.catchRating ? <View accessibilityLabel={`Rated ${trip.catchRating} out of 5`} style={styles.stars}>
+          {[1, 2, 3, 4, 5].map((star) => <Ionicons
+            color={star <= trip.catchRating! ? colors.accent : colors.border}
+            key={star}
+            name="star"
+            size={18}
+          />)}
+          <Text style={styles.ratingText}>{trip.catchRating}/5</Text>
+        </View> : null}
+      </View>
+
+      <View style={styles.reactionWrap}>
+        <ReactionBar
+          commentCount={trip.commentCount}
+          onOpenBreakdown={() => setBreakdownOpen(true)}
+          onOpenComments={() => setCommentsOpen(true)}
+          onReact={(reaction) => void react(reaction)}
+          reactionCount={trip.reactionCount}
+          summary={details.reactionSummary}
+          viewerReaction={trip.viewerReaction}
+        />
+      </View>
+
+      {trip.notes ? <Card style={styles.block} variant="flat">
+        <Text style={styles.notes}>{trip.notes}</Text>
+      </Card> : null}
+
+      <View style={styles.metrics}>
+        <Metric icon="fish-outline" label="catches" value={details.catches.length} />
+        <Metric icon="flash-outline" label="bites" value={trip.biteCount ?? 0} />
+        <Metric icon="images-outline" label="photos" value={details.photos.length} />
+        <Metric icon="chatbubble-outline" label="comments" value={trip.commentCount} />
+      </View>
+
+      <SectionHeader style={styles.section} title="Trip setup" />
+      <Card style={styles.block}>
+        <InfoRow icon="options-outline" label="Rod and setup" value={trip.equipment} />
+        <InfoRow
+          icon="bug-outline"
+          label="Bait"
+          value={trip.initialBait === trip.currentBait ? trip.initialBait : `${trip.initialBait} → ${trip.currentBait}`}
+        />
+        {trip.targetSpecies ? <InfoRow icon="locate-outline" label="Target species" value={trip.targetSpecies} /> : null}
+        {trip.participants ? <InfoRow icon="people-outline" label="Fishing with" value={trip.participants} /> : null}
+      </Card>
+
+      {hasConditions || trip.weatherDescription ? <>
+        <SectionHeader
+          hint={trip.weatherSource ? `Suggested by ${trip.weatherSource}` : undefined}
+          style={styles.section}
+          title="Conditions"
+        />
+        {hasConditions ? <View style={styles.conditions}>
+          {trip.airTemperatureC != null
+            ? <Condition icon="thermometer-outline" label="Air" value={`${trip.airTemperatureC}°C`} /> : null}
+          {trip.waterTemperature != null
+            ? <Condition icon="water-outline" label="Water" value={`${trip.waterTemperature}°C`} /> : null}
+          {trip.windSpeedKph != null
+            ? <Condition icon="navigate-outline" label="Wind" value={`${trip.windSpeedKph} km/h`} /> : null}
+          {trip.airPressureHpa
+            ? <Condition icon="speedometer-outline" label="Pressure" value={`${Math.round(trip.airPressureHpa)} hPa`} /> : null}
+          {trip.weatherSummary
+            ? <Condition icon="partly-sunny-outline" label="Weather" value={trip.weatherSummary} /> : null}
+        </View> : null}
+        {trip.weatherDescription ? <Card style={styles.block} variant="flat">
+          <Text style={styles.blockLabel}>In their words</Text>
+          <Text style={styles.notes}>{trip.weatherDescription}</Text>
+        </Card> : null}
+      </> : null}
+
+      {trip.catchReview ? <>
+        <SectionHeader style={styles.section} title="Catch review" />
+        <Card style={styles.block} variant="flat">
+          <Text style={styles.notes}>{trip.catchReview}</Text>
+        </Card>
+      </> : null}
+
+      <SectionHeader
+        hint={`${trip.latitude.toFixed(5)}, ${trip.longitude.toFixed(5)}`}
+        style={styles.section}
+        title="Fishing spot"
+      />
+      <View style={[styles.map, shadow.sm]}>
+        <LocationPickerMap
+          editable={false}
+          height={220}
+          latitude={trip.latitude}
+          longitude={trip.longitude}
+          onLocationChange={() => {}}
+        />
+      </View>
+
+      <SectionHeader
+        hint={details.catches.length ? plural(details.catches.length, 'catch', 'catches') : undefined}
+        style={styles.section}
+        title="Catches"
+      />
+      {details.catches.length ? <View style={styles.catches}>
+        {details.catches.map((item) => <Card key={item.id} style={styles.catchCard}>
+          <View style={styles.catchIcon}><Ionicons color={colors.primaryDark} name="fish" size={20} /></View>
+          <View style={styles.catchCopy}>
+            <Text style={styles.catchTitle}>{item.species}</Text>
+            <Text style={styles.catchMeta}>
+              {item.weight ?? '—'} kg · {item.length ?? '—'} cm · {item.bait}
+            </Text>
+          </View>
+          <Text style={styles.catchTime}>{clockTime(item.occurredAt)}</Text>
+        </Card>)}
+      </View> : <Text style={styles.empty}>No catches recorded on this trip.</Text>}
+
+      {details.events.length ? <>
+        <SectionHeader style={styles.section} title="Timeline" />
+        <View style={styles.timeline}>
+          {details.events.map((event, index) => <View key={event.id} style={styles.event}>
+            <View style={styles.eventRail}>
+              <View style={styles.eventDot} />
+              {index < details.events.length - 1 ? <View style={styles.eventLine} /> : null}
+            </View>
+            <View style={styles.eventCopy}>
+              <Text style={styles.eventTitle}>{event.type.replace('_', ' ')}</Text>
+              <Text style={styles.eventMeta}>{event.value || clockTime(event.occurredAt)}</Text>
+            </View>
+          </View>)}
+        </View>
+      </> : null}
+
+      <SectionHeader style={styles.section} title="Comments" />
+      <Pressable
+        accessibilityLabel="Open comments"
+        accessibilityRole="button"
+        onPress={() => setCommentsOpen(true)}
+        style={({ pressed }) => [styles.commentsLink, pressed && styles.pressed]}
+      >
+        <View style={styles.commentsIcon}>
+          <Ionicons color={colors.primaryDark} name="chatbubbles-outline" size={20} />
+        </View>
+        <View style={styles.commentsCopy}>
+          <Text style={styles.commentsTitle}>
+            {trip.commentCount ? `Read ${plural(trip.commentCount, 'comment')}` : 'Be the first to comment'}
+          </Text>
+          <Text style={styles.commentsBody}>Ask about the bait, the water, or say it was a good day.</Text>
+        </View>
+        <Ionicons color={colors.faint} name="chevron-forward" size={18} />
+      </Pressable>
+
+      {trip.weatherSource ? <Text style={styles.sourceNote}>
+        Weather suggested by {trip.weatherSource}
+        {trip.weatherObservedAt ? ` · observed ${shortDate(trip.weatherObservedAt)}` : ''}
+      </Text> : null}
+    </ScrollView>
+
+    <BottomSheet
+      onClose={() => setMenuOpen(false)}
+      subtitle={`${trip.spotName} · ${shortDate(trip.startedAt)}`}
+      title={isOwn ? 'Your trip' : `${trip.author.name}'s trip`}
+      visible={menuOpen}
+    >
+      <SheetAction
+        icon="chatbubbles-outline"
+        label="Comments"
+        description={trip.commentCount ? plural(trip.commentCount, 'comment') : 'Start the conversation'}
+        onPress={() => {
+          setMenuOpen(false);
+          setTimeout(() => setCommentsOpen(true), SHEET_HANDOFF_MS);
+        }}
+      />
+      {isOwn ? <>
+        <SheetAction
+          icon="create-outline"
+          label="Edit trip"
+          description="Change any detail; photos stay in place"
+          onPress={() => {
+            setMenuOpen(false);
+            router.push({ pathname: '/trip/edit', params: { id: trip.id } });
+          }}
+        />
+        <SheetAction
+          icon="trash-outline"
+          label="Delete trip"
+          description="Removes the trip, its catches, photos and comments"
+          tone="danger"
+          onPress={() => { setMenuOpen(false); confirmDelete(); }}
+        />
+      </> : null}
+    </BottomSheet>
+
+    {breakdownOpen ? <ReactionSummarySheet
+      onClose={() => setBreakdownOpen(false)}
       onReact={(reaction) => void react(reaction)}
-      reactionCount={trip.reactionCount}
+      spotName={trip.spotName}
+      tripId={trip.id}
       viewerReaction={trip.viewerReaction}
-    />
-    {details.reactionSummary.length ? <View style={styles.reactionSummary}>
-      {details.reactionSummary.map((entry) => <MetricChip icon="ellipse" key={entry.reaction}>
-        {`${reactionLabel(entry.reaction)} ${entry.count}`}
-      </MetricChip>)}
-    </View> : null}
-    {trip.notes ? <Text style={styles.caption}><Text style={styles.author}>{trip.author.name} </Text>{trip.notes}</Text> : null}
-    <View style={styles.metrics}><MetricChip icon="fish-outline">{details.catches.length} catches</MetricChip><MetricChip icon="flash-outline">{trip.biteCount ?? 0} bites</MetricChip><MetricChip icon={trip.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{trip.fishingMode}</MetricChip></View>
+      visible
+    /> : null}
 
-    <Text style={styles.section}>Trip setup</Text>
-    <Card style={styles.infoCard}><InfoRow icon="options-outline" label="Setup" value={trip.equipment} /><InfoRow icon="fish-outline" label="Bait" value={trip.initialBait === trip.currentBait ? trip.initialBait : `${trip.initialBait} → ${trip.currentBait}`} />{trip.targetSpecies ? <InfoRow icon="locate-outline" label="Targets" value={trip.targetSpecies} /> : null}</Card>
-    {(hasWeatherMetrics || trip.weatherDescription) ? <><Text style={styles.section}>Conditions</Text>{hasWeatherMetrics ? <View style={styles.conditions}>
-      {trip.airTemperatureC != null ? <Condition icon="thermometer-outline" value={`${trip.airTemperatureC}°C`} label="Air" /> : null}
-      {trip.windSpeedKph != null ? <Condition icon="leaf-outline" value={`${trip.windSpeedKph} km/h`} label="Wind" /> : null}
-      {trip.airPressureHpa ? <Condition icon="speedometer-outline" value={`${Math.round(trip.airPressureHpa)} hPa`} label="Pressure" /> : null}
-      {trip.waterTemperature != null ? <Condition icon="water-outline" value={`${trip.waterTemperature}°C`} label="Water" /> : null}
-      {trip.weatherSummary ? <Condition icon="partly-sunny-outline" value={trip.weatherSummary} label="Weather" /> : null}
-    </View> : null}
-    {trip.weatherDescription ? <Card style={styles.weatherDescriptionCard}><Ionicons name="document-text-outline" size={22} color={colors.primaryDark} /><View style={styles.weatherDescriptionCopy}><Text style={styles.weatherDescriptionLabel}>Weather description</Text><Text style={styles.weatherDescriptionText}>{trip.weatherDescription}</Text></View></Card> : null}</> : null}
-
-    {(trip.catchRating || trip.catchReview) ? <><Text style={styles.section}>Catch review</Text><Card style={styles.reviewCard}>
-      {trip.catchRating ? <View accessibilityLabel={`${trip.catchRating} out of 5 stars`} style={styles.reviewStars}>{[1, 2, 3, 4, 5].map((star) => <Ionicons key={star} name={star <= trip.catchRating! ? 'star' : 'star-outline'} size={27} color={colors.accent} />)}</View> : null}
-      {trip.catchReview ? <Text style={styles.reviewText}>{trip.catchReview}</Text> : null}
-    </Card></> : null}
-
-    <Text style={styles.section}>Fishing spot</Text><View style={styles.mapWrap}><LocationPickerMap latitude={trip.latitude} longitude={trip.longitude} onLocationChange={() => {}} height={210} editable={false} /></View>
-    <Text style={styles.coordinates}>{trip.latitude.toFixed(5)}, {trip.longitude.toFixed(5)}</Text>
-
-    {details.photos.length ? <><Text style={styles.section}>Photos <Text style={styles.count}>{details.photos.length}</Text></Text><ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photos}>{details.photos.map((photo) => <AuthenticatedImage accessibilityLabel="Trip photo" key={photo.id} ownerId={trip.userId} photoId={photo.id} version={photo.version} style={styles.photo} />)}</ScrollView></> : null}
-    <Text style={styles.section}>Catches <Text style={styles.count}>{details.catches.length}</Text></Text>
-    {details.catches.length ? details.catches.map((item) => <Card key={item.id} style={styles.catchCard}><View style={styles.fishIcon}><Ionicons name="fish" size={24} color={colors.primaryDark} /></View><View style={styles.catchCopy}><Text style={styles.catch}>{item.species}</Text><Text style={styles.meta}>{item.weight ?? '—'} kg · {item.length ?? '—'} cm · {item.bait}</Text></View><Text style={styles.catchTime}>{new Date(item.occurredAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text></Card>) : <Text style={styles.emptyText}>No catches recorded on this trip.</Text>}
-    {details.events.length ? <><Text style={styles.section}>Timeline</Text>{details.events.map((event) => <View key={event.id} style={styles.timeline}><View style={styles.timelineDot} /><View style={styles.timelineCopy}><Text style={styles.timelineTitle}>{event.type.replace('_', ' ')}</Text><Text style={styles.meta}>{event.value || new Date(event.occurredAt).toLocaleTimeString()}</Text></View></View>)}</> : null}
-    <Text style={styles.section}>Comments <Text style={styles.count}>{trip.commentCount}</Text></Text>
-    <Pressable accessibilityRole="button" accessibilityLabel="Open comments"
-      onPress={() => router.push({ pathname: '/trip/comments', params: { id: trip.id } })}
-      style={({ pressed }) => [styles.commentsLink, pressed && styles.commentsLinkPressed]}>
-      <Ionicons color={colors.primaryDark} name="chatbubbles-outline" size={22} />
-      <Text style={styles.commentsLinkText}>
-        {trip.commentCount ? `Read all ${trip.commentCount} comments` : 'Be the first to comment'}
-      </Text>
-      <Ionicons color={colors.primary} name="chevron-forward" size={20} />
-    </Pressable>
-    <Text style={styles.sourceNote}>{trip.weatherSource ? `Weather suggested by ${trip.weatherSource}${trip.weatherObservedAt ? ` at ${new Date(trip.weatherObservedAt).toLocaleString()}` : ''}.` : ''}</Text>
-  </ScrollView>;
+    {commentsOpen ? <CommentsSheet
+      authorName={trip.author.name}
+      commentCount={trip.commentCount}
+      onClose={() => setCommentsOpen(false)}
+      spotName={trip.spotName}
+      tripId={trip.id}
+      tripOwnerId={trip.userId}
+      visible
+    /> : null}
+  </>;
 }
 
-function InfoRow({ icon, label, value }: { icon: keyof typeof Ionicons.glyphMap; label: string; value: string }) { return <View style={styles.infoRow}><Ionicons name={icon} size={20} color={colors.primary} /><View style={styles.infoCopy}><Text style={styles.infoLabel}>{label}</Text><Text style={styles.infoValue}>{value}</Text></View></View>; }
-function Condition({ icon, value, label }: { icon: keyof typeof Ionicons.glyphMap; value: string; label: string }) { return <View style={styles.condition}><Ionicons name={icon} size={23} color={colors.primaryDark} /><Text numberOfLines={2} style={styles.conditionValue}>{value}</Text><Text style={styles.conditionLabel}>{label}</Text></View>; }
+/**
+ * Every photo on the trip, swipeable and whole.
+ *
+ * The frame takes the shape of the tallest photo in the set and each image is fitted
+ * rather than filled, so a portrait shot keeps its head and feet instead of being cropped
+ * to a landscape band. Ratios are remembered, so reopening a trip settles immediately.
+ */
+function Gallery({ photos, ownerId, spotName, width }: {
+  photos: PhotoRecord[];
+  ownerId: string;
+  spotName: string;
+  width: number;
+}) {
+  const [index, setIndex] = useState(0);
+  const [ratios, setRatios] = useState<Record<string, number>>(() => {
+    const known: Record<string, number> = {};
+    for (const photo of photos) {
+      const cached = recallPhotoAspectRatio(photoKey(ownerId, photo));
+      if (cached != null) known[photo.id] = cached;
+    }
+    return known;
+  });
+
+  const measured = Object.values(ratios);
+  // The smallest ratio is the tallest photo, and the one that decides the frame.
+  const aspectRatio = measured.length ? Math.min(...measured) : DEFAULT_PHOTO_ASPECT_RATIO;
+  const height = Math.round(width / aspectRatio);
+
+  const remember = (photo: PhotoRecord) => (event: ImageLoadEventData) => {
+    const resolved = clampPhotoAspectRatio(event.source?.width, event.source?.height);
+    if (resolved == null) return;
+    rememberPhotoAspectRatio(photoKey(ownerId, photo), resolved);
+    setRatios((current) => (current[photo.id] === resolved ? current : { ...current, [photo.id]: resolved }));
+  };
+
+  if (!photos.length) return <View style={[styles.gallery, { width, height: Math.round(width * 0.62) }]}>
+    <Image accessibilityLabel="" contentFit="cover" source={fallback} style={StyleSheet.absoluteFill} />
+    <View style={styles.galleryScrim} />
+  </View>;
+
+  return <View style={[styles.gallery, { height }]}>
+    <FlatList
+      data={photos}
+      decelerationRate="fast"
+      getItemLayout={(_data, position) => ({ length: width, offset: width * position, index: position })}
+      horizontal
+      keyExtractor={(photo) => photo.id}
+      onMomentumScrollEnd={(event) => setIndex(Math.round(event.nativeEvent.contentOffset.x / width))}
+      pagingEnabled
+      showsHorizontalScrollIndicator={false}
+      snapToInterval={width}
+      renderItem={({ item, index: position }) => <AuthenticatedImage
+        accessibilityLabel={`Photo ${position + 1} of ${photos.length} from the trip at ${spotName}`}
+        contentFit="contain"
+        onLoad={remember(item)}
+        ownerId={ownerId}
+        photoId={item.id}
+        style={{ width, height }}
+        version={item.version}
+      />}
+    />
+    {photos.length > 1 ? <>
+      <View style={styles.galleryCounter}>
+        <Text style={styles.galleryCounterText}>{index + 1}/{photos.length}</Text>
+      </View>
+      <View style={styles.dots}>
+        {photos.map((photo, position) => <View
+          key={photo.id}
+          style={[styles.dot, position === index && styles.dotActive]}
+        />)}
+      </View>
+    </> : null}
+  </View>;
+}
+
+function photoKey(ownerId: string, photo: PhotoRecord): string {
+  return `${ownerId}:${photo.id}:${photo.version}`;
+}
+
+function Metric({ icon, value, label }: { icon: keyof typeof Ionicons.glyphMap; value: number; label: string }) {
+  return <View accessibilityLabel={`${value} ${label}`} style={styles.metric}>
+    <Ionicons color={colors.primaryDark} name={icon} size={17} />
+    <Text style={styles.metricValue}>{value}</Text>
+    <Text style={styles.metricLabel}>{label}</Text>
+  </View>;
+}
+
+function InfoRow({ icon, label, value }: { icon: keyof typeof Ionicons.glyphMap; label: string; value: string }) {
+  return <View style={styles.infoRow}>
+    <Ionicons color={colors.primary} name={icon} size={18} style={styles.infoIcon} />
+    <View style={styles.infoCopy}>
+      <Text style={styles.infoLabel}>{label}</Text>
+      <Text style={styles.infoValue}>{value}</Text>
+    </View>
+  </View>;
+}
+
+function Condition({ icon, value, label }: { icon: keyof typeof Ionicons.glyphMap; value: string; label: string }) {
+  return <View style={styles.condition}>
+    <Ionicons color={colors.primaryDark} name={icon} size={20} />
+    <Text numberOfLines={2} style={styles.conditionValue}>{value}</Text>
+    <Text style={styles.conditionLabel}>{label}</Text>
+  </View>;
+}
 
 const styles = StyleSheet.create({
-  content: { width: '100%', maxWidth: 760, alignSelf: 'center', paddingBottom: 48, backgroundColor: colors.background }, authorRow: { minHeight: 66, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center' }, authorCopy: { flex: 1, marginLeft: 10 }, author: { color: colors.ink, fontWeight: '900' }, youTag: { color: colors.muted, fontSize: 12, fontWeight: '700' }, authorMeta: { color: colors.muted, fontSize: 12, marginTop: 2 },
-  hero: { width: '100%', aspectRatio: 4 / 3, justifyContent: 'flex-end', overflow: 'hidden', backgroundColor: colors.water }, heroImage: { ...StyleSheet.absoluteFill }, scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(5,43,64,0.20)' }, heroCopy: { padding: spacing.lg, backgroundColor: 'rgba(5,43,64,0.42)' }, spot: { color: colors.white, fontSize: 29, fontWeight: '900', letterSpacing: -0.7 }, date: { color: '#E5F2EF', marginTop: 4 },
-  caption: { color: colors.inkSoft, paddingHorizontal: spacing.md, lineHeight: 21, marginTop: 12, marginBottom: 12 }, metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, paddingHorizontal: spacing.md },
-  section: { color: colors.ink, fontSize: 20, fontWeight: '900', marginTop: spacing.lg, marginBottom: spacing.sm, paddingHorizontal: spacing.md }, count: { color: colors.muted, fontSize: 15 }, infoCard: { marginHorizontal: spacing.md, gap: spacing.md },
-  infoRow: { flexDirection: 'row', gap: 11, alignItems: 'flex-start' }, infoCopy: { flex: 1 }, infoLabel: { color: colors.muted, fontSize: 11, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.8 }, infoValue: { color: colors.ink, lineHeight: 21, marginTop: 2, fontWeight: '600' },
-  conditions: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: spacing.md, gap: spacing.sm }, condition: { flexGrow: 1, flexBasis: '30%', minHeight: 106, borderRadius: radii.md, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', padding: 9 }, conditionValue: { color: colors.ink, fontSize: 15, fontWeight: '900', textAlign: 'center', marginTop: 7 }, conditionLabel: { color: colors.muted, fontSize: 10, marginTop: 3, textAlign: 'center' },
-  weatherDescriptionCard: { marginHorizontal: spacing.md, marginTop: spacing.sm, flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, backgroundColor: colors.surface },
-  weatherDescriptionCopy: { flex: 1 }, weatherDescriptionLabel: { color: colors.muted, fontSize: 10, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.7 },
-  weatherDescriptionText: { color: colors.inkSoft, fontSize: 14, lineHeight: 21, marginTop: 4 },
-  mapWrap: { marginHorizontal: spacing.md, borderRadius: radii.lg, overflow: 'hidden' }, coordinates: { color: colors.muted, fontSize: 11, textAlign: 'center', marginTop: 7 }, photos: { paddingHorizontal: spacing.md, gap: spacing.sm }, photo: { width: 245, height: 245, borderRadius: radii.lg },
-  reviewCard: { marginHorizontal: spacing.md, gap: spacing.sm }, reviewStars: { flexDirection: 'row', gap: 4 }, reviewText: { color: colors.inkSoft, fontSize: 15, lineHeight: 22 },
-  catchCard: { marginHorizontal: spacing.md, marginBottom: spacing.sm, flexDirection: 'row', alignItems: 'center' }, fishIcon: { width: 45, height: 45, borderRadius: 15, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' }, catchCopy: { flex: 1, marginLeft: 11 }, catch: { fontWeight: '900', color: colors.ink, fontSize: 16 }, meta: { color: colors.muted, marginTop: 3, fontSize: 12 }, catchTime: { color: colors.muted, fontSize: 11 }, emptyText: { color: colors.muted, paddingHorizontal: spacing.md },
-  timeline: { minHeight: 58, flexDirection: 'row', marginHorizontal: spacing.lg }, timelineDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.primary, marginTop: 6, marginRight: 13 }, timelineCopy: { flex: 1, borderBottomWidth: 1, borderBottomColor: colors.border, paddingBottom: 12, marginBottom: 12 }, timelineTitle: { color: colors.ink, fontWeight: '800', textTransform: 'capitalize' }, sourceNote: { color: colors.muted, fontSize: 10, textAlign: 'center', padding: spacing.lg },
-  inlineError: { paddingHorizontal: spacing.md, paddingTop: spacing.md },
-  reactionSummary: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, paddingHorizontal: spacing.md, paddingTop: spacing.sm },
-  commentsLink: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginHorizontal: spacing.md, minHeight: 54, paddingHorizontal: spacing.md, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  commentsLinkPressed: { opacity: 0.85 },
-  commentsLinkText: { flex: 1, color: colors.ink, fontWeight: '800' },
+  content: {
+    width: '100%', maxWidth: layout.wideMaxWidth, alignSelf: 'center',
+    paddingBottom: spacing.huge, backgroundColor: colors.background,
+  },
+  inlineError: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
+  gallery: { width: '100%', alignSelf: 'center', backgroundColor: colors.surfaceInverse },
+  galleryScrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(5, 36, 48, 0.18)' },
+  galleryCounter: {
+    position: 'absolute', top: spacing.md, right: spacing.md, paddingHorizontal: 10, height: 26,
+    borderRadius: 13, backgroundColor: 'rgba(5, 36, 48, 0.66)', alignItems: 'center', justifyContent: 'center',
+  },
+  galleryCounterText: { ...type.caption, fontWeight: '700', color: colors.white },
+  dots: {
+    position: 'absolute', bottom: spacing.md, left: 0, right: 0,
+    flexDirection: 'row', justifyContent: 'center', gap: 5,
+  },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255, 255, 255, 0.55)' },
+  dotActive: { width: 18, backgroundColor: colors.white },
+  headline: { backgroundColor: colors.surface, padding: spacing.lg, gap: spacing.md },
+  authorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  authorCopy: { flex: 1, gap: 2 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  author: { ...type.bodyStrong, fontWeight: '700', color: colors.ink, flexShrink: 1 },
+  youTag: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: radii.xs, backgroundColor: colors.primaryFaint },
+  youTagText: { ...type.caption, fontSize: 10, fontWeight: '800', color: colors.primaryDark },
+  authorMeta: { ...type.caption, color: colors.muted },
+  spot: { ...type.display, color: colors.ink },
+  headlineChips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  stars: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  ratingText: { ...type.caption, color: colors.muted, marginLeft: spacing.xs },
+  reactionWrap: {
+    backgroundColor: colors.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border,
+    paddingVertical: spacing.sm, marginBottom: spacing.md,
+  },
+  block: { marginHorizontal: spacing.lg, gap: spacing.sm },
+  blockLabel: { ...type.overline, color: colors.muted },
+  notes: { ...type.body, color: colors.inkSoft },
+  metrics: {
+    flexDirection: 'row', gap: spacing.sm, paddingHorizontal: spacing.lg, marginTop: spacing.md,
+  },
+  metric: {
+    flex: 1, minHeight: 76, borderRadius: radii.md, backgroundColor: colors.surface,
+    borderWidth: 1, borderColor: colors.borderSoft, alignItems: 'center', justifyContent: 'center', gap: 2,
+  },
+  metricValue: { ...type.subhead, color: colors.ink },
+  metricLabel: { ...type.caption, fontSize: 10, color: colors.muted },
+  section: { marginTop: spacing.xl, marginBottom: spacing.sm, paddingHorizontal: spacing.lg },
+  infoRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start' },
+  infoIcon: { marginTop: 2 },
+  infoCopy: { flex: 1, gap: 2 },
+  infoLabel: { ...type.overline, color: colors.muted },
+  infoValue: { ...type.body, color: colors.ink },
+  conditions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.lg },
+  condition: {
+    flexGrow: 1, flexBasis: '30%', minHeight: 96, borderRadius: radii.md, backgroundColor: colors.primaryFaint,
+    alignItems: 'center', justifyContent: 'center', padding: spacing.sm, gap: 4,
+  },
+  conditionValue: { ...type.bodyStrong, fontWeight: '700', color: colors.ink, textAlign: 'center' },
+  conditionLabel: { ...type.caption, fontSize: 10, color: colors.muted },
+  map: { marginHorizontal: spacing.lg, borderRadius: radii.lg, overflow: 'hidden' },
+  catches: { paddingHorizontal: spacing.lg, gap: spacing.sm },
+  catchCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md },
+  catchIcon: {
+    width: 42, height: 42, borderRadius: radii.sm, backgroundColor: colors.primaryFaint,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  catchCopy: { flex: 1, gap: 2 },
+  catchTitle: { ...type.bodyStrong, fontWeight: '700', color: colors.ink },
+  catchMeta: { ...type.caption, color: colors.muted },
+  catchTime: { ...type.caption, color: colors.faint },
+  empty: { ...type.callout, color: colors.muted, paddingHorizontal: spacing.lg },
+  timeline: { paddingHorizontal: spacing.lg },
+  event: { flexDirection: 'row', gap: spacing.md },
+  eventRail: { width: 12, alignItems: 'center' },
+  eventDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.primary, marginTop: 5 },
+  eventLine: { flex: 1, width: 2, backgroundColor: colors.border, marginVertical: 3 },
+  eventCopy: { flex: 1, paddingBottom: spacing.lg, gap: 2 },
+  eventTitle: { ...type.bodyStrong, fontWeight: '700', color: colors.ink, textTransform: 'capitalize' },
+  eventMeta: { ...type.caption, color: colors.muted },
+  commentsLink: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginHorizontal: spacing.lg,
+    minHeight: 68, paddingHorizontal: spacing.md, borderRadius: radii.lg,
+    borderWidth: 1, borderColor: colors.borderSoft, backgroundColor: colors.surface,
+  },
+  commentsIcon: {
+    width: 40, height: 40, borderRadius: radii.sm, backgroundColor: colors.primaryFaint,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  commentsCopy: { flex: 1, gap: 1 },
+  commentsTitle: { ...type.bodyStrong, fontWeight: '700', color: colors.ink },
+  commentsBody: { ...type.caption, color: colors.muted },
+  pressed: { opacity: 0.85 },
+  sourceNote: { ...type.caption, color: colors.faint, textAlign: 'center', padding: spacing.xl },
 });

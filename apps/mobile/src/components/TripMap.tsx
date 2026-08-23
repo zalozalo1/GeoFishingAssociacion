@@ -11,19 +11,23 @@ import {
 } from '@/components/OpenFreeMapView';
 import { ExpandableMapFrame } from '@/components/ExpandableMapFrame';
 import { MapSearchBar } from '@/components/MapSearchBar';
-import { colors, spacing } from '@/constants/colors';
+import { colors, radii, shadow, spacing } from '@/constants/theme';
 import { useUserLocation } from '@/hooks/use-user-location';
 import type { PlaceResult } from '@/services/geocoding';
 import type { TripPoint } from '@/types/models';
 
 const SEARCH_MARKER_ID = 'searched-place';
 const USER_LOCATION_ZOOM = 15.5;
+/** Clears the spot carousel that rides along the bottom of a full-bleed map. */
+const FILL_CONTROL_INSET = 104;
 
 interface TripMapProps {
   trips: TripPoint[];
   selectedTripId: string | null;
   onSelectTrip: (trip: TripPoint) => void;
   height?: number;
+  /** Fills the parent instead of sitting in a fixed frame, for a map-led screen. */
+  fill?: boolean;
 }
 
 function hasValidCoordinates(trip: TripPoint): boolean {
@@ -32,10 +36,23 @@ function hasValidCoordinates(trip: TripPoint): boolean {
     && trip.longitude >= -180 && trip.longitude <= 180;
 }
 
-export function TripMap({ trips, selectedTripId, onSelectTrip, height = 370 }: TripMapProps) {
+export function TripMap({ trips, selectedTripId, onSelectTrip, height = 370, fill = false }: TripMapProps) {
   const [expanded, setExpanded] = useState(false);
   const [place, setPlace] = useState<PlaceResult | null>(null);
   const locatedTrips = useMemo(() => trips.filter(hasValidCoordinates), [trips]);
+
+  // A full-bleed map is already as large as the screen allows, so it skips the frame and
+  // its expand control entirely.
+  if (fill) return <TripMapCanvas
+    bottomInset={FILL_CONTROL_INSET}
+    compact={false}
+    compactHeight={height}
+    locatedTrips={locatedTrips}
+    onSelectPlace={setPlace}
+    onSelectTrip={onSelectTrip}
+    place={place}
+    selectedTripId={selectedTripId}
+  />;
 
   return <ExpandableMapFrame
     expanded={expanded}
@@ -54,9 +71,12 @@ export function TripMap({ trips, selectedTripId, onSelectTrip, height = 370 }: T
   />;
 }
 
-function TripMapCanvas({ compact, compactHeight, locatedTrips, place, selectedTripId, onSelectPlace, onSelectTrip }: {
+function TripMapCanvas({
+  compact, compactHeight, locatedTrips, place, selectedTripId, onSelectPlace, onSelectTrip, bottomInset = 26,
+}: {
   compact: boolean;
   compactHeight: number;
+  bottomInset?: number;
   locatedTrips: TripPoint[];
   place: PlaceResult | null;
   selectedTripId: string | null;
@@ -150,6 +170,18 @@ function TripMapCanvas({ compact, compactHeight, locatedTrips, place, selectedTr
     else if (!manualFocusRef.current) fitAll();
   }, [fitAll, focusPlace, place]);
 
+  // Choosing a spot -- from a marker, the list, or the carousel -- brings the camera to it
+  // once. Re-running on every trips refetch would fight the member for the viewport.
+  const focusedSelectionRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!selectedTripId || selectedTripId === focusedSelectionRef.current) return;
+    focusedSelectionRef.current = selectedTripId;
+    const selected = locatedTrips.find((trip) => trip.id === selectedTripId);
+    if (!selected) return;
+    manualFocusRef.current = true;
+    focusCoordinates([{ latitude: selected.latitude, longitude: selected.longitude }], 13);
+  }, [focusCoordinates, locatedTrips, selectedTripId]);
+
   const locating = userLocation.status === 'locating';
   const tracking = Boolean(userLocation.fix);
 
@@ -179,7 +211,7 @@ function TripMapCanvas({ compact, compactHeight, locatedTrips, place, selectedTr
         ? <ActivityIndicator color={colors.primaryDark} size="small" />
         : <Ionicons color={tracking ? '#1A73E8' : colors.primaryDark} name={tracking ? 'navigate' : 'navigate-outline'} size={21} />}
     </Pressable>
-    {locatedTrips.length ? <View style={styles.controls}>
+    {locatedTrips.length ? <View style={[styles.controls, { bottom: bottomInset }]}>
       <Pressable
         accessibilityHint="Shows every saved fishing spot"
         accessibilityLabel="Fit all fishing spots"
@@ -206,24 +238,13 @@ function TripMapCanvas({ compact, compactHeight, locatedTrips, place, selectedTr
 
 const styles = StyleSheet.create({
   map: { flex: 1 },
-  // Sits clear of the trip preview card that overlaps the bottom edge of the compact frame.
-  controls: { position: 'absolute', zIndex: 5, bottom: 26, left: spacing.sm, flexDirection: 'row', gap: spacing.sm },
-  locate: { position: 'absolute', zIndex: 5, top: spacing.sm, right: spacing.sm },
-  compactLocate: { top: 66 },
+  // Sits clear of whatever rides along the bottom edge: a preview card, or the spot carousel.
+  controls: { position: 'absolute', zIndex: 5, left: spacing.md, flexDirection: 'row', gap: spacing.sm },
+  locate: { position: 'absolute', zIndex: 5, top: spacing.md, right: spacing.md },
+  compactLocate: { top: 68 },
   control: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.96)',
-    borderWidth: 1,
-    borderColor: colors.border,
-    shadowColor: '#102A2E',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.16,
-    shadowRadius: 5,
-    elevation: 3,
+    width: 44, height: 44, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.glass, ...shadow.md,
   },
   pressed: { opacity: 0.78, transform: [{ scale: 0.96 }] },
 });

@@ -3,8 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { PrimaryButton } from '@/components/ui';
-import { colors, radii, spacing } from '@/constants/colors';
+import { Button } from '@/components/ui';
+import { colors, radii, spacing, type } from '@/constants/theme';
 import { useAuthStore } from '@/stores/auth-store';
 
 const CODE_LENGTH = 6;
@@ -88,9 +88,9 @@ export default function VerifyEmailScreen() {
         {notice && !error ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
 
         <View style={styles.actions}>
-          <PrimaryButton title="Confirm email" busy={busy} disabled={code.length !== CODE_LENGTH}
+          <Button title="Confirm email" size="lg" busy={busy} disabled={code.length !== CODE_LENGTH}
             onPress={() => void submit(code)} />
-          <PrimaryButton variant="secondary" disabled={cooldown > 0 || busy}
+          <Button variant="secondary" disabled={cooldown > 0 || busy}
             title={cooldown > 0 ? `Send a new code in ${cooldown}s` : 'Send a new code'}
             onPress={() => void resend()} />
         </View>
@@ -110,22 +110,27 @@ export default function VerifyEmailScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   safe: { flex: 1, backgroundColor: colors.background },
-  content: { width: '100%', maxWidth: 520, alignSelf: 'center', flexGrow: 1, justifyContent: 'center', padding: spacing.lg },
-  eyebrow: { color: colors.primary, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 },
-  title: { color: colors.ink, fontSize: 34, fontWeight: '900' },
-  subtitle: { color: colors.muted, fontSize: 16, lineHeight: 24, marginVertical: spacing.md },
-  email: { color: colors.ink, fontWeight: '800' },
+  content: {
+    width: '100%', maxWidth: 480, alignSelf: 'center', flexGrow: 1,
+    justifyContent: 'center', padding: spacing.xl,
+  },
+  eyebrow: { ...type.overline, color: colors.primary, marginBottom: spacing.sm },
+  title: { ...type.display, fontSize: 32, lineHeight: 38, color: colors.ink },
+  subtitle: { ...type.body, color: colors.muted, marginVertical: spacing.md },
+  email: { color: colors.ink, fontWeight: '700' },
   boxes: { flexDirection: 'row', gap: spacing.sm, marginVertical: spacing.md },
-  box: { flex: 1, aspectRatio: 0.78, maxHeight: 68, borderRadius: radii.sm, borderWidth: 2, borderColor: colors.border,
-    backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
-  boxActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
-  boxText: { color: colors.ink, fontSize: 26, fontWeight: '900' },
+  box: {
+    flex: 1, aspectRatio: 0.78, maxHeight: 68, borderRadius: radii.md, borderWidth: 1.5,
+    borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center',
+  },
+  boxActive: { borderColor: colors.primary, backgroundColor: colors.primaryFaint },
+  boxText: { ...type.display, fontSize: 26, lineHeight: 32, color: colors.ink },
   actions: { gap: spacing.sm },
   // Kept on screen (not display:none) so the software keyboard and one-time-code
   // autofill still bind to a real, focusable input.
   hiddenInput: { position: 'absolute', opacity: 0, height: 1, width: 1 },
-  error: { color: colors.danger, marginBottom: spacing.md },
-  notice: { color: colors.primaryDark, marginBottom: spacing.md },
-  footer: { textAlign: 'center', color: colors.muted, marginTop: spacing.lg },
-  link: { color: colors.primary, fontWeight: '800' },
+  error: { ...type.callout, color: colors.danger, marginBottom: spacing.md },
+  notice: { ...type.callout, color: colors.primaryDark, marginBottom: spacing.md },
+  footer: { ...type.callout, textAlign: 'center', color: colors.muted, marginTop: spacing.xl },
+  link: { color: colors.primary, fontWeight: '700' },
 });

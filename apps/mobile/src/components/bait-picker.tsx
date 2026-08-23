@@ -4,7 +4,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 
 import { Field } from '@/components/ui';
 import { BAIT_OPTIONS } from '@/constants/baits';
-import { colors, radii, spacing } from '@/constants/colors';
+import { colors, radii, spacing, type } from '@/constants/theme';
 
 export function BaitPicker({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const selected = BAIT_OPTIONS.find((option) => option.label === value);
@@ -49,19 +49,25 @@ export function BaitPicker({ value, onChange }: { value: string; onChange: (valu
 
 const styles = StyleSheet.create({
   wrap: { marginBottom: spacing.md },
-  labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.sm },
-  label: { color: colors.ink, fontSize: 15, fontWeight: '800' },
-  hint: { color: colors.muted, fontSize: 12, fontWeight: '600' },
-  options: { gap: spacing.sm, paddingRight: spacing.lg },
-  option: { width: 88, gap: 7, alignItems: 'center', padding: 4, borderRadius: radii.md },
-  selected: { backgroundColor: colors.primarySoft },
+  labelRow: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.sm,
+  },
+  label: { ...type.callout, fontWeight: '700', color: colors.inkSoft },
+  hint: { ...type.caption, color: colors.faint },
+  options: { gap: spacing.sm, paddingRight: spacing.xl },
+  option: { width: 86, gap: 6, alignItems: 'center', padding: spacing.xs, borderRadius: radii.md },
+  selected: { backgroundColor: colors.primaryFaint },
   pressed: { opacity: 0.76 },
-  imageWrap: { width: 78, height: 72, borderRadius: radii.md, backgroundColor: colors.surface, borderWidth: 1,
-    borderColor: colors.border, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  imageSelected: { borderColor: colors.primary, borderWidth: 2 },
-  image: { width: 70, height: 62 },
-  check: { position: 'absolute', top: 5, right: 5, width: 21, height: 21, borderRadius: 11,
-    backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
-  optionLabel: { maxWidth: 82, color: colors.muted, fontSize: 12, fontWeight: '700' },
+  imageWrap: {
+    width: 76, height: 70, borderRadius: radii.md, backgroundColor: colors.surface, borderWidth: 1.5,
+    borderColor: colors.borderSoft, alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
+  },
+  imageSelected: { borderColor: colors.primary },
+  image: { width: 68, height: 60 },
+  check: {
+    position: 'absolute', top: 4, right: 4, width: 20, height: 20, borderRadius: 10,
+    backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center',
+  },
+  optionLabel: { maxWidth: 82, ...type.caption, fontWeight: '600', color: colors.muted, textAlign: 'center' },
   selectedLabel: { color: colors.primaryDark },
 });

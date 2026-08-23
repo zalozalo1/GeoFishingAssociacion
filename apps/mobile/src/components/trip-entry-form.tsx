@@ -9,8 +9,8 @@ import { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { BaitPicker } from '@/components/bait-picker';
-import { Field, PrimaryButton } from '@/components/ui';
-import { colors, radii, spacing } from '@/constants/colors';
+import { Button, Field } from '@/components/ui';
+import { colors, layout, radii, spacing, type } from '@/constants/theme';
 import { useSaveTripMutation, useUploadTripPhotosMutation } from '@/hooks/use-trips';
 import { MAX_TRIP_PHOTOS, pickPhotoDraft, pickPhotoDraftsFromLibrary, type PhotoDraft } from '@/services/media';
 import { getWeatherSuggestion, type WeatherSuggestion } from '@/services/weather';
@@ -318,7 +318,7 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
     <SectionTitle number="2" title="Where did you fish?" body="Use GPS or tap the map to drop the pin exactly where you want it." />
     <Field label="Fishing spot" value={spot} onChangeText={setSpot} placeholder="Lake, river, or secret spot" />
     <LocationPickerMap latitude={latitude} longitude={longitude} onLocationChange={setCoordinates} height={230} />
-    <PrimaryButton title="Use my current location" variant="secondary" onPress={() => void locate()} />
+    <Button title="Use my current location" variant="secondary" onPress={() => void locate()} />
     <View style={[styles.coordinateRow, compact && styles.stackGrid]}>
       <Field label="Latitude" value={latitude == null ? '' : String(latitude)} onChangeText={(value) => { const n = Number(value); setLatitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" containerStyle={[styles.coordinateField, compact && styles.fullWidth]} />
       <Field label="Longitude" value={longitude == null ? '' : String(longitude)} onChangeText={(value) => { const n = Number(value); setLongitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" containerStyle={[styles.coordinateField, compact && styles.fullWidth]} />
@@ -356,7 +356,7 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
       </View>
       {weatherSource ? <View style={styles.weatherProvenance}><Ionicons name="checkmark-circle" size={17} color={colors.primaryDark} /><Text style={styles.weatherProvenanceText}>Historical weather from {weatherSource}{weatherObservedAt ? ` · ${new Date(weatherObservedAt).toLocaleString()}` : ''}</Text></View> : null}
     </View>
-    <PrimaryButton title={weatherBusy ? 'Checking conditions…' : 'Suggest from weather'} variant="secondary" busy={weatherBusy} onPress={() => void suggestWeather()} />
+    <Button title={weatherBusy ? 'Checking conditions…' : 'Suggest from weather'} variant="secondary" busy={weatherBusy} onPress={() => void suggestWeather()} />
     {weather ? <View style={styles.weatherCard}>
       <View style={styles.weatherSuggestionTop}>
         <View style={styles.weatherIcon}><Ionicons name={weatherIcon(weather.weatherSummary)} size={27} color={colors.primaryDark} /></View>
@@ -404,72 +404,160 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
       </ScrollView> : null}
     </>
 
-    <PrimaryButton title={trip ? 'Save changes' : 'Save fishing trip'} busy={busy} disabled={connectionUnavailable} onPress={() => void submit()} />
+    <Button title={trip ? 'Save changes' : 'Save fishing trip'} busy={busy} disabled={connectionUnavailable} onPress={() => void submit()} />
     {connectionUnavailable ? <Text accessibilityRole="alert" style={styles.connectionNote}><Ionicons name="cloud-offline-outline" size={14} /> Reconnect to save this trip to your account. This form stays open.</Text> : null}
   </View>;
 }
 
 const styles = StyleSheet.create({
   form: { gap: spacing.sm },
-  sectionHead: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start', marginTop: spacing.md, marginBottom: spacing.sm },
-  sectionNumber: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.navy },
-  sectionNumberText: { color: colors.white, fontSize: 13, fontWeight: '900' },
-  sectionCopy: { flex: 1 }, sectionTitle: { color: colors.ink, fontSize: 20, fontWeight: '900', letterSpacing: -0.3 },
-  sectionBody: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 3 },
+  sectionHead: {
+    flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start',
+    marginTop: spacing.xl, marginBottom: spacing.md,
+  },
+  sectionNumber: {
+    width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.primaryFaint, marginTop: 2,
+  },
+  sectionNumberText: { ...type.caption, fontWeight: '800', color: colors.primaryDark },
+  sectionCopy: { flex: 1, gap: 2 },
+  sectionTitle: { ...type.heading, color: colors.ink },
+  sectionBody: { ...type.callout, color: colors.muted },
   choiceRow: { flexDirection: 'row', gap: spacing.sm, marginBottom: spacing.md },
-  modeChoice: { flex: 1, minHeight: 58, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border,
-    backgroundColor: colors.surface, paddingHorizontal: spacing.md, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center' },
-  modeSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
-  modeText: { color: colors.muted, fontWeight: '800' }, modeTextSelected: { color: colors.primaryDark },
-  coordinateRow: { flexDirection: 'row', gap: spacing.sm }, coordinateField: { flex: 1 },
+  modeChoice: {
+    flex: 1, minHeight: 56, borderRadius: radii.md, borderWidth: 1.5, borderColor: colors.border,
+    backgroundColor: colors.surface, paddingHorizontal: spacing.md,
+    flexDirection: 'row', gap: spacing.sm, alignItems: 'center', justifyContent: 'center',
+  },
+  modeSelected: { borderColor: colors.primary, backgroundColor: colors.primaryFaint },
+  modeText: { ...type.callout, fontWeight: '700', color: colors.muted },
+  modeTextSelected: { color: colors.primaryDark },
+  coordinateRow: { flexDirection: 'row', gap: spacing.sm },
+  coordinateField: { flex: 1 },
   weatherSection: { marginBottom: spacing.xs },
-  weatherFieldHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.md },
-  weatherSymbols: { width: 54, height: 46, position: 'relative', justifyContent: 'flex-start' },
+  weatherFieldHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginBottom: spacing.md },
+  weatherSymbols: { width: 50, height: 44, position: 'relative', justifyContent: 'flex-start' },
   cloudSymbol: { position: 'absolute', right: 1, bottom: 0 },
-  weatherFieldCopy: { flex: 1 }, weatherFieldTitle: { color: colors.ink, fontSize: 18, fontWeight: '900' },
-  weatherFieldBody: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 2 },
-  weatherPresets: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginBottom: spacing.md },
-  weatherPreset: { flexGrow: 1, flexBasis: '21%', minHeight: 74, paddingHorizontal: 4, paddingVertical: 8, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  weatherFieldCopy: { flex: 1, gap: 2 },
+  weatherFieldTitle: { ...type.subhead, color: colors.ink },
+  weatherFieldBody: { ...type.caption, color: colors.muted },
+  weatherPresets: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
+  weatherPreset: {
+    flexGrow: 1, flexBasis: '21%', minHeight: 74, paddingHorizontal: 4, paddingVertical: spacing.sm,
+    borderRadius: radii.md, borderWidth: 1.5, borderColor: colors.borderSoft, backgroundColor: colors.surface,
+    alignItems: 'center', justifyContent: 'center', gap: 5,
+  },
   weatherPresetCompact: { flexBasis: '46%' },
-  weatherPresetSelected: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
-  weatherPresetText: { color: colors.inkSoft, fontSize: 11, lineHeight: 13, fontWeight: '700', textAlign: 'center' }, weatherPresetTextSelected: { color: colors.primaryDark },
-  selectedWeather: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.sm, borderTopWidth: 1, borderBottomWidth: 1, borderColor: colors.border, marginBottom: spacing.sm },
-  selectedWeatherCopy: { flex: 1 }, selectedWeatherLabel: { color: colors.muted, fontSize: 10, fontWeight: '800', textTransform: 'uppercase', letterSpacing: 0.7 },
-  selectedWeatherValue: { color: colors.ink, fontSize: 14, fontWeight: '800', marginTop: 2 }, selectedWeatherEmpty: { color: colors.muted, fontWeight: '600' },
-  weatherProvenance: { flexDirection: 'row', alignItems: 'flex-start', gap: 7, padding: spacing.sm, borderRadius: radii.sm, backgroundColor: colors.primarySoft },
-  weatherProvenanceText: { flex: 1, color: colors.primaryDark, fontSize: 11, lineHeight: 16, fontWeight: '700' },
-  weatherCard: { borderRadius: radii.lg, backgroundColor: colors.primarySoft, padding: spacing.md, gap: spacing.md },
-  weatherSuggestionTop: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
-  weatherIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
-  weatherCopy: { flex: 1 }, weatherTitle: { color: colors.ink, fontSize: 16, fontWeight: '900' },
-  source: { color: colors.muted, fontSize: 10, lineHeight: 14, marginTop: 3 },
-  weatherMetrics: { flexDirection: 'row', gap: 7 }, weatherMetric: { flex: 1, minHeight: 70, borderRadius: radii.sm, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', padding: 5 },
-  weatherMetricValue: { color: colors.ink, fontSize: 15, fontWeight: '900', marginTop: 2 }, weatherMetricLabel: { color: colors.muted, fontSize: 9, marginTop: 1, textAlign: 'center' },
-  useButton: { minWidth: 82, minHeight: 44, paddingHorizontal: 11, borderRadius: radii.pill, backgroundColor: colors.accent,
-    alignItems: 'center', justifyContent: 'center' }, useText: { color: colors.navyDeep, fontWeight: '900' },
-  usedButton: { backgroundColor: '#BDEBE4' },
-  conditionGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }, conditionField: { width: '48%' },
-  moreButton: { minHeight: 52, borderRadius: radii.md, backgroundColor: colors.sand, paddingHorizontal: spacing.md,
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, moreText: { color: colors.primaryDark, fontWeight: '800' },
-  moreFields: { paddingTop: spacing.sm }, connectionNote: { color: colors.muted, textAlign: 'center', fontSize: 12, lineHeight: 18, marginBottom: spacing.lg },
+  weatherPresetSelected: { borderColor: colors.primary, backgroundColor: colors.primaryFaint },
+  weatherPresetText: { ...type.caption, fontSize: 11, fontWeight: '600', color: colors.muted, textAlign: 'center' },
+  weatherPresetTextSelected: { color: colors.primaryDark },
+  selectedWeather: {
+    minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md, borderRadius: radii.md, backgroundColor: colors.surfaceSunken,
+    marginBottom: spacing.sm,
+  },
+  selectedWeatherCopy: { flex: 1, gap: 2 },
+  selectedWeatherLabel: { ...type.overline, color: colors.muted },
+  selectedWeatherValue: { ...type.bodyStrong, fontWeight: '700', color: colors.ink },
+  selectedWeatherEmpty: { color: colors.faint, fontWeight: '500' },
+  weatherProvenance: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md,
+    borderRadius: radii.md, backgroundColor: colors.primaryFaint,
+  },
+  weatherProvenanceText: { flex: 1, ...type.caption, fontWeight: '600', color: colors.primaryDark },
+  weatherCard: { borderRadius: radii.lg, backgroundColor: colors.primaryFaint, padding: spacing.lg, gap: spacing.md },
+  weatherSuggestionTop: { flexDirection: 'row', gap: spacing.md, alignItems: 'center' },
+  weatherIcon: {
+    width: 46, height: 46, borderRadius: radii.md, backgroundColor: colors.surface,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  weatherCopy: { flex: 1, gap: 2 },
+  weatherTitle: { ...type.subhead, color: colors.ink },
+  source: { ...type.caption, fontSize: 11, color: colors.muted },
+  weatherMetrics: { flexDirection: 'row', gap: spacing.sm },
+  weatherMetric: {
+    flex: 1, minHeight: 70, borderRadius: radii.md, backgroundColor: colors.surface,
+    alignItems: 'center', justifyContent: 'center', padding: spacing.xs, gap: 2,
+  },
+  weatherMetricValue: { ...type.bodyStrong, fontWeight: '700', color: colors.ink },
+  weatherMetricLabel: { ...type.caption, fontSize: 10, color: colors.muted, textAlign: 'center' },
+  useButton: {
+    minWidth: 88, minHeight: layout.touch, paddingHorizontal: spacing.md, borderRadius: radii.pill,
+    backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center',
+  },
+  useText: { ...type.callout, fontWeight: '800', color: colors.navyDeep },
+  usedButton: { backgroundColor: colors.primarySoft },
+  conditionGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
+  conditionField: { width: '48%' },
+  moreButton: {
+    minHeight: 52, borderRadius: radii.md, backgroundColor: colors.surfaceSunken, paddingHorizontal: spacing.lg,
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+  },
+  moreText: { ...type.callout, fontWeight: '700', color: colors.primaryDark },
+  moreFields: { paddingTop: spacing.md },
+  connectionNote: {
+    ...type.caption, color: colors.muted, textAlign: 'center', marginBottom: spacing.lg, marginTop: spacing.sm,
+  },
   dateGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
-  dateWrap: { width: '48%', flexGrow: 1, gap: spacing.xs }, smallLabel: { color: colors.ink, fontSize: 13, fontWeight: '700' },
-  dateButton: { minHeight: 52, borderRadius: radii.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,
-    paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }, dateText: { color: colors.ink, fontWeight: '700', flexShrink: 1 },
-  photoButton: { minHeight: 68, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,
-    padding: spacing.sm, flexDirection: 'row', gap: spacing.sm, alignItems: 'center', marginBottom: spacing.sm },
-  photoButtonIcon: { width: 46, height: 46, borderRadius: 15, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center' },
-  photoButtonCopy: { flex: 1 }, photoButtonTitle: { color: colors.ink, fontWeight: '900' }, photoButtonBody: { color: colors.muted, fontSize: 12, lineHeight: 17, marginTop: 2 },
-  setupPreview: { height: 190, borderRadius: radii.lg, overflow: 'hidden', marginBottom: spacing.md, backgroundColor: colors.water }, setupImage: { width: '100%', height: '100%' },
-  removePhoto: { position: 'absolute', right: 7, top: 7, width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(5,43,64,0.88)', alignItems: 'center', justifyContent: 'center' },
-  ratingWrap: { alignItems: 'center', borderRadius: radii.md, backgroundColor: colors.sand, paddingVertical: spacing.md, marginBottom: spacing.md },
-  stars: { flexDirection: 'row', justifyContent: 'center' }, starButton: { width: 49, height: 49, alignItems: 'center', justifyContent: 'center' }, ratingLabel: { color: colors.muted, fontSize: 12, fontWeight: '700', marginTop: 2 },
-  pressed: { opacity: 0.75 }, tripPhotosHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm }, tripPhotosCopy: { flex: 1 },
-  tripPhotosTitle: { color: colors.ink, fontSize: 18, fontWeight: '900' }, tripPhotosBody: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 2 },
-  photoCount: { minWidth: 42, height: 30, paddingHorizontal: 6, borderRadius: 15, color: colors.white, backgroundColor: colors.primary, textAlign: 'center', textAlignVertical: 'center', fontWeight: '900' },
-  addImagesButton: { minHeight: 56, borderRadius: radii.md, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.primary, backgroundColor: colors.primarySoft,
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.sm, marginBottom: spacing.sm }, addImagesText: { color: colors.primaryDark, fontSize: 16, fontWeight: '900' },
-  photoStrip: { gap: spacing.sm, paddingVertical: spacing.xs, paddingRight: spacing.lg, marginBottom: spacing.md }, galleryPreview: { width: 132, height: 132, borderRadius: radii.md, overflow: 'hidden', backgroundColor: colors.water }, galleryImage: { width: '100%', height: '100%' },
+  dateWrap: { width: '48%', flexGrow: 1, gap: spacing.xs },
+  smallLabel: { ...type.caption, fontWeight: '700', color: colors.inkSoft },
+  dateButton: {
+    minHeight: 50, borderRadius: radii.md, borderWidth: 1.5, borderColor: colors.border,
+    backgroundColor: colors.surface, paddingHorizontal: spacing.md,
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+  },
+  dateText: { ...type.bodyStrong, fontWeight: '600', color: colors.ink, flexShrink: 1 },
+  photoButton: {
+    minHeight: 68, borderRadius: radii.lg, borderWidth: 1, borderColor: colors.borderSoft,
+    backgroundColor: colors.surface, padding: spacing.md, flexDirection: 'row', gap: spacing.md,
+    alignItems: 'center', marginBottom: spacing.sm,
+  },
+  photoButtonIcon: {
+    width: 44, height: 44, borderRadius: radii.sm, backgroundColor: colors.primaryFaint,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  photoButtonCopy: { flex: 1, gap: 2 },
+  photoButtonTitle: { ...type.bodyStrong, fontWeight: '700', color: colors.ink },
+  photoButtonBody: { ...type.caption, color: colors.muted },
+  setupPreview: {
+    height: 190, borderRadius: radii.lg, overflow: 'hidden', marginBottom: spacing.md,
+    backgroundColor: colors.surfaceSunken,
+  },
+  setupImage: { width: '100%', height: '100%' },
+  removePhoto: {
+    position: 'absolute', right: spacing.sm, top: spacing.sm, width: 34, height: 34, borderRadius: 17,
+    backgroundColor: 'rgba(5, 36, 48, 0.78)', alignItems: 'center', justifyContent: 'center',
+  },
+  ratingWrap: {
+    alignItems: 'center', borderRadius: radii.lg, backgroundColor: colors.accentSoft,
+    paddingVertical: spacing.lg, marginBottom: spacing.md, gap: 2,
+  },
+  stars: { flexDirection: 'row', justifyContent: 'center' },
+  starButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  ratingLabel: { ...type.caption, fontWeight: '600', color: colors.warning },
+  pressed: { opacity: 0.75 },
+  tripPhotosHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginTop: spacing.sm },
+  tripPhotosCopy: { flex: 1, gap: 2 },
+  tripPhotosTitle: { ...type.subhead, color: colors.ink },
+  tripPhotosBody: { ...type.caption, color: colors.muted },
+  photoCount: {
+    minWidth: 44, height: 28, paddingHorizontal: spacing.sm, borderRadius: 14, ...type.caption,
+    fontWeight: '800', color: colors.primaryDark, backgroundColor: colors.primaryFaint,
+    textAlign: 'center', lineHeight: 28,
+  },
+  addImagesButton: {
+    minHeight: 56, borderRadius: radii.md, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.primary,
+    backgroundColor: colors.primaryFaint, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+    gap: spacing.sm, marginTop: spacing.sm, marginBottom: spacing.sm,
+  },
+  addImagesText: { ...type.subhead, color: colors.primaryDark },
+  photoStrip: {
+    gap: spacing.sm, paddingVertical: spacing.xs, paddingRight: spacing.xl, marginBottom: spacing.md,
+  },
+  galleryPreview: {
+    width: 128, height: 128, borderRadius: radii.md, overflow: 'hidden', backgroundColor: colors.surfaceSunken,
+  },
+  galleryImage: { width: '100%', height: '100%' },
   stackGrid: { flexDirection: 'column' },
   fullWidth: { width: '100%' },
 });

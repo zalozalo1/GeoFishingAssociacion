@@ -1,7 +1,7 @@
 import { Redirect } from 'expo-router';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
-import { colors } from '@/constants/colors';
+import { colors } from '@/constants/theme';
 import { useAuthStore } from '@/stores/auth-store';
 
 export default function Index() {

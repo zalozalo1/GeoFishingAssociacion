@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { MapCoordinate } from '@/components/OpenFreeMapView';
-import { colors, radii, spacing } from '@/constants/colors';
+import { colors, radii, shadow, spacing, type } from '@/constants/theme';
 import { GeocodingError, MIN_PLACE_QUERY_LENGTH, searchPlaces, type PlaceResult } from '@/services/geocoding';
 
 const DEBOUNCE_MS = 350;
@@ -156,50 +156,29 @@ export function MapSearchBar({
 
 const styles = StyleSheet.create({
   // The right inset keeps clear of the round control parked in that corner: expand, or locate on a full-screen map.
-  wrap: { position: 'absolute', zIndex: 10, top: spacing.sm, left: spacing.sm, right: 66, gap: spacing.xs },
+  wrap: { position: 'absolute', zIndex: 10, top: spacing.md, left: spacing.md, right: 68, gap: spacing.sm },
   bar: {
-    minHeight: 46,
-    paddingHorizontal: 13,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: 'rgba(255, 255, 255, 0.97)',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    shadowColor: '#102A2E',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.18,
-    shadowRadius: 5,
-    elevation: 4,
+    minHeight: 46, paddingHorizontal: spacing.md, borderRadius: radii.pill,
+    backgroundColor: colors.glass, flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+    ...shadow.md,
   },
-  input: { flex: 1, minHeight: 44, color: colors.ink, fontSize: 15, fontWeight: '600' },
+  input: { flex: 1, minHeight: 44, color: colors.ink, ...type.bodyStrong },
   results: {
-    overflow: 'hidden',
-    borderRadius: radii.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    shadowColor: '#102A2E',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.18,
-    shadowRadius: 7,
-    elevation: 5,
+    overflow: 'hidden', borderRadius: radii.lg, backgroundColor: colors.surface, ...shadow.md,
   },
-  message: { paddingHorizontal: 13, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  messageText: { flex: 1, color: colors.inkSoft, fontSize: 13, fontWeight: '600' },
+  message: {
+    paddingHorizontal: spacing.md, paddingVertical: spacing.md,
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+  },
+  messageText: { flex: 1, ...type.caption, fontWeight: '600', color: colors.inkSoft },
   result: {
-    minHeight: 54,
-    paddingHorizontal: 13,
-    paddingVertical: 9,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
+    minHeight: 54, paddingHorizontal: spacing.md, paddingVertical: spacing.sm,
+    flexDirection: 'row', alignItems: 'center', gap: spacing.md,
   },
-  dividedResult: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
-  resultPressed: { backgroundColor: colors.primarySoft },
+  dividedResult: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderSoft },
+  resultPressed: { backgroundColor: colors.primaryFaint },
   resultCopy: { flex: 1, gap: 2 },
-  resultName: { color: colors.ink, fontSize: 15, fontWeight: '800' },
-  resultMeta: { color: colors.muted, fontSize: 12 },
+  resultName: { ...type.bodyStrong, fontWeight: '700', color: colors.ink },
+  resultMeta: { ...type.caption, color: colors.muted },
   pressed: { opacity: 0.6 },
 });

@@ -1,82 +1,257 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { ImageBackground, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ImageBackground,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Avatar, Card, ErrorState, InlineError, LoadingState, MetricChip } from '@/components/ui';
-import { colors, radii, spacing } from '@/constants/colors';
+import { AuthenticatedImage } from '@/components/authenticated-image';
+import {
+  Avatar,
+  Chip,
+  ErrorState,
+  InlineError,
+  SectionHeader,
+  Skeleton,
+  StatTile,
+} from '@/components/ui';
+import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme';
 import { useJournalOverviewQuery } from '@/hooks/use-trips';
 import { useAuthStore } from '@/stores/auth-store';
+import { plural, relativeTime, shortDate } from '@/utils/format';
 
 const hero = require('../../../assets/images/fisherman-hero.jpg');
 
-function ActionCard({ icon, title, body, onPress, primary = false }: { icon: keyof typeof Ionicons.glyphMap; title: string; body: string; onPress: () => void; primary?: boolean }) {
-  return <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.actionCard, primary && styles.actionPrimary, pressed && styles.pressed]}>
-    <View style={[styles.actionIcon, primary && styles.actionIconPrimary]}><Ionicons name={icon} size={26} color={primary ? colors.navyDeep : colors.primaryDark} /></View>
-    <Text style={[styles.actionTitle, primary && styles.actionTitlePrimary]}>{title}</Text>
-    <Text style={[styles.actionBody, primary && styles.actionBodyPrimary]}>{body}</Text>
-    <Ionicons name="arrow-forward" size={21} color={primary ? colors.white : colors.primaryDark} style={styles.arrow} />
-  </Pressable>;
+function greeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 5) return 'Still up';
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function daysSince(iso: string): number {
+  return Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000));
 }
 
 export default function Home() {
   const user = useAuthStore((state) => state.user);
   const overview = useJournalOverviewQuery(Boolean(user));
+  const { width } = useWindowDimensions();
+  const wide = width >= layout.breakpoint.md;
+
   if (!user) return null;
-  if (overview.isPending) return <SafeAreaView style={styles.safe}><LoadingState label="Loading your journal" /></SafeAreaView>;
-  if (overview.isError && !overview.data) return <SafeAreaView style={styles.safe}><ErrorState body={overview.error.message} onRetry={() => void overview.refetch()} /></SafeAreaView>;
-  const { recentTrip: recent, totalCatches, totalTrips } = overview.data;
-  return <SafeAreaView style={styles.safe}><ScrollView
-    contentContainerStyle={styles.content}
-    refreshControl={<RefreshControl refreshing={overview.isRefetching} onRefresh={() => void overview.refetch()} tintColor={colors.primary} />}
+  if (overview.isError && !overview.data) return <SafeAreaView style={styles.safe}>
+    <ErrorState body={overview.error.message} onRetry={() => void overview.refetch()} />
+  </SafeAreaView>;
+
+  const recent = overview.data?.recentTrip ?? null;
+
+  return <SafeAreaView edges={['top']} style={styles.safe}>
+    <ScrollView
+      contentContainerStyle={styles.content}
+      refreshControl={<RefreshControl
+        refreshing={overview.isRefetching}
+        onRefresh={() => void overview.refetch()}
+        tintColor={colors.primary}
+      />}
+      showsVerticalScrollIndicator={false}
+    >
+      {overview.isError ? <InlineError body={overview.error.message} onRetry={() => void overview.refetch()} /> : null}
+
+      <View style={styles.topbar}>
+        <View style={styles.topbarCopy}>
+          <Text style={styles.greeting}>{greeting()}</Text>
+          <Text numberOfLines={1} style={styles.name}>{user.name.split(' ')[0]}</Text>
+        </View>
+        <Pressable
+          accessibilityHint="Opens your profile"
+          accessibilityLabel="Your profile"
+          accessibilityRole="button"
+          onPress={() => router.push('/(tabs)/profile')}
+          style={({ pressed }) => [pressed && styles.pressed]}
+        >
+          <Avatar name={user.name} size={46} />
+        </Pressable>
+      </View>
+
+      <Pressable
+        accessibilityHint="Saves a completed fishing trip to your journal"
+        accessibilityLabel="Log a fishing trip"
+        accessibilityRole="button"
+        onPress={() => router.push('/trip/log')}
+        style={({ pressed }) => [pressed && styles.pressedCard]}
+      >
+        <ImageBackground
+          imageStyle={styles.heroImage}
+          source={hero}
+          style={[styles.hero, wide && styles.heroWide, shadow.md]}
+        >
+          <View style={styles.scrim} />
+          <View style={styles.heroCopy}>
+            <Text style={styles.heroEyebrow}>Your journal</Text>
+            <Text style={styles.heroTitle}>Log a fishing trip</Text>
+            <Text style={styles.heroBody}>The place, the conditions, the setup and the story — kept together.</Text>
+          </View>
+          <View style={styles.heroButton}>
+            <Ionicons color={colors.white} name="add" size={26} />
+          </View>
+        </ImageBackground>
+      </Pressable>
+
+      <SectionHeader hint="Saved to your account" title="Your season" style={styles.sectionSpaced} />
+      {overview.isPending ? <View style={styles.stats}>
+        {[0, 1, 2].map((tile) => <Skeleton height={108} key={tile} radius={radii.lg} style={styles.statSkeleton} />)}
+      </View> : <View style={styles.stats}>
+        <StatTile icon="map-outline" label="trips saved" value={overview.data.totalTrips} />
+        <StatTile icon="fish-outline" label="catches logged" tone="coral" value={overview.data.totalCatches} />
+        <StatTile
+          icon="time-outline"
+          label={recent ? 'days since your last trip' : 'no trips yet'}
+          tone="accent"
+          value={recent ? daysSince(recent.startedAt) : '—'}
+        />
+      </View>}
+
+      <SectionHeader
+        hint={recent ? shortDate(recent.startedAt) : undefined}
+        title="Latest trip"
+        style={styles.sectionSpaced}
+      />
+      {overview.isPending ? <Skeleton height={104} radius={radii.lg} />
+        : recent ? <Pressable
+          accessibilityHint="Opens the trip"
+          accessibilityLabel={`Latest trip at ${recent.spotName}`}
+          accessibilityRole="button"
+          onPress={() => router.push(`/trip/${recent.id}`)}
+          style={({ pressed }) => [styles.recent, shadow.sm, pressed && styles.pressedCard]}
+        >
+          {recent.coverPhotoId
+            ? <AuthenticatedImage
+              accessibilityLabel=""
+              ownerId={recent.userId}
+              photoId={recent.coverPhotoId}
+              style={styles.recentPhoto}
+              version={recent.updatedAt}
+            />
+            : <View style={[styles.recentPhoto, styles.recentPhotoEmpty]}>
+              <Ionicons color={colors.primary} name="fish-outline" size={26} />
+            </View>}
+          <View style={styles.recentCopy}>
+            <Text numberOfLines={1} style={styles.recentTitle}>{recent.spotName}</Text>
+            <Text style={styles.recentMeta}>{relativeTime(recent.startedAt)}</Text>
+            <View style={styles.recentChips}>
+              <Chip icon="fish-outline" tone="brand">{plural(recent.catchCount ?? 0, 'catch', 'catches')}</Chip>
+              <Chip icon={recent.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{recent.fishingMode}</Chip>
+            </View>
+          </View>
+          <Ionicons color={colors.faint} name="chevron-forward" size={20} />
+        </Pressable> : <View style={styles.emptyRecent}>
+          <Text style={styles.emptyTitle}>No trips yet</Text>
+          <Text style={styles.emptyBody}>Your first saved trip appears here, and on the club journal.</Text>
+        </View>}
+
+      <View style={[styles.shortcuts, wide && styles.shortcutsWide]}>
+        <Shortcut
+          body="Every member's trips, newest first"
+          icon="book-outline"
+          onPress={() => router.push('/(tabs)/trips')}
+          title="Club journal"
+        />
+        <Shortcut
+          body="Where the club has been fishing"
+          icon="map-outline"
+          onPress={() => router.push('/(tabs)/map')}
+          title="Spot map"
+        />
+      </View>
+    </ScrollView>
+  </SafeAreaView>;
+}
+
+function Shortcut({ icon, title, body, onPress }: {
+  icon: keyof typeof Ionicons.glyphMap;
+  title: string;
+  body: string;
+  onPress: () => void;
+}) {
+  return <Pressable
+    accessibilityLabel={title}
+    accessibilityRole="button"
+    onPress={onPress}
+    style={({ pressed }) => [styles.shortcut, pressed && styles.pressedCard]}
   >
-    {overview.isError ? <InlineError body={overview.error.message} onRetry={() => void overview.refetch()} /> : null}
-    <View style={styles.topbar}>
-      <View><Text style={styles.eyebrow}>GOOD TO SEE YOU</Text><Text style={styles.greeting}>{user.name.split(' ')[0]}, let&apos;s fish.</Text></View>
-      <Avatar name={user.name} size={46} />
+    <View style={styles.shortcutIcon}><Ionicons color={colors.primaryDark} name={icon} size={20} /></View>
+    <View style={styles.shortcutCopy}>
+      <Text style={styles.shortcutTitle}>{title}</Text>
+      <Text numberOfLines={2} style={styles.shortcutBody}>{body}</Text>
     </View>
-
-    <ImageBackground source={hero} style={styles.hero} imageStyle={styles.heroImage}>
-      <View style={styles.scrim} />
-      <View style={styles.heroCopy}><Text style={styles.heroTag}>YOUR NEXT STORY</Text><Text style={styles.heroTitle}>Follow the water.</Text><Text style={styles.heroBody}>Every cast, catch and quiet moment—kept in one place.</Text></View>
-    </ImageBackground>
-
-    <View style={styles.actions}>
-      <ActionCard primary icon="journal-outline" title="Add Fishing Trip" body="Save the place, conditions, setup, and memories from your day" onPress={() => router.push('/trip/log')} />
-    </View>
-
-    <View style={styles.sectionRow}><Text style={styles.section}>Your season</Text><Text style={styles.sectionHint}>Saved to your account</Text></View>
-    <View style={styles.stats}>
-      <Card style={styles.stat}><View style={styles.statIcon}><Ionicons name="map-outline" size={21} color={colors.primaryDark} /></View><Text style={styles.number}>{totalTrips}</Text><Text style={styles.muted}>trips saved</Text></Card>
-      <Card style={styles.stat}><View style={[styles.statIcon, styles.coralIcon]}><Ionicons name="fish-outline" size={21} color={colors.coral} /></View><Text style={styles.number}>{totalCatches}</Text><Text style={styles.muted}>catches logged</Text></Card>
-    </View>
-
-    {recent ? <Pressable accessibilityRole="button" onPress={() => router.push(`/trip/${recent.id}`)}>
-      <Card style={styles.recent}>
-        <View style={styles.recentTop}><View><Text style={styles.kicker}>LATEST TRIP</Text><Text style={styles.recentTitle}>{recent.spotName}</Text></View><Ionicons name="arrow-up-circle" size={31} color={colors.primary} /></View>
-        <Text style={styles.date}>{new Date(recent.startedAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}</Text>
-        <View style={styles.chips}><MetricChip icon="fish-outline">{recent.catchCount ?? 0} catches</MetricChip><MetricChip icon={recent.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{recent.fishingMode}</MetricChip>{recent.airPressureHpa ? <MetricChip icon="speedometer-outline">{Math.round(recent.airPressureHpa)} hPa</MetricChip> : null}</View>
-      </Card>
-    </Pressable> : null}
-  </ScrollView></SafeAreaView>;
+    <Ionicons color={colors.faint} name="chevron-forward" size={18} />
+  </Pressable>;
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background }, content: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: spacing.md, paddingBottom: 36, gap: spacing.md },
-  topbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 2, marginBottom: 2 },
-  eyebrow: { color: colors.primary, fontSize: 11, fontWeight: '900', letterSpacing: 1.3 }, greeting: { color: colors.ink, fontSize: 25, fontWeight: '900', letterSpacing: -0.6, marginTop: 3 },
-  hero: { minHeight: 230, borderRadius: radii.lg, overflow: 'hidden', justifyContent: 'flex-end' }, heroImage: { borderRadius: radii.lg },
-  scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(5,43,64,0.28)' }, heroCopy: { padding: spacing.lg, paddingTop: 92 },
-  heroTag: { color: '#BDEBE4', fontSize: 11, fontWeight: '900', letterSpacing: 1.4 }, heroTitle: { color: colors.white, fontSize: 31, fontWeight: '900', letterSpacing: -0.8, marginTop: 3 },
-  heroBody: { color: '#EDF6F3', lineHeight: 20, marginTop: 4, maxWidth: 285 }, actions: { gap: spacing.sm },
-  actionCard: { minHeight: 124, borderRadius: radii.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: spacing.md, position: 'relative' },
-  actionPrimary: { backgroundColor: colors.primary, borderColor: colors.primary }, actionIcon: { width: 44, height: 44, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primarySoft },
-  actionIconPrimary: { backgroundColor: colors.accent }, actionTitle: { color: colors.ink, fontSize: 18, fontWeight: '900', marginTop: 14 }, actionTitlePrimary: { color: colors.white },
-  actionBody: { color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 3, paddingRight: 12 }, actionBodyPrimary: { color: '#DDF3EA' }, arrow: { position: 'absolute', right: 13, bottom: 13 },
-  pressed: { opacity: 0.85, transform: [{ scale: 0.99 }] },
-  sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 5 }, section: { color: colors.ink, fontSize: 20, fontWeight: '900' }, sectionHint: { color: colors.muted, fontSize: 12 },
-  stats: { flexDirection: 'row', gap: spacing.sm }, stat: { flex: 1 }, statIcon: { width: 38, height: 38, borderRadius: 13, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  coralIcon: { backgroundColor: '#FFF0E7' }, number: { fontSize: 29, fontWeight: '900', color: colors.ink }, muted: { color: colors.muted, marginTop: 1 },
-  recent: { gap: 8 }, recentTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }, kicker: { color: colors.primary, fontSize: 10, fontWeight: '900', letterSpacing: 1.2 },
-  recentTitle: { color: colors.ink, fontSize: 20, fontWeight: '900', marginTop: 2 }, date: { color: colors.muted }, chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 3 },
+  safe: { flex: 1, backgroundColor: colors.background },
+  content: {
+    width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center',
+    padding: spacing.lg, paddingBottom: spacing.huge, gap: spacing.md,
+  },
+  topbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
+  topbarCopy: { flex: 1, gap: 1 },
+  greeting: { ...type.callout, color: colors.muted },
+  name: { ...type.display, color: colors.ink },
+  pressed: { opacity: 0.8 },
+  pressedCard: { opacity: 0.94, transform: [{ scale: 0.99 }] },
+  hero: { minHeight: 196, borderRadius: radii.xl, overflow: 'hidden', justifyContent: 'flex-end' },
+  heroWide: { minHeight: 244 },
+  heroImage: { borderRadius: radii.xl },
+  scrim: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(5, 36, 48, 0.5)' },
+  heroCopy: { padding: spacing.xl, paddingRight: 96, gap: 3 },
+  heroEyebrow: { ...type.overline, color: '#A9DED6' },
+  heroTitle: { ...type.title, color: colors.white },
+  heroBody: { ...type.callout, color: '#DCEDEA' },
+  heroButton: {
+    position: 'absolute', right: spacing.xl, bottom: spacing.xl, width: 54, height: 54, borderRadius: 27,
+    backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center',
+  },
+  sectionSpaced: { marginTop: spacing.md, marginBottom: 0 },
+  stats: { flexDirection: 'row', gap: spacing.sm },
+  statSkeleton: { flex: 1 },
+  recent: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md,
+    borderRadius: radii.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.borderSoft,
+  },
+  recentPhoto: { width: 72, height: 72, borderRadius: radii.md, backgroundColor: colors.surfaceSunken },
+  recentPhotoEmpty: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primaryFaint },
+  recentCopy: { flex: 1, gap: 4 },
+  recentTitle: { ...type.subhead, color: colors.ink },
+  recentMeta: { ...type.caption, color: colors.muted },
+  recentChips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginTop: 2 },
+  emptyRecent: {
+    padding: spacing.lg, borderRadius: radii.lg, borderWidth: 1, borderStyle: 'dashed',
+    borderColor: colors.border, gap: 4,
+  },
+  emptyTitle: { ...type.subhead, color: colors.ink },
+  emptyBody: { ...type.callout, color: colors.muted },
+  shortcuts: { gap: spacing.sm, marginTop: spacing.md },
+  shortcutsWide: { flexDirection: 'row' },
+  shortcut: {
+    flex: 1, minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: spacing.md,
+    padding: spacing.md, borderRadius: radii.lg, backgroundColor: colors.surface,
+    borderWidth: 1, borderColor: colors.borderSoft,
+  },
+  shortcutIcon: {
+    width: 40, height: 40, borderRadius: radii.sm, backgroundColor: colors.primaryFaint,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  shortcutCopy: { flex: 1, gap: 1 },
+  shortcutTitle: { ...type.bodyStrong, fontWeight: '700', color: colors.ink },
+  shortcutBody: { ...type.caption, color: colors.muted },
 });
