@@ -41,9 +41,11 @@ const input: FinishedTripInput = {
 };
 
 const attemptedTrip = serializeTripInput(input);
+const author = { id: '22222222-2222-4222-8222-222222222222', name: 'Ana' };
 const recoveredTrip: TripDto = {
   id: '11111111-1111-4111-8111-111111111111',
-  user_id: '22222222-2222-4222-8222-222222222222',
+  user_id: author.id,
+  author,
   ...attemptedTrip,
   version: 1,
   updated_at: '2026-08-20T10:01:00.000Z',
@@ -51,6 +53,9 @@ const recoveredTrip: TripDto = {
   bite_count: 0,
   photo_count: 0,
   cover_photo_id: null,
+  reaction_count: 0,
+  comment_count: 0,
+  viewer_reaction: null,
 };
 
 test('trip input serializes to the backend snake_case write contract', () => {
@@ -76,6 +81,17 @@ test('trip page path treats the backend cursor as opaque', () => {
   assert.equal(buildTripPagePath(null, 20), '/api/v1/trips?limit=20');
   const path = buildTripPagePath('2026/08+a?b=c', 8);
   assert.equal(path, '/api/v1/trips?limit=8&cursor=2026%2F08%2Ba%3Fb%3Dc');
+});
+
+test('the feed defaults to the shared journal and narrows only for the Mine view', () => {
+  // The community feed must not send an author filter, or the shared journal silently
+  // becomes a personal one again.
+  assert.equal(buildTripPagePath(null, 20, 'community'), '/api/v1/trips?limit=20');
+  assert.equal(buildTripPagePath(null, 20, 'mine'), '/api/v1/trips?limit=20&author=me');
+  assert.equal(
+    buildTripPagePath('opaque', 5, 'mine'),
+    '/api/v1/trips?limit=5&cursor=opaque&author=me',
+  );
 });
 
 test('trip delete sends both optimistic concurrency preconditions', () => {
@@ -137,7 +153,8 @@ test('ambiguous create recovery rejects a difference in every canonical write fi
 test('trip page response maps counts, cover photo, cursor, and nullable finish time', () => {
   const trip: TripDto = {
     id: '11111111-1111-4111-8111-111111111111',
-    user_id: '22222222-2222-4222-8222-222222222222',
+    user_id: author.id,
+    author,
     spot_name: 'Rioni bend',
     fishing_mode: 'shore',
     latitude: 42.151,
@@ -166,6 +183,9 @@ test('trip page response maps counts, cover photo, cursor, and nullable finish t
     bite_count: 5,
     photo_count: 1,
     cover_photo_id: '33333333-3333-4333-8333-333333333333',
+    reaction_count: 4,
+    comment_count: 2,
+    viewer_reaction: 'fish',
   };
   const result = mapTripPageDto({ items: [trip], next_cursor: 'next/opaque' });
   assert.equal(result.nextCursor, 'next/opaque');
@@ -174,4 +194,10 @@ test('trip page response maps counts, cover photo, cursor, and nullable finish t
   assert.equal(result.items[0]?.catchCount, 2);
   assert.equal(result.items[0]?.participants, 'Ana, Giorgi');
   assert.equal(result.items[0]?.endedAt, trip.started_at);
+  // A shared feed row carries its own author; the card must never fall back to the
+  // signed-in member's name, which was correct only while trips were private.
+  assert.deepEqual(result.items[0]?.author, author);
+  assert.equal(result.items[0]?.reactionCount, 4);
+  assert.equal(result.items[0]?.commentCount, 2);
+  assert.equal(result.items[0]?.viewerReaction, 'fish');
 });

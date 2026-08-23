@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import Field, field_validator, model_validator
 
-from geofishing_api.enums import EventType
+from geofishing_api.enums import EventType, Reaction
 from geofishing_api.schemas.common import APIModel
 from geofishing_api.schemas.photos import PhotoResponse
 
@@ -96,15 +96,26 @@ class TripUpdateRequest(TripFields):
     version: int = Field(ge=1)
 
 
+class AuthorResponse(APIModel):
+    """The public identity attached to shared journal content."""
+
+    id: UUID
+    name: str
+
+
 class TripResponse(TripFields):
     id: UUID
     user_id: UUID
+    author: AuthorResponse
     version: int
     updated_at: datetime
     catch_count: int
     bite_count: int
     photo_count: int
     cover_photo_id: UUID | None
+    reaction_count: int
+    comment_count: int
+    viewer_reaction: Reaction | None
 
 
 class TripListResponse(APIModel):
@@ -114,11 +125,13 @@ class TripListResponse(APIModel):
 
 class TripPointResponse(APIModel):
     id: UUID
+    author: AuthorResponse
     spot_name: str
     latitude: float
     longitude: float
     started_at: datetime
     catch_count: int
+    is_own: bool
 
 
 class TripPointListResponse(APIModel):
@@ -152,11 +165,17 @@ class EventResponse(APIModel):
     updated_at: datetime
 
 
+class ReactionCountResponse(APIModel):
+    reaction: Reaction
+    count: int
+
+
 class TripDetailResponse(APIModel):
     trip: TripResponse
     catches: list[CatchResponse]
     events: list[EventResponse]
     photos: list[PhotoResponse]
+    reaction_summary: list[ReactionCountResponse]
 
 
 class JournalOverviewResponse(APIModel):

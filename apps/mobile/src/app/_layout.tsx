@@ -46,6 +46,7 @@ function RootNavigator() {
         <Stack.Screen name="trip/log" options={{ title: 'Fishing trip', presentation: 'modal' }} />
         <Stack.Screen name="trip/edit" options={{ title: 'Edit fishing trip', presentation: 'modal' }} />
         <Stack.Screen name="trip/[id]" options={{ title: 'Trip details' }} />
+        <Stack.Screen name="trip/comments" options={{ title: 'Comments' }} />
       </Stack.Protected>
     </Stack>
   </>;

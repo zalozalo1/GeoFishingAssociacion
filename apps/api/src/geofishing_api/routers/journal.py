@@ -54,14 +54,33 @@ async def overview(user: CurrentUser, services: ServicesDep) -> JournalOverviewR
     return JournalOverviewResponse.model_validate(await services.journal.overview(user["id"]))
 
 
+def resolve_author(author: str | None, user: dict) -> str | None:
+    """Translate the feed's `author` filter into a user id, or None for everyone."""
+    if author is None:
+        return None
+    if author == "me":
+        return user["id"]
+    try:
+        return str(UUID(author))
+    except ValueError:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "author must be 'me' or a member id"
+        ) from None
+
+
 @router.get("/trips", response_model=TripListResponse)
 async def list_trips(
     user: CurrentUser,
     services: ServicesDep,
     limit: int = Query(default=20, ge=1, le=50),
     cursor: str | None = Query(default=None, max_length=1024),
+    # The feed is shared by every active member. `author=me` narrows it back to the
+    # caller's own trips, which is what the journal screen's "Mine" view requests.
+    author: str | None = Query(default=None, max_length=64),
 ) -> TripListResponse:
-    rows = await services.journal.list_trips(user["id"], limit, decode_cursor(cursor))
+    rows = await services.journal.list_trips(
+        user["id"], resolve_author(author, user), limit, decode_cursor(cursor)
+    )
     has_more = len(rows) > limit
     selected = rows[:limit]
     return TripListResponse(
@@ -110,6 +129,10 @@ async def update_trip(
     services: ServicesDep,
 ) -> TripResponse:
     outcome, trip = await services.journal.update_trip(str(trip_id), body, user["id"])
+    if outcome == "forbidden":
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Only the trip owner can edit this trip"
+        )
     if outcome == "not_found" or trip is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Trip not found")
     if outcome == "conflict":
@@ -133,6 +156,10 @@ async def delete_trip(
     outcome, result, storage_keys = await services.journal.delete_trip(
         str(trip_id), user["id"], version, photo_count
     )
+    if outcome == "forbidden":
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Only the trip owner can delete this trip"
+        )
     if outcome == "not_found" or result is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Trip not found")
     if outcome == "conflict":

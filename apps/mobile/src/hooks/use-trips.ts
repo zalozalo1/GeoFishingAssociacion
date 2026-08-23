@@ -13,12 +13,15 @@ import {
   updateTrip,
   uploadTripPhoto,
 } from '@/services/trips-api';
-import type { FinishedTripInput, Trip } from '@/types/models';
+import type { FeedScope, FinishedTripInput, Trip } from '@/types/models';
 
 export const tripKeys = {
   all: ['trips'] as const,
   overview: ['trips', 'overview'] as const,
-  pages: ['trips', 'pages'] as const,
+  // The community and Mine feeds are separate caches under one prefix, so invalidating
+  // the prefix after a write refreshes both without either page reading the other's rows.
+  pagesRoot: ['trips', 'pages'] as const,
+  pages: (scope: FeedScope) => ['trips', 'pages', scope] as const,
   points: ['trips', 'points'] as const,
   detail: (id: string) => ['trips', 'detail', id] as const,
 };
@@ -26,7 +29,7 @@ export const tripKeys = {
 function invalidateTripCollections(client: QueryClient): void {
   void Promise.all([
     client.invalidateQueries({ queryKey: tripKeys.overview }),
-    client.invalidateQueries({ queryKey: tripKeys.pages }),
+    client.invalidateQueries({ queryKey: tripKeys.pagesRoot }),
     client.invalidateQueries({ queryKey: tripKeys.points }),
   ]);
 }
@@ -39,10 +42,10 @@ export function useJournalOverviewQuery(enabled = true) {
   });
 }
 
-export function useTripsQuery(enabled = true) {
+export function useTripsQuery(scope: FeedScope, enabled = true) {
   return useInfiniteQuery({
-    queryKey: tripKeys.pages,
-    queryFn: ({ pageParam, signal }) => getTripPage(pageParam, 20, signal),
+    queryKey: tripKeys.pages(scope),
+    queryFn: ({ pageParam, signal }) => getTripPage(pageParam, 20, scope, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled,
@@ -127,7 +130,7 @@ export function useUploadTripPhotosMutation() {
     },
     onSuccess: (result, variables) => {
       if (!result.uploadedIds.length) return;
-      void client.invalidateQueries({ queryKey: tripKeys.pages });
+      void client.invalidateQueries({ queryKey: tripKeys.pagesRoot });
       void client.invalidateQueries({ queryKey: tripKeys.detail(variables.tripId) });
     },
   });

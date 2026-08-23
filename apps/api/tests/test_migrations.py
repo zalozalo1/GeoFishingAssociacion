@@ -210,3 +210,104 @@ def test_pending_registration_migration_rescues_unverified_accounts():
         ).fetchone()[0] == 0
     finally:
         connection.close()
+
+
+def test_public_journal_social_migration_preserves_trips_and_constrains_new_tables():
+    migrations = Path(__file__).parents[1] / "migrations"
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        for migration in sorted(migrations.glob("*.sql")):
+            if migration.name == "0010_public_journal_social.sql":
+                break
+            connection.executescript(migration.read_text(encoding="utf-8"))
+        for suffix in ("1", "2"):
+            connection.execute(
+                "INSERT INTO users(id,name,email,password_hash,status,role,created_at,"
+                "updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    f"user-{suffix}", "Angler", f"angler{suffix}@example.com", "hash",
+                    "active", "user", "2026-08-01T08:00:00.000Z", "2026-08-01T08:00:00.000Z",
+                ),
+            )
+        connection.execute(
+            "INSERT INTO trips(id,user_id,spot_name,fishing_mode,latitude,longitude,equipment,"
+            "initial_bait,current_bait,notes,started_at,finished_at,version,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "trip-1", "user-1", "Lake", "shore", 41.7, 44.8, "Rod", "Worm", "Worm",
+                "original notes", "2026-08-01T08:00:00.000Z", "2026-08-01T12:00:00.000Z", 3,
+                "2026-08-01T12:00:00.000Z",
+            ),
+        )
+
+        connection.executescript(
+            (migrations / "0010_public_journal_social.sql").read_text(encoding="utf-8")
+        )
+
+        # Opening the journal to every member changes no existing trip data.
+        row = connection.execute(
+            "SELECT user_id,spot_name,notes,version FROM trips WHERE id=?", ("trip-1",)
+        ).fetchone()
+        assert dict(row) == {
+            "user_id": "user-1", "spot_name": "Lake", "notes": "original notes", "version": 3,
+        }
+
+        # One reaction per member per trip: reacting again replaces the earlier choice.
+        for reaction in ("like", "fish"):
+            connection.execute(
+                "INSERT INTO trip_reactions(trip_id,user_id,reaction,created_at,updated_at) "
+                "VALUES(?,?,?,?,?) ON CONFLICT(trip_id,user_id) DO UPDATE SET "
+                "reaction=excluded.reaction",
+                ("trip-1", "user-2", reaction, "2026-08-02T08:00:00.000Z",
+                 "2026-08-02T08:00:00.000Z"),
+            )
+        assert connection.execute(
+            "SELECT reaction FROM trip_reactions WHERE trip_id=? AND user_id=?",
+            ("trip-1", "user-2"),
+        ).fetchone()["reaction"] == "fish"
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "INSERT INTO trip_reactions(trip_id,user_id,reaction,created_at,updated_at) "
+                "VALUES(?,?,?,?,?)",
+                ("trip-1", "user-1", "applause", "x", "x"),
+            )
+
+        for comment_id, parent_id in (("comment-1", None), ("comment-2", "comment-1")):
+            connection.execute(
+                "INSERT INTO trip_comments(id,trip_id,user_id,parent_id,body,created_at,"
+                "updated_at) VALUES(?,?,?,?,?,?,?)",
+                (comment_id, "trip-1", "user-2", parent_id, "body",
+                 "2026-08-02T08:00:00.000Z", "2026-08-02T08:00:00.000Z"),
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "INSERT INTO trip_comments(id,trip_id,user_id,parent_id,body,created_at,"
+                "updated_at) VALUES(?,?,?,?,?,?,?)",
+                ("comment-3", "trip-1", "user-2", None, "", "x", "x"),
+            )
+
+        # Deleting a comment takes its replies with it.
+        connection.execute("DELETE FROM trip_comments WHERE id='comment-1'")
+        assert connection.execute("SELECT COUNT(*) FROM trip_comments").fetchone()[0] == 0
+
+        # Deleting a trip withdraws the conversation attached to it.
+        connection.execute(
+            "INSERT INTO trip_comments(id,trip_id,user_id,parent_id,body,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            ("comment-4", "trip-1", "user-2", None, "body", "x", "x"),
+        )
+        connection.execute("DELETE FROM trips WHERE id='trip-1'")
+        assert connection.execute("SELECT COUNT(*) FROM trip_comments").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM trip_reactions").fetchone()[0] == 0
+
+        # The shared feed's ordering predicate has an index that no longer needs a
+        # `user_id` prefix; without it a global cursor page degrades to a scan.
+        plan = connection.execute(
+            "EXPLAIN QUERY PLAN SELECT id FROM trips WHERE deleted_at IS NULL "
+            "ORDER BY started_at DESC,id DESC LIMIT 20"
+        ).fetchall()
+        assert any("idx_trips_started_live" in str(dict(step)) for step in plan)
+    finally:
+        connection.close()

@@ -19,11 +19,13 @@ function TripPreview({ trip }: { trip: TripPoint }) {
     onPress={() => router.push(`/trip/${trip.id}`)}
     style={({ pressed }) => [styles.preview, pressed && styles.pressed]}
   >
-    <View style={styles.previewIcon}><Ionicons color={colors.white} name="fish" size={23} /></View>
+    <View style={[styles.previewIcon, !trip.isOwn && styles.previewIconShared]}>
+      <Ionicons color={colors.white} name="fish" size={23} />
+    </View>
     <View style={styles.previewText}>
       <Text numberOfLines={1} style={styles.previewTitle}>{trip.spotName}</Text>
       <Text numberOfLines={1} style={styles.previewMeta}>
-        {new Date(trip.startedAt).toLocaleDateString()} · {trip.catchCount} catches
+        {trip.isOwn ? 'You' : trip.author.name} · {new Date(trip.startedAt).toLocaleDateString()} · {trip.catchCount} catches
       </Text>
     </View>
     <Ionicons color={colors.primary} name="chevron-forward" size={23} />
@@ -59,7 +61,7 @@ export default function MapScreen() {
         onRefresh={() => void tripsQuery.refetch()} tintColor={colors.primary} />}
       ListHeaderComponent={<View>
         <ScreenHeader
-          eyebrow="Your fishing waters"
+          eyebrow="Club fishing waters"
           title="Spot map"
           action={<View style={styles.countBadge}>
             <Ionicons color={colors.primaryDark} name="location" size={15} />
@@ -72,18 +74,18 @@ export default function MapScreen() {
           trips={trips}
         />
         {selectedTrip ? <TripPreview trip={selectedTrip} /> : <Text style={styles.mapHint}>
-          {trips.length ? 'Tap a pin to preview that trip' : 'Your saved fishing spots will collect here'}
+          {trips.length ? 'Tap a pin to preview that trip' : 'Fishing spots shared by the club will collect here'}
         </Text>}
         <View style={styles.listHeading}>
-          <Text style={styles.listTitle}>All saved spots</Text>
-          <Text style={styles.listSubtitle}>A list is always available below the map</Text>
+          <Text style={styles.listTitle}>Shared spots</Text>
+          <Text style={styles.listSubtitle}>Every member&apos;s saved locations, newest first</Text>
         </View>
         {tripsQuery.isError ? <InlineError body={tripsQuery.error.message} onRetry={() => void tripsQuery.refetch()} /> : null}
       </View>}
-      ListEmptyComponent={<EmptyState title="No fishing spots yet" body="Add a fishing trip with a location and its pin will appear here." />}
+      ListEmptyComponent={<EmptyState title="No fishing spots yet" body="When a member saves a trip with a location, its pin appears here." />}
       renderItem={({ item, index }) => <Pressable
         accessibilityHint="Selects this pin on the map"
-        accessibilityLabel={`${item.spotName}, ${item.catchCount ?? 0} catches`}
+        accessibilityLabel={`${item.spotName} by ${item.isOwn ? 'you' : item.author.name}, ${item.catchCount ?? 0} catches`}
         accessibilityRole="button"
         onPress={() => setSelectedTripId(item.id)}
         style={({ pressed }) => [styles.spotRow, item.id === activeSelectedTripId && styles.selectedRow, pressed && styles.pressed]}
@@ -94,7 +96,7 @@ export default function MapScreen() {
         <View style={styles.spotText}>
           <Text numberOfLines={1} style={styles.spotTitle}>{item.spotName}</Text>
           <Text numberOfLines={1} style={styles.spotMeta}>
-            {new Date(item.startedAt).toLocaleDateString()} · {item.latitude.toFixed(4)}, {item.longitude.toFixed(4)}
+            {item.isOwn ? 'You' : item.author.name} · {new Date(item.startedAt).toLocaleDateString()} · {item.latitude.toFixed(4)}, {item.longitude.toFixed(4)}
           </Text>
         </View>
         <Pressable
@@ -126,6 +128,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   countText: { color: colors.primaryDark, fontWeight: '900' },
+  previewIconShared: { backgroundColor: colors.navy },
   mapHint: { color: colors.muted, textAlign: 'center', marginTop: spacing.sm, fontSize: 13 },
   preview: {
     minHeight: 74,

@@ -58,13 +58,37 @@ def photo_content_id(method: str, normalized_path: str) -> str | None:
     return segments[4]
 
 
+def trip_subresource(normalized_path: str, name: str) -> bool:
+    """Match the exact `/api/v1/trips/{trip_id}/{name}` shape."""
+    segments = normalized_path.split("/")
+    return bool(
+        len(segments) == 6
+        and segments[:4] == ["", "api", "v1", "trips"]
+        and segments[4]
+        and segments[5] == name
+    )
+
+
 def body_bearing_api_request(method: str, normalized_path: str) -> bool:
-    """Identify current API routes whose endpoint contract requires a request body."""
+    """Identify current API routes whose endpoint contract requires a request body.
+
+    A route missing from here is not merely unlisted: the Worker and Durable Object
+    entrypoints reject any declared body on a path they believe takes none, so a new
+    JSON endpoint that is not added here returns 413 in production while working
+    normally under a local ASGI server. Reaction *removal* and comment deletion are
+    correctly absent -- they carry no body.
+    """
     if method == "POST":
-        return normalized_path in _AUTH_BODY_PATHS or normalized_path == "/api/v1/trips"
+        return (
+            normalized_path in _AUTH_BODY_PATHS
+            or normalized_path == "/api/v1/trips"
+            or trip_subresource(normalized_path, "comments")
+        )
     if method != "PUT":
         return False
     if photo_upload_id(method, normalized_path) is not None:
+        return True
+    if trip_subresource(normalized_path, "reaction"):
         return True
     segments = normalized_path.split("/")
     return bool(

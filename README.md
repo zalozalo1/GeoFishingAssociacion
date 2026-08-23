@@ -1,8 +1,9 @@
 # GeoFishingAssociacion
 
-A backend-first fishing journal for recording completed fishing trips, their conditions, places,
-photos, and catch reviews. The repository contains an Expo mobile app, a portable FastAPI service
-with Cloudflare D1/R2 adapters, and a small Next.js administration dashboard.
+A backend-first shared fishing journal. Members record completed fishing trips -- their
+conditions, places, photos, and catch reviews -- and every active member can read, react to, and
+comment on them. The repository contains an Expo mobile app, a portable FastAPI service with
+Cloudflare D1/R2 adapters, and a small Next.js administration dashboard.
 
 No deployment has been started or performed. Nothing in the normal setup, test, build, or
 start commands deploys infrastructure or application code.
@@ -132,8 +133,11 @@ only SecureStore credentials, a non-persisted in-memory query cache, and replace
 artifacts. There is no device database, outbox, background synchronization, or queued mutation:
 an online API acknowledgement is required before the app reports a save, edit, or deletion.
 
-The journal endpoints use capped cursor pagination and indexed, bounded queries suitable for an
-initial D1/R2 free-tier workload. Workers Free's 10 ms CPU budget cannot safely run the existing
+Journal reads are member-wide: the feed, the map, trip details, and photos are visible to every
+active member, while every trip mutation remains scoped to its author at the database boundary.
+Suspending a member withdraws their trips, comments, and reactions from the shared surfaces
+without deleting anything. The journal endpoints use capped cursor pagination and indexed,
+bounded queries suitable for an initial D1/R2 free-tier workload. Workers Free's 10 ms CPU budget cannot safely run the existing
 Argon2id profile, so login and registration are fail-closed behind a private SQLite-backed Durable
 Object with its separate CPU allowance; the hash is never weakened. Multipart photo upload and
 authenticated photo content routes similarly fail closed behind UUID-sharded photo-I/O Durable

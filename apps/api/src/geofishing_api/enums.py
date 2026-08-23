@@ -25,3 +25,11 @@ class EventType(StrEnum):
     BAIT_CHANGE = "bait_change"
     NOTE = "note"
 
+
+class Reaction(StrEnum):
+    """The fixed reaction set. Adding a member requires the matching CHECK migration."""
+
+    LIKE = "like"
+    FISH = "fish"
+    FIRE = "fire"
+    WOW = "wow"

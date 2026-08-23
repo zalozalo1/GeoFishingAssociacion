@@ -4,9 +4,10 @@ GeoFishingAssociacion is a backend-first fishing journal. The API and Cloudflare
 authoritative source for every journal record. The mobile application keeps only credentials and
 short-lived caches on the device; it does not accept a journal mutation until the API confirms it.
 
-This design matches the current product: members record completed trips, browse a journal, view
-saved locations, and attach photos. It deliberately does not carry the cost and conflict surface of
-an offline command log for a live trip-tracking workflow that the UI no longer provides.
+This design matches the current product: members record completed trips, browse one shared
+journal, view saved locations, attach photos, and react and comment on each other's trips. It
+deliberately does not carry the cost and conflict surface of an offline command log for a live
+trip-tracking workflow that the UI no longer provides.
 
 ```mermaid
 flowchart LR
@@ -61,12 +62,22 @@ flowchart LR
 - Screens retain previously fetched in-memory data while refreshing and always expose loading,
   empty, error, retry, and pull-to-refresh states. An offline device may display an already-rendered
   screen, but cannot create, edit, delete, or claim that a mutation succeeded.
+- Reactions are the single exception, and a narrow one: the tapped state is written into the
+  in-memory query cache before the server answers and rolled back if the request fails. Nothing is
+  persisted and nothing is queued, so the app still never reports a save it was not given. A heart
+  that waits for a round trip reads as broken. Comments stay pessimistic for the mirror-image
+  reason: a comment that appears and then vanishes reads as lost.
+- The journal tab is the club feed and the profile tab is the member's own trips. Both are the
+  same paginated endpoint, narrowed by `?author=me` for the profile, and each scope is a separate
+  infinite-query cache under a shared prefix so a write invalidates both without either screen
+  ever rendering the other's rows. Both render the same card, so the delete confirmation and the
+  reaction failure path live in one shared hook rather than being copied per screen.
 - Journal rows use cursor pagination. The map requests compact point records rather than nested trip
   details. Details are fetched only when a member opens a trip.
 - `expo-image` provides lazy decoding plus memory/disk caching. Selected photos are resized and
   converted on the device before upload, with a bounded count and concurrency. These files are
   cache artifacts, not durable journal copies.
-- Every create or photo upload uses a client-generated UUID. An identical retry after an ambiguous
+- Every create, comment, and photo upload uses a client-generated UUID. An identical retry after an ambiguous
   timeout therefore addresses the same server resource instead of creating a duplicate; reusing a
   trip UUID with changed form data returns a conflict rather than a false success. Updates and
   deletes carry the last server version and fail with a conflict when stale. Destructive trip
@@ -77,21 +88,68 @@ flowchart LR
 
 The V1 mobile contract is direct REST rather than an operation envelope:
 
-- `GET /api/v1/journal/overview` returns counts and the latest trip in one request.
-- `GET /api/v1/trips` is cursor-paginated and returns feed-ready rows.
-- `GET /api/v1/trips/points` returns a bounded map projection.
-- `GET /api/v1/trips/{id}` returns one ownership-scoped aggregate.
+- `GET /api/v1/journal/overview` returns the caller's own counts and latest trip in one request.
+- `GET /api/v1/trips` is cursor-paginated and returns feed-ready rows for the shared journal.
+  `?author=me` (or a member id) narrows it without a second endpoint.
+- `GET /api/v1/trips/points` returns a bounded map projection across every member.
+- `GET /api/v1/trips/{id}` returns one aggregate readable by any active member.
 - `POST /api/v1/trips`, `PUT /api/v1/trips/{id}`, and
   `DELETE /api/v1/trips/{id}` are server-authoritative mutations.
 - `PUT /api/v1/trips/{trip_id}/photos/{photo_id}` is an idempotent multipart upload.
-- `GET /api/v1/photos/{photo_id}/content` re-checks ownership before returning private media.
+- `GET /api/v1/photos/{photo_id}/content` re-checks visibility before returning private media.
+- `GET`/`POST /api/v1/trips/{id}/comments`, `GET /api/v1/comments/{id}/replies`, and
+  `DELETE /api/v1/comments/{id}` carry the conversation on a trip.
+- `PUT`/`DELETE /api/v1/trips/{id}/reaction` and `GET /api/v1/trips/{id}/reactions` carry the
+  member's single reaction and the aggregate.
 
-All journal queries include `user_id` at the database boundary. Client UUIDs and route parameters
-are identifiers, never proof of ownership. Writes use server timestamps, server-controlled versions,
-and database constraints. Deleting a trip removes its database descendants and then best-effort
-deletes referenced objects. Operators must retain a D1-reference-to-R2 reconciliation procedure
-because D1 and R2 cannot participate in one atomic transaction. Age-only lifecycle deletion is not
-safe because live and orphan objects share the same prefix.
+## Read and write boundaries
+
+Reading and writing are separate authorizations, and this is the core of the shared journal:
+
+- **Reads are member-wide.** A trip, its catches, events, photos, comments, and reactions are
+  visible to every active member. Visibility is a property of the record, not of who is asking.
+- **Writes stay authorship-scoped.** Every trip mutation still carries `user_id` at the database
+  boundary. A member who can read a trip and tries to edit or delete it gets `403`, not `404`:
+  collapsing both into "not found" would tell them a trip visible on their own feed does not
+  exist. A trip that genuinely does not exist still returns `404`.
+- **Nested rows follow the author, not the caller.** `details()` scopes catches, events, and
+  photos with `c.user_id = t.user_id`. Scoping them to the caller was correct while a trip was
+  only readable by its writer; under public reads it would serve every visitor an empty trip.
+- **Suspension is the moderation lever.** Every shared surface joins `users` and requires
+  `status='active'`, so suspending a member withdraws their trips, comments, reactions, and photos
+  from the feed, the map, and the counts without deleting anything.
+
+Client UUIDs and route parameters are identifiers, never proof of ownership. Writes use server
+timestamps, server-controlled versions, and database constraints. Deleting a trip removes its
+database descendants -- now including its comments and reactions -- and then best-effort deletes
+referenced objects. Operators must retain a D1-reference-to-R2 reconciliation procedure because D1
+and R2 cannot participate in one atomic transaction. Age-only lifecycle deletion is not safe
+because live and orphan objects share the same prefix.
+
+## Reactions and comments
+
+Reactions are one row per `(trip_id, user_id)`: the primary key is the whole identity of the row,
+so changing a reaction replaces it, repeating a request re-asserts the same end state, and the
+count cannot be inflated by a retry. `PUT` sets, `DELETE` clears; clearing a reaction that is not
+there is a success because the requested end state already holds. The allowed set is a SQL `CHECK`,
+so adding a reaction type needs a reviewed migration rather than a client release.
+
+Comment threads are exactly one level deep. A reply points at a top-level comment, and a reply can
+never become a parent; both guards live in the `INSERT`'s `WHERE` clause rather than in a preceding
+read, so a parent cannot be deleted or a trip retracted between the check and the write. Arbitrary
+nesting would make a thread's page size, and therefore its D1 read cost, unbounded. Listing a
+trip's comments returns each root with an opening preview of its replies, gathered for the whole
+page in one windowed query rather than one query per root; the full thread is a separate paginated
+request.
+
+Comments carry no `version` and no `deleted_at`. They cannot be edited, so there is no lost-update
+window for optimistic concurrency to protect, and a delete is a real delete that cascades to the
+replies written underneath. A comment can be removed by its author, by the owner of the trip it
+sits on, or by an administrator.
+
+The shared feed's ordering predicate no longer has a `user_id` prefix, so
+`idx_trips_started_live` is load-bearing rather than an optimization: without it every global
+cursor page degrades from an index seek into a scan of the live trip set.
 
 Photo UUIDs are create-once and immutable. Retrying a completed upload returns its existing
 metadata without another object write; replacing an image creates a new UUID/URL. That keeps
@@ -117,6 +175,11 @@ The data path is designed around free-plan limits:
   plan's per-invocation subrequest limit.
 - Feed predicates and sort order have matching indexes, cursors avoid deep `OFFSET` scans, and
   response limits are capped.
+- `GET /api/v1/trips/points` is capped at 200 rows. That bound was effectively unreachable while
+  the map showed one member's spots; across the whole association it is a real ceiling, and past
+  it the map silently shows only the most recent spots. Raising the number is not the fix, because
+  the response is materialized in one Worker invocation -- a bounding-box or cursor contract is,
+  and it is a release requirement before the club's live trip count approaches 200.
 - Mobile revalidation is event-driven instead of polling.
 - Photos are size/count bounded, cached on-device, and stored in R2 rather than D1.
 - A pre-parser limiter caps ordinary bodies at 64 KiB and the exact photo upload route at the

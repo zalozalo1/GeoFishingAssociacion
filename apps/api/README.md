@@ -190,8 +190,9 @@ updates and deletes so stale clients receive a conflict instead of overwriting n
 
 Authenticated member routes:
 
-- `GET /api/v1/journal/overview`
-- `GET /api/v1/trips?limit=&cursor=`
+- `GET /api/v1/journal/overview` (the caller's own counts and latest trip)
+- `GET /api/v1/trips?limit=&cursor=&author=` (the shared feed; `author=me` or a member id
+  narrows it, which is how the mobile profile screen lists one member's trips)
 - `GET /api/v1/trips/points`
 - `GET /api/v1/trips/{trip_id}`
 - `POST /api/v1/trips`
@@ -199,11 +200,35 @@ Authenticated member routes:
 - `DELETE /api/v1/trips/{trip_id}?version=&photo_count=`
 - `PUT /api/v1/trips/{trip_id}/photos/{photo_id}`
 - `GET /api/v1/photos/{photo_id}/content`
+- `GET /api/v1/trips/{trip_id}/comments?limit=&cursor=` (roots, each with a reply preview)
+- `POST /api/v1/trips/{trip_id}/comments`
+- `GET /api/v1/comments/{comment_id}/replies?limit=&cursor=`
+- `DELETE /api/v1/comments/{comment_id}`
+- `GET /api/v1/trips/{trip_id}/reactions`
+- `PUT /api/v1/trips/{trip_id}/reaction`
+- `DELETE /api/v1/trips/{trip_id}/reaction`
 
-The trip list uses an opaque cursor and has a server-side page cap. The points endpoint is a compact,
-bounded projection for the map. Every repository query scopes records to the authenticated user.
+The journal is shared. Reads are member-wide: any active member can list the feed, open a trip,
+read its catches, events, photos, comments, and reactions, and fetch its photo content. Writes
+remain scoped to the author at the database boundary, so a member who can see a trip but does not
+own it receives `403` when editing or deleting it -- `404` is reserved for a trip that really is
+absent. Every shared surface additionally requires the author's account to be `active`, so
+suspending a member withdraws their trips, comments, and reactions from the feed, the map, and the
+counts without deleting anything.
+
+The trip list uses an opaque cursor and has a server-side page cap. The points endpoint is a
+compact, bounded projection for the map, capped at 200 rows across all members.
 An identical trip-create retry is idempotent for the same owner/resource; reusing its UUID with
-different data returns `409` instead of pretending the changed form was saved. Photo `PUT` retries
+different data returns `409` instead of pretending the changed form was saved.
+
+Reactions are one row per `(trip_id, user_id)`, so `PUT` replaces rather than accumulates and a
+retry cannot inflate a count; `DELETE` clears, and clearing an absent reaction succeeds because
+the requested end state already holds. The allowed reaction set is a SQL `CHECK`, so adding one
+needs a reviewed migration. Comment threads are exactly one level deep and the depth and trip
+guards live in the insert's `WHERE` clause, so a parent cannot disappear between check and write.
+Comments cannot be edited -- and therefore carry no version -- and a delete cascades to the
+replies underneath it. A comment can be removed by its author, the trip's owner, or an
+administrator. Photo `PUT` retries
 are idempotent, updates and deletes use optimistic versions, and server timestamps are canonical.
 
 Trip deletion also sends the last visible `photo_count`. Its transactional predicate checks both
@@ -214,7 +239,8 @@ The multipart photo upload accepts a required `file`, optional `captured_at`, an
 `catch_id`. Clients cannot select object keys. A photo UUID is immutable after its first successful
 upload: repeating it for the same trip returns the existing representation without another R2
 write, while an identifier already owned by another trip or user is rejected. Content reads
-re-check ownership. Replacing a photo therefore uses a new UUID, which also gives image caches a
+re-check that the photo still belongs to a live trip whose author is active, and remain
+`Cache-Control: private` because they are served per-viewer against a bearer token. Replacing a photo therefore uses a new UUID, which also gives image caches a
 new URL. A trip can have at most eight completed photos; the database enforces the final slot
 atomically, and confirmed over-limit or concurrent-loser attempts remove their private R2 object.
 An ambiguous database failure preserves its attempt object because an orphan is safer than a
@@ -245,9 +271,15 @@ pytest
 ruff check src tests
 ```
 
-Tests cover pending approval, admin authorization/state transitions, concurrent refresh-token grace,
-ownership-scoped journal reads, idempotent creates/uploads, cursor pagination, cascading deletes,
-and stale-version conflicts.
+Tests cover pending approval, admin authorization/state transitions, concurrent refresh-token
+grace, member-wide journal reads with author-scoped writes, suspension withdrawing shared content,
+idempotent creates/uploads/comments, cursor pagination, one-level comment threading, reaction
+replacement, comment deletion permissions, cascading deletes, and stale-version conflicts.
+
+Adding a JSON route also means adding it to `body_bearing_api_request` in `request_limits.py`.
+The Worker and Durable Object entry points reject a declared body on any path they believe takes
+none, so a route missing from that predicate returns `413` in production while working normally
+under a local ASGI server. `tests/test_worker_routing.py` covers each write route's framing.
 
 ## Cloudflare Free deployment boundary
 

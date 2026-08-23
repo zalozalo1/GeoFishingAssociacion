@@ -12,9 +12,20 @@ export interface User {
 
 export type FishingMode = 'shore' | 'boat';
 
+/** The fixed reaction set. Adding one needs the matching API migration. */
+export const REACTIONS = ['like', 'fish', 'fire', 'wow'] as const;
+export type Reaction = (typeof REACTIONS)[number];
+
+/** The public identity attached to shared journal content. */
+export interface Author {
+  id: string;
+  name: string;
+}
+
 export interface Trip {
   id: string;
   userId: string;
+  author: Author;
   spotName: string;
   fishingMode: FishingMode;
   participants: string;
@@ -42,19 +53,27 @@ export interface Trip {
   catchCount: number;
   biteCount: number;
   photoCount: number;
+  reactionCount: number;
+  commentCount: number;
+  viewerReaction: Reaction | null;
 }
 
 export interface TripFeedItem extends Trip {
   coverPhotoId: string | null;
 }
 
+/** Which slice of the shared journal a feed screen is showing. */
+export type FeedScope = 'community' | 'mine';
+
 export interface TripPoint {
   id: string;
+  author: Author;
   spotName: string;
   latitude: number;
   longitude: number;
   startedAt: string;
   catchCount: number;
+  isOwn: boolean;
 }
 
 export interface DeleteTripResult {
@@ -104,11 +123,41 @@ export interface PhotoRecord {
   version: number;
 }
 
+export interface ReactionCount {
+  reaction: Reaction;
+  count: number;
+}
+
+export interface ReactionSummary {
+  tripId: string;
+  counts: ReactionCount[];
+  total: number;
+  viewerReaction: Reaction | null;
+}
+
+export interface Comment {
+  id: string;
+  tripId: string;
+  parentId: string | null;
+  author: Author;
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+  replyCount: number;
+}
+
+/** A top-level comment plus the opening replies written under it. */
+export interface CommentThread {
+  comment: Comment;
+  replies: Comment[];
+}
+
 export interface TripDetails {
   trip: Trip;
   catches: CatchRecord[];
   events: TripEvent[];
   photos: PhotoRecord[];
+  reactionSummary: ReactionCount[];
 }
 
 export interface TripInput {

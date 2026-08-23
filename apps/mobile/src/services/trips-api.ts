@@ -1,8 +1,10 @@
 import type {
   CatchRecord,
   DeleteTripResult,
+  FeedScope,
   FinishedTripInput,
   PhotoRecord,
+  ReactionCount,
   Trip,
   TripDetails,
   TripEvent,
@@ -16,11 +18,13 @@ import {
   assertRecoveredTripCreate,
   buildDeleteTripPath,
   buildTripPagePath,
+  mapAuthorDto,
   mapTripDto,
   mapTripFeedDto,
   mapTripPageDto,
   serializeTripInput,
   shouldRecoverAmbiguousTripCreate,
+  type AuthorDto,
   type TripDto,
   type TripPageDto,
 } from './trip-contract';
@@ -65,11 +69,13 @@ interface PhotoDto {
 
 interface TripPointDto {
   id: string;
+  author: AuthorDto;
   spot_name: string;
   latitude: number;
   longitude: number;
   started_at: string;
   catch_count: number;
+  is_own: boolean;
 }
 
 interface TripDetailsDto {
@@ -77,6 +83,7 @@ interface TripDetailsDto {
   catches: CatchDto[];
   events: EventDto[];
   photos: PhotoDto[];
+  reaction_summary: ReactionCount[];
 }
 
 export interface JournalOverview {
@@ -120,19 +127,26 @@ export async function getJournalOverview(signal?: AbortSignal): Promise<JournalO
   };
 }
 
-export async function getTripPage(cursor: string | null, limit = 20, signal?: AbortSignal): Promise<TripPage> {
-  return mapTripPageDto(await apiFetch<TripPageDto>(buildTripPagePath(cursor, limit), { signal }));
+export async function getTripPage(
+  cursor: string | null,
+  limit = 20,
+  scope: FeedScope = 'community',
+  signal?: AbortSignal,
+): Promise<TripPage> {
+  return mapTripPageDto(await apiFetch<TripPageDto>(buildTripPagePath(cursor, limit, scope), { signal }));
 }
 
 export async function getTripPoints(signal?: AbortSignal): Promise<TripPoint[]> {
   const dto = await apiFetch<{ items: TripPointDto[] }>('/api/v1/trips/points', { signal });
   return dto.items.map((item) => ({
     id: item.id,
+    author: mapAuthorDto(item.author),
     spotName: item.spot_name,
     latitude: item.latitude,
     longitude: item.longitude,
     startedAt: item.started_at,
     catchCount: item.catch_count,
+    isOwn: item.is_own,
   }));
 }
 
@@ -171,6 +185,7 @@ function mapTripDetailsDto(dto: TripDetailsDto): TripDetails {
       version: item.version,
     })),
     photos: dto.photos.map(mapPhoto),
+    reactionSummary: dto.reaction_summary,
   };
 }
 

@@ -13,6 +13,7 @@ from geofishing_api.repositories import (
     JournalRepository,
     PendingRegistrationRepository,
     RefreshTokenRepository,
+    SocialRepository,
     UserRepository,
 )
 from geofishing_api.security import SecurityService, TokenError
@@ -32,6 +33,7 @@ class Services:
     refresh_tokens: RefreshTokenRepository
     registrations: PendingRegistrationRepository
     journal: JournalRepository
+    social: SocialRepository
 
 
 def build_services(
@@ -50,6 +52,7 @@ def build_services(
         refresh_tokens=RefreshTokenRepository(db),
         registrations=PendingRegistrationRepository(db),
         journal=JournalRepository(db),
+        social=SocialRepository(db),
     )
 
 

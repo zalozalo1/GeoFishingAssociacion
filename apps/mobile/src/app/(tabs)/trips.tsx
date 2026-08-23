@@ -1,34 +1,26 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useMemo } from 'react';
-import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { EmptyState, ErrorState, InlineError, LoadingState } from '@/components/ui';
 import { TripPostCard } from '@/components/trip-post-card';
 import { colors, radii, spacing } from '@/constants/colors';
-import { useDeleteTripMutation, useTripsQuery } from '@/hooks/use-trips';
+import { useTripCardActions } from '@/hooks/use-trip-actions';
+import { useTripsQuery } from '@/hooks/use-trips';
 import { useAuthStore } from '@/stores/auth-store';
-import type { TripFeedItem } from '@/types/models';
 
 export default function Trips() {
   const user = useAuthStore((state) => state.user);
-  const tripsQuery = useTripsQuery(Boolean(user));
-  const deleteMutation = useDeleteTripMutation();
+  const tripsQuery = useTripsQuery('community', Boolean(user));
+  const { confirmDelete, react } = useTripCardActions();
   const trips = useMemo(() => tripsQuery.data?.pages.flatMap((page) => page.items) ?? [], [tripsQuery.data]);
   if (!user) return null;
-  if (tripsQuery.isPending) return <SafeAreaView style={styles.safe}><LoadingState label="Loading your journal" /></SafeAreaView>;
+  if (tripsQuery.isPending) return <SafeAreaView style={styles.safe}><LoadingState label="Loading the journal" /></SafeAreaView>;
   if (tripsQuery.isError && !tripsQuery.data) return <SafeAreaView style={styles.safe}>
     <ErrorState body={tripsQuery.error.message} onRetry={() => void tripsQuery.refetch()} />
   </SafeAreaView>;
-  const confirmDelete = (item: TripFeedItem) => Alert.alert(
-    `Delete ${item.spotName}?`,
-    `This removes the trip, ${item.catchCount ?? 0} catches and ${item.photoCount} photos from your account.`,
-    [{ text: 'Keep trip', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => {
-      try { await deleteMutation.mutateAsync({ id: item.id, version: item.version, photoCount: item.photoCount }); }
-      catch (error) { Alert.alert('Could not delete trip', error instanceof Error ? error.message : 'Try again'); }
-    } }],
-  );
   return <SafeAreaView style={styles.safe} edges={['top']}><FlatList
     data={trips} keyExtractor={(item) => item.id} contentContainerStyle={styles.content}
     refreshControl={<RefreshControl refreshing={tripsQuery.isRefetching && !tripsQuery.isFetchingNextPage}
@@ -38,7 +30,7 @@ export default function Trips() {
     ItemSeparatorComponent={() => <View style={styles.separator} />}
     ListHeaderComponent={<View>
       <View style={styles.header}>
-        <View><Text style={styles.eyebrow}>YOUR WATER STORIES</Text><Text style={styles.title}>Journal</Text></View>
+        <View><Text style={styles.eyebrow}>WATER STORIES</Text><Text style={styles.title}>Journal</Text></View>
         <Pressable accessibilityRole="button" accessibilityLabel="Add fishing trip" onPress={() => router.push('/trip/log')} style={styles.addButton}>
           <Ionicons name="add" size={25} color={colors.white} />
         </Pressable>
@@ -52,8 +44,17 @@ export default function Trips() {
         ? <View style={styles.inlineError}><InlineError body={tripsQuery.error.message}
           onRetry={() => void tripsQuery.fetchNextPage()} /></View>
         : null}
-    ListEmptyComponent={<EmptyState title="Your journal is waiting" body="Add a fishing trip to start your collection." />}
-    renderItem={({ item }) => <TripPostCard item={item} ownerId={user.id} userName={user.name} onOpen={() => router.push(`/trip/${item.id}`)} onEdit={() => router.push({ pathname: '/trip/edit', params: { id: item.id } })} onDelete={() => confirmDelete(item)} />}
+    ListEmptyComponent={<EmptyState title="No trips shared yet"
+      body="When a member saves a fishing trip it appears here for everyone. Yours are collected on your profile." />}
+    renderItem={({ item }) => <TripPostCard
+      item={item}
+      onDelete={() => confirmDelete(item)}
+      onEdit={() => router.push({ pathname: '/trip/edit', params: { id: item.id } })}
+      onOpen={() => router.push(`/trip/${item.id}`)}
+      onOpenComments={() => router.push({ pathname: '/trip/comments', params: { id: item.id } })}
+      onReact={(reaction) => void react(item, reaction)}
+      viewerId={user.id}
+    />}
   /></SafeAreaView>;
 }
 

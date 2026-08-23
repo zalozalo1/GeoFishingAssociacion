@@ -1,10 +1,16 @@
-import type { FinishedTripInput, Trip, TripFeedItem } from '@/types/models';
+import type { Author, FeedScope, FinishedTripInput, Reaction, Trip, TripFeedItem } from '@/types/models';
 
 import { ApiError } from './api-error';
+
+export interface AuthorDto {
+  id: string;
+  name: string;
+}
 
 export interface TripDto {
   id: string;
   user_id: string;
+  author: AuthorDto;
   spot_name: string;
   fishing_mode: 'shore' | 'boat';
   latitude: number;
@@ -33,6 +39,9 @@ export interface TripDto {
   bite_count: number;
   photo_count: number;
   cover_photo_id: string | null;
+  reaction_count: number;
+  comment_count: number;
+  viewer_reaction: Reaction | null;
 }
 
 export interface TripWriteDto {
@@ -165,10 +174,15 @@ export function serializeTripInput(input: FinishedTripInput): TripWriteDto {
   };
 }
 
+export function mapAuthorDto(dto: AuthorDto): Author {
+  return { id: dto.id, name: dto.name };
+}
+
 export function mapTripDto(dto: TripDto): Trip {
   return {
     id: dto.id,
     userId: dto.user_id,
+    author: mapAuthorDto(dto.author),
     spotName: dto.spot_name,
     fishingMode: dto.fishing_mode,
     participants: dto.participants.join(', '),
@@ -196,6 +210,9 @@ export function mapTripDto(dto: TripDto): Trip {
     catchCount: dto.catch_count,
     biteCount: dto.bite_count,
     photoCount: dto.photo_count,
+    reactionCount: dto.reaction_count,
+    commentCount: dto.comment_count,
+    viewerReaction: dto.viewer_reaction,
   };
 }
 
@@ -203,9 +220,12 @@ export function mapTripFeedDto(dto: TripDto): TripFeedItem {
   return { ...mapTripDto(dto), coverPhotoId: dto.cover_photo_id, photoCount: dto.photo_count };
 }
 
-export function buildTripPagePath(cursor: string | null, limit: number): string {
+export function buildTripPagePath(cursor: string | null, limit: number, scope: FeedScope = 'community'): string {
   const params = new URLSearchParams({ limit: String(limit) });
   if (cursor) params.set('cursor', cursor);
+  // The feed endpoint is shared; `author=me` is what narrows it back to the signed-in
+  // member, so the "Mine" view is the same query rather than a second endpoint.
+  if (scope === 'mine') params.set('author', 'me');
   return `/api/v1/trips?${params.toString()}`;
 }
 

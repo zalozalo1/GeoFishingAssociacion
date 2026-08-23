@@ -827,3 +827,142 @@ async def test_api_runtime_rechecks_body_framing_before_asgi(
     response = await durable.fetch(worker_request)
     assert response.status == expected_status
     assert asgi_calls == []
+
+
+COMMENT_ID = "cccccccc-dddd-4eee-8fff-999999999999"
+
+
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        ("POST", f"https://api.example.com/api/v1/trips/{TRIP_ID}/comments"),
+        ("PUT", f"https://api.example.com/api/v1/trips/{TRIP_ID}/reaction"),
+    ],
+)
+async def test_worker_admits_declared_bodies_on_social_write_routes(
+    worker_module, method, url
+):
+    """Regression guard for the shape of the 413 bug, on the newest write routes.
+
+    `body_bearing_api_request` matches paths exactly. A social write left out of it
+    would be treated as a bodyless route, so its declared Content-Length would be
+    rejected with 413 at the Worker boundary -- in production only, because a local
+    ASGI server never runs this guard.
+    """
+    module, asgi_calls = worker_module
+    request = SimpleNamespace(
+        method=method, url=url, headers={"content-length": "256"}
+    )
+    durable_calls = []
+    names = []
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace(
+        API_RUNTIME=FakeDurableNamespace("api-runtime-response", durable_calls, names)
+    )
+
+    assert await entrypoint.fetch(request) == "api-runtime-response"
+    assert names == ["api-runtime-v1"]
+    assert durable_calls == [request]
+    assert asgi_calls == []
+
+
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        ("POST", f"https://api.example.com/api/v1/trips/{TRIP_ID}/comments"),
+        ("PUT", f"https://api.example.com/api/v1/trips/{TRIP_ID}/reaction"),
+    ],
+)
+async def test_worker_requires_declared_length_on_social_write_routes(
+    worker_module, method, url
+):
+    module, asgi_calls = worker_module
+    request = SimpleNamespace(method=method, url=url, headers={})
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace()
+
+    response = await entrypoint.fetch(request)
+    assert response.status == 411
+    assert response.body == '{"detail":"Content-Length required"}'
+    assert asgi_calls == []
+
+
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        ("DELETE", f"https://api.example.com/api/v1/trips/{TRIP_ID}/reaction"),
+        ("DELETE", f"https://api.example.com/api/v1/comments/{COMMENT_ID}"),
+        ("GET", f"https://api.example.com/api/v1/trips/{TRIP_ID}/comments"),
+        ("GET", f"https://api.example.com/api/v1/trips/{TRIP_ID}/reactions"),
+        ("GET", f"https://api.example.com/api/v1/comments/{COMMENT_ID}/replies"),
+    ],
+)
+async def test_worker_keeps_social_read_and_delete_routes_bodyless(
+    worker_module, method, url
+):
+    """Removing a reaction or a comment carries no body, so none may be declared."""
+    module, asgi_calls = worker_module
+    durable_calls = []
+    names = []
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace(
+        API_RUNTIME=FakeDurableNamespace("api-runtime-response", durable_calls, names)
+    )
+
+    empty_stream = SimpleNamespace(method=method, url=url, headers={}, body=object())
+    assert await entrypoint.fetch(empty_stream) == "api-runtime-response"
+
+    declared = SimpleNamespace(method=method, url=url, headers={"content-length": "1"})
+    response = await entrypoint.fetch(declared)
+    assert response.status == 413
+    assert response.body == '{"detail":"Request body too large"}'
+    assert asgi_calls == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"https://api.example.com/api/v1/trips/{TRIP_ID}/comments/extra",
+        f"https://api.example.com/api/v1/trips/{TRIP_ID}/comment",
+        f"https://api.example.com/api/v1/trips/{TRIP_ID}/reactions",
+        f"https://api.example.com/api/v1/trips/{TRIP_ID}/comments/",
+        "https://api.example.com/api/v1/trips//comments",
+    ],
+)
+async def test_worker_social_body_allowance_does_not_widen_to_neighbouring_paths(
+    worker_module, url
+):
+    """The allowance is the exact route, not a prefix: a near miss stays bodyless."""
+    module, asgi_calls = worker_module
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace()
+
+    response = await entrypoint.fetch(
+        SimpleNamespace(method="POST", url=url, headers={"content-length": "1"})
+    )
+    assert response.status == 413
+    assert asgi_calls == []
+
+
+async def test_social_writes_reach_the_general_runtime_not_the_photo_shards(
+    worker_module,
+):
+    """Social routes are ordinary API work; they must not claim a photo-I/O shard."""
+    module, asgi_calls = worker_module
+    durable_calls = []
+    names = []
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace(
+        PHOTO_IO=FakeDurableNamespace("photo-io-response", durable_calls, names),
+        API_RUNTIME=FakeDurableNamespace("api-runtime-response", durable_calls, names),
+    )
+
+    request = SimpleNamespace(
+        method="POST",
+        url=f"https://api.example.com/api/v1/trips/{TRIP_ID}/comments",
+        headers={"content-length": "64"},
+    )
+    assert await entrypoint.fetch(request) == "api-runtime-response"
+    assert names == ["api-runtime-v1"]
+    assert module.photo_io_object_name(request) is None
+    assert asgi_calls == []

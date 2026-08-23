@@ -8,9 +8,17 @@ from geofishing_api.time import isoformat, utc_now
 
 MAX_PHOTOS_PER_TRIP = 8
 
+# The journal is readable by every active member, so a trip is visible on its own merits
+# rather than on who is asking. Authorship still gates writes; suspending an account also
+# retracts its trips from the shared feed, which is the only moderation lever the schema has.
+VISIBLE_TRIP = "t.deleted_at IS NULL AND u.status='active'"
+
+# Every statement built on this prefix takes the *viewer* id as its first bound parameter,
+# before any predicate parameters. `viewer_reaction` is the only viewer-dependent column and
+# is kept last in the select list so that ordering cannot drift as columns are added.
 TRIP_SELECT = """
 SELECT
-    t.id,t.user_id,t.spot_name,t.fishing_mode,t.latitude,t.longitude,
+    t.id,t.user_id,u.name AS author_name,t.spot_name,t.fishing_mode,t.latitude,t.longitude,
     t.participants_json,t.target_species_json,t.equipment,t.initial_bait,t.current_bait,
     t.water_temperature,t.air_temperature_c,t.wind_speed_kph,t.air_pressure_hpa,
     t.weather_summary,t.weather_description,t.weather_source,t.weather_observed_at,
@@ -28,8 +36,14 @@ SELECT
         WHERE p.trip_id=t.id AND p.user_id=t.user_id AND p.deleted_at IS NULL
           AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL
           AND p.byte_size IS NOT NULL
-        ORDER BY p.captured_at DESC,p.id DESC LIMIT 1) AS cover_photo_id
-FROM trips t
+        ORDER BY p.captured_at DESC,p.id DESC LIMIT 1) AS cover_photo_id,
+    (SELECT COUNT(*) FROM trip_reactions r JOIN users ru ON ru.id=r.user_id
+        WHERE r.trip_id=t.id AND ru.status='active') AS reaction_count,
+    (SELECT COUNT(*) FROM trip_comments cm JOIN users cu ON cu.id=cm.user_id
+        WHERE cm.trip_id=t.id AND cu.status='active') AS comment_count,
+    (SELECT r.reaction FROM trip_reactions r
+        WHERE r.trip_id=t.id AND r.user_id=?) AS viewer_reaction
+FROM trips t JOIN users u ON u.id=t.user_id
 """
 
 
@@ -38,6 +52,7 @@ def journal_trip(row: dict) -> dict:
     return {
         "id": row["id"],
         "user_id": row["user_id"],
+        "author": {"id": row["user_id"], "name": row["author_name"]},
         "spot_name": row["spot_name"],
         "fishing_mode": row["fishing_mode"],
         "latitude": row["latitude"],
@@ -66,6 +81,9 @@ def journal_trip(row: dict) -> dict:
         "bite_count": int(row.get("bite_count", 0) or 0),
         "photo_count": int(row.get("photo_count", 0) or 0),
         "cover_photo_id": row.get("cover_photo_id"),
+        "reaction_count": int(row.get("reaction_count", 0) or 0),
+        "comment_count": int(row.get("comment_count", 0) or 0),
+        "viewer_reaction": row.get("viewer_reaction"),
     }
 
 
@@ -340,7 +358,7 @@ class JournalRepository:
                     TRIP_SELECT
                     + " WHERE t.user_id=? AND t.deleted_at IS NULL "
                     "ORDER BY t.started_at DESC,t.id DESC LIMIT 1",
-                    (user_id,),
+                    (user_id, user_id),
                 ),
             ]
         )
@@ -353,11 +371,17 @@ class JournalRepository:
 
     async def list_trips(
         self,
-        user_id: str,
+        viewer_id: str,
+        author_id: str | None,
         limit: int,
         cursor: tuple[str, str] | None,
     ) -> list[dict]:
-        params: list[Any] = [user_id]
+        """Page the shared feed, or one member's trips when `author_id` is given."""
+        params: list[Any] = [viewer_id]
+        author_clause = ""
+        if author_id is not None:
+            author_clause = " AND t.user_id=?"
+            params.append(author_id)
         cursor_clause = ""
         if cursor:
             cursor_clause = " AND (t.started_at<? OR (t.started_at=? AND t.id<?))"
@@ -365,75 +389,108 @@ class JournalRepository:
         params.append(limit + 1)
         rows = await self.db.fetch_all(
             TRIP_SELECT
-            + " WHERE t.user_id=? AND t.deleted_at IS NULL"
+            + f" WHERE {VISIBLE_TRIP}"
+            + author_clause
             + cursor_clause
             + " ORDER BY t.started_at DESC,t.id DESC LIMIT ?",
             tuple(params),
         )
         return [journal_trip(row) for row in rows]
 
-    async def points(self, user_id: str) -> list[dict]:
+    async def points(self, viewer_id: str) -> list[dict]:
+        # The bound is deliberate and now spans every member rather than one. It is a hard
+        # cap, not a page: past 200 live trips the map shows only the most recent spots.
+        # Growing past that needs a reviewed bounding-box or cursor contract, not a bigger
+        # number, because the response is materialized in one Worker invocation.
         rows = await self.db.fetch_all(
-            "SELECT t.id,t.spot_name,t.latitude,t.longitude,t.started_at,"
+            "SELECT t.id,t.user_id,u.name AS author_name,t.spot_name,t.latitude,t.longitude,"
+            "t.started_at,"
             "(SELECT COUNT(*) FROM catches c WHERE c.trip_id=t.id AND c.user_id=t.user_id "
             " AND c.deleted_at IS NULL) AS catch_count "
-            "FROM trips t WHERE t.user_id=? AND t.deleted_at IS NULL "
+            "FROM trips t JOIN users u ON u.id=t.user_id "
+            f"WHERE {VISIBLE_TRIP} "
             "ORDER BY t.started_at DESC,t.id DESC LIMIT 200",
-            (user_id,),
+            (),
         )
         return [
             {
                 "id": row["id"],
+                "author": {"id": row["user_id"], "name": row["author_name"]},
                 "spot_name": row["spot_name"],
                 "latitude": row["latitude"],
                 "longitude": row["longitude"],
                 "started_at": row["started_at"],
                 "catch_count": int(row["catch_count"]),
+                "is_own": row["user_id"] == viewer_id,
             }
             for row in rows
         ]
 
     async def get_trip(self, trip_id: str, user_id: str) -> dict | None:
+        """Load a trip the caller owns. Every write path authorizes through this."""
         row = await self.db.fetch_one(
             TRIP_SELECT + " WHERE t.id=? AND t.user_id=? AND t.deleted_at IS NULL",
-            (trip_id, user_id),
+            (user_id, trip_id, user_id),
         )
         return journal_trip(row) if row else None
 
-    async def details(self, trip_id: str, user_id: str) -> dict | None:
+    async def trip_author(self, trip_id: str) -> str | None:
+        """Return a visible trip's owner so a write can answer 403 instead of 404."""
+        row = await self.db.fetch_one(
+            "SELECT t.user_id FROM trips t JOIN users u ON u.id=t.user_id "
+            f"WHERE t.id=? AND {VISIBLE_TRIP}",
+            (trip_id,),
+        )
+        return row["user_id"] if row else None
+
+    async def details(self, trip_id: str, viewer_id: str) -> dict | None:
+        """Load one trip for any active member.
+
+        The nested rows are scoped to the trip's *author* (`c.user_id=t.user_id`), not to
+        the caller. Scoping them to the caller was correct while a trip was only ever
+        readable by the member who wrote it; under public reads it would hand every
+        visitor an empty trip with no catches, events, or photos.
+        """
         results = await self.db.batch(
             [
                 (
-                    TRIP_SELECT + " WHERE t.id=? AND t.user_id=? AND t.deleted_at IS NULL",
-                    (trip_id, user_id),
+                    TRIP_SELECT + f" WHERE t.id=? AND {VISIBLE_TRIP}",
+                    (viewer_id, trip_id),
                 ),
                 (
                     "SELECT c.id,c.trip_id,c.species,c.weight_kg,c.length_cm,c.bait,c.equipment,"
                     "c.latitude,c.longitude,c.caught_at,c.version,c.updated_at "
                     "FROM catches c JOIN trips t ON t.id=c.trip_id "
-                    "WHERE c.trip_id=? AND c.user_id=? AND c.deleted_at IS NULL "
-                    "AND t.user_id=? AND t.deleted_at IS NULL "
+                    "WHERE c.trip_id=? AND c.user_id=t.user_id AND c.deleted_at IS NULL "
+                    "AND t.deleted_at IS NULL "
                     "ORDER BY c.caught_at DESC,c.id DESC",
-                    (trip_id, user_id, user_id),
+                    (trip_id,),
                 ),
                 (
                     "SELECT e.id,e.trip_id,e.event_type,e.latitude,e.longitude,e.payload_json,"
                     "e.occurred_at,e.version,e.updated_at "
                     "FROM trip_events e JOIN trips t ON t.id=e.trip_id "
-                    "WHERE e.trip_id=? AND e.user_id=? AND e.deleted_at IS NULL "
-                    "AND t.user_id=? AND t.deleted_at IS NULL "
+                    "WHERE e.trip_id=? AND e.user_id=t.user_id AND e.deleted_at IS NULL "
+                    "AND t.deleted_at IS NULL "
                     "ORDER BY e.occurred_at DESC,e.id DESC",
-                    (trip_id, user_id, user_id),
+                    (trip_id,),
                 ),
                 (
                     "SELECT p.id,p.trip_id,p.catch_id,p.content_type,p.byte_size,p.captured_at,"
                     "p.version,p.updated_at "
                     "FROM photos p JOIN trips t ON t.id=p.trip_id "
-                    "WHERE p.trip_id=? AND p.user_id=? AND p.deleted_at IS NULL "
+                    "WHERE p.trip_id=? AND p.user_id=t.user_id AND p.deleted_at IS NULL "
                     "AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL "
-                    "AND p.byte_size IS NOT NULL AND t.user_id=? AND t.deleted_at IS NULL "
+                    "AND p.byte_size IS NOT NULL AND t.deleted_at IS NULL "
                     "ORDER BY p.captured_at DESC,p.id DESC",
-                    (trip_id, user_id, user_id),
+                    (trip_id,),
+                ),
+                (
+                    "SELECT r.reaction,COUNT(*) AS value FROM trip_reactions r "
+                    "JOIN users ru ON ru.id=r.user_id "
+                    "WHERE r.trip_id=? AND ru.status='active' "
+                    "GROUP BY r.reaction ORDER BY value DESC,r.reaction ASC",
+                    (trip_id,),
                 ),
             ]
         )
@@ -459,6 +516,10 @@ class JournalRepository:
             "catches": catches,
             "events": events,
             "photos": [journal_photo(row) for row in results[3].rows],
+            "reaction_summary": [
+                {"reaction": row["reaction"], "count": int(row["value"])}
+                for row in results[4].rows
+            ],
         }
 
     async def create_trip(self, body: TripCreateRequest, user_id: str) -> tuple[str, dict | None]:
@@ -504,14 +565,24 @@ class JournalRepository:
                 ),
                 (
                     TRIP_SELECT + " WHERE t.id=? AND t.user_id=? AND t.deleted_at IS NULL",
-                    (trip_id, user_id),
+                    (user_id, trip_id, user_id),
+                ),
+                (
+                    "SELECT t.user_id FROM trips t JOIN users u ON u.id=t.user_id "
+                    f"WHERE t.id=? AND {VISIBLE_TRIP}",
+                    (trip_id,),
                 ),
             ]
         )
         current = journal_trip(results[1].rows[0]) if results[1].rows else None
         if results[0].rows_affected == 1:
             return "updated", current
-        return ("conflict", current) if current else ("not_found", None)
+        if current:
+            return "conflict", current
+        # The trip is readable by every member now, so "you do not own this" and "this does
+        # not exist" are different answers. Collapsing both into 404 would tell a member
+        # that a trip they can see on the feed is missing.
+        return ("forbidden", None) if results[2].rows else ("not_found", None)
 
     async def delete_trip(
         self,
@@ -552,10 +623,18 @@ class JournalRepository:
                     "AND p.byte_size IS NOT NULL)=?",
                     (trip_id, user_id, expected_version, expected_photo_count),
                 ),
+                (
+                    "SELECT t.user_id FROM trips t JOIN users u ON u.id=t.user_id "
+                    f"WHERE t.id=? AND {VISIBLE_TRIP}",
+                    (trip_id,),
+                ),
             ]
         )
         if not results[0].rows:
-            return "not_found", None, []
+            # `results[3]` still sees the trip when another member owns it. The delete
+            # statement above could not have matched, so nothing was removed either way.
+            outcome = "forbidden" if results[3].rows else "not_found"
+            return outcome, None, []
         summary = results[0].rows[0]
         # `rows_affected` counts cascaded rows as well as the trip itself: D1 reports
         # SQLite's total change count, so a trip with dependent photos/catches/events
@@ -679,3 +758,234 @@ class JournalRepository:
             return outcome, None
         outcome = "saved" if row["storage_key"] == storage_key else "existing"
         return outcome, journal_photo(row)
+
+
+REACTIONS = ("like", "fish", "fire", "wow")
+MAX_COMMENT_PAGE = 50
+REPLY_PREVIEW_COUNT = 3
+
+# A comment is identity-bearing public content, so it is visible on the same terms as a
+# trip: suspending a member withdraws their contributions from every shared surface.
+COMMENT_SELECT = """
+SELECT c.id,c.trip_id,c.parent_id,c.user_id,u.name AS author_name,c.body,
+    c.created_at,c.updated_at,
+    (SELECT COUNT(*) FROM trip_comments r JOIN users ru ON ru.id=r.user_id
+        WHERE r.parent_id=c.id AND ru.status='active') AS reply_count
+FROM trip_comments c JOIN users u ON u.id=c.user_id
+"""
+VISIBLE_COMMENT = "u.status='active'"
+
+
+def journal_comment(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "trip_id": row["trip_id"],
+        "parent_id": row["parent_id"],
+        "author": {"id": row["user_id"], "name": row["author_name"]},
+        "body": row["body"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+        "reply_count": int(row.get("reply_count", 0) or 0),
+    }
+
+
+class SocialRepository:
+    """Reactions and one-level comment threads on the shared journal."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    async def set_reaction(self, trip_id: str, user_id: str, reaction: str) -> str:
+        """Record the member's single reaction to a trip, replacing any earlier choice.
+
+        The primary key carries the whole identity of the row, so this is idempotent: an
+        ambiguous retry re-applies the same value instead of double-counting.
+        """
+        now = isoformat(utc_now())
+        result = await self.db.execute(
+            "INSERT INTO trip_reactions(trip_id,user_id,reaction,created_at,updated_at) "
+            "SELECT ?,?,?,?,? WHERE EXISTS ("
+            "  SELECT 1 FROM trips t JOIN users u ON u.id=t.user_id "
+            f"  WHERE t.id=? AND {VISIBLE_TRIP}) "
+            "ON CONFLICT(trip_id,user_id) DO UPDATE SET reaction=excluded.reaction,"
+            "updated_at=excluded.updated_at",
+            (trip_id, user_id, reaction, now, now, trip_id),
+        )
+        if result.rows_affected >= 1:
+            return "saved"
+        # Either the trip is not visible, or the upsert matched a row that already held
+        # this exact value. Only the second case leaves a row behind to find.
+        existing = await self.db.fetch_one(
+            "SELECT 1 FROM trip_reactions WHERE trip_id=? AND user_id=?", (trip_id, user_id)
+        )
+        return "saved" if existing else "not_found"
+
+    async def clear_reaction(self, trip_id: str, user_id: str) -> str:
+        result = await self.db.execute(
+            "DELETE FROM trip_reactions WHERE trip_id=? AND user_id=?", (trip_id, user_id)
+        )
+        if result.rows_affected >= 1:
+            return "cleared"
+        # Removing a reaction that is not there is a success: the requested end state
+        # holds. Only an unreachable trip is worth reporting, so that check runs second.
+        visible = await self.db.fetch_one(
+            "SELECT 1 FROM trips t JOIN users u ON u.id=t.user_id "
+            f"WHERE t.id=? AND {VISIBLE_TRIP}",
+            (trip_id,),
+        )
+        return "cleared" if visible else "not_found"
+
+    async def reaction_summary(self, trip_id: str, viewer_id: str) -> dict:
+        results = await self.db.batch(
+            [
+                (
+                    "SELECT r.reaction,COUNT(*) AS value FROM trip_reactions r "
+                    "JOIN users ru ON ru.id=r.user_id "
+                    "WHERE r.trip_id=? AND ru.status='active' "
+                    "GROUP BY r.reaction ORDER BY value DESC,r.reaction ASC",
+                    (trip_id,),
+                ),
+                (
+                    "SELECT reaction FROM trip_reactions WHERE trip_id=? AND user_id=?",
+                    (trip_id, viewer_id),
+                ),
+            ]
+        )
+        counts = [
+            {"reaction": row["reaction"], "count": int(row["value"])} for row in results[0].rows
+        ]
+        return {
+            "trip_id": trip_id,
+            "counts": counts,
+            "total": sum(item["count"] for item in counts),
+            "viewer_reaction": results[1].rows[0]["reaction"] if results[1].rows else None,
+        }
+
+    async def create_comment(
+        self,
+        *,
+        comment_id: str,
+        trip_id: str,
+        user_id: str,
+        parent_id: str | None,
+        body: str,
+    ) -> tuple[str, dict | None]:
+        """Write one comment, enforcing the visible trip and the one-level thread shape.
+
+        Both guards live in the INSERT's WHERE clause rather than in a preceding read, so
+        a parent cannot be deleted, or a trip retracted, between the check and the write.
+        """
+        now = isoformat(utc_now())
+        await self.db.execute(
+            "INSERT OR IGNORE INTO trip_comments(id,trip_id,user_id,parent_id,body,"
+            "created_at,updated_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS ("
+            "  SELECT 1 FROM trips t JOIN users u ON u.id=t.user_id "
+            f"  WHERE t.id=? AND {VISIBLE_TRIP}"
+            ") AND (? IS NULL OR EXISTS ("
+            "  SELECT 1 FROM trip_comments p WHERE p.id=? AND p.trip_id=? "
+            "  AND p.parent_id IS NULL"
+            "))",
+            (
+                comment_id, trip_id, user_id, parent_id, body, now, now,
+                trip_id, parent_id, parent_id, trip_id,
+            ),
+        )
+        stored = await self.comment_by_id(comment_id)
+        if stored is None:
+            visible_trip = await self.db.fetch_one(
+                "SELECT 1 FROM trips t JOIN users u ON u.id=t.user_id "
+                f"WHERE t.id=? AND {VISIBLE_TRIP}",
+                (trip_id,),
+            )
+            return ("invalid_parent" if visible_trip else "not_found"), None
+        # A client-generated UUID makes an identical retry safe after a lost response, and
+        # makes a reused UUID detectable rather than a silent overwrite of someone else's
+        # comment. Anything that does not match what was sent is a collision, not a retry.
+        if (
+            stored["author"]["id"] != user_id
+            or stored["trip_id"] != trip_id
+            or stored["parent_id"] != parent_id
+            or stored["body"] != body
+        ):
+            return "conflict", stored
+        return "created", stored
+
+    async def comment_by_id(self, comment_id: str) -> dict | None:
+        row = await self.db.fetch_one(
+            COMMENT_SELECT + f" WHERE c.id=? AND {VISIBLE_COMMENT}", (comment_id,)
+        )
+        return journal_comment(row) if row else None
+
+    async def comment_permissions(self, comment_id: str) -> dict | None:
+        """Return the identities that may remove a comment, without loading its content."""
+        return await self.db.fetch_one(
+            "SELECT c.user_id AS author_id,t.user_id AS trip_owner_id "
+            "FROM trip_comments c JOIN trips t ON t.id=c.trip_id WHERE c.id=?",
+            (comment_id,),
+        )
+
+    async def list_root_comments(
+        self, trip_id: str, limit: int, cursor: tuple[str, str] | None
+    ) -> list[dict]:
+        params: list[Any] = [trip_id]
+        cursor_clause = ""
+        if cursor:
+            cursor_clause = " AND (c.created_at<? OR (c.created_at=? AND c.id<?))"
+            params.extend((cursor[0], cursor[0], cursor[1]))
+        params.append(limit + 1)
+        rows = await self.db.fetch_all(
+            COMMENT_SELECT
+            + f" WHERE c.trip_id=? AND c.parent_id IS NULL AND {VISIBLE_COMMENT}"
+            + cursor_clause
+            + " ORDER BY c.created_at DESC,c.id DESC LIMIT ?",
+            tuple(params),
+        )
+        return [journal_comment(row) for row in rows]
+
+    async def reply_previews(self, root_ids: list[str]) -> dict[str, list[dict]]:
+        """Fetch the opening replies for a page of roots in one bounded query.
+
+        A query per root would multiply Worker subrequests by the page size. The window
+        function keeps it to a single statement whose row count is capped by the caller's
+        page limit times `REPLY_PREVIEW_COUNT`.
+        """
+        if not root_ids:
+            return {}
+        placeholders = ",".join("?" for _ in root_ids)
+        rows = await self.db.fetch_all(
+            "SELECT * FROM (SELECT c.id,c.trip_id,c.parent_id,c.user_id,"
+            "u.name AS author_name,c.body,c.created_at,c.updated_at,0 AS reply_count,"
+            "ROW_NUMBER() OVER (PARTITION BY c.parent_id ORDER BY c.created_at,c.id) "
+            "AS position FROM trip_comments c JOIN users u ON u.id=c.user_id "
+            f"WHERE c.parent_id IN ({placeholders}) AND {VISIBLE_COMMENT}) "
+            "WHERE position<=? ORDER BY parent_id,created_at,id",
+            (*root_ids, REPLY_PREVIEW_COUNT),
+        )
+        previews: dict[str, list[dict]] = {root_id: [] for root_id in root_ids}
+        for row in rows:
+            previews[row["parent_id"]].append(journal_comment(row))
+        return previews
+
+    async def list_replies(
+        self, comment_id: str, limit: int, cursor: tuple[str, str] | None
+    ) -> list[dict]:
+        params: list[Any] = [comment_id]
+        cursor_clause = ""
+        if cursor:
+            # Replies read oldest-first so a thread is read in the order it was written.
+            cursor_clause = " AND (c.created_at>? OR (c.created_at=? AND c.id>?))"
+            params.extend((cursor[0], cursor[0], cursor[1]))
+        params.append(limit + 1)
+        rows = await self.db.fetch_all(
+            COMMENT_SELECT
+            + f" WHERE c.parent_id=? AND {VISIBLE_COMMENT}"
+            + cursor_clause
+            + " ORDER BY c.created_at,c.id LIMIT ?",
+            tuple(params),
+        )
+        return [journal_comment(row) for row in rows]
+
+    async def delete_comment(self, comment_id: str) -> int:
+        """Remove a comment and, by cascade, the replies written underneath it."""
+        result = await self.db.execute("DELETE FROM trip_comments WHERE id=?", (comment_id,))
+        return result.rows_affected

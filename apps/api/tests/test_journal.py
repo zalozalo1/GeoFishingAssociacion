@@ -166,12 +166,15 @@ async def test_trip_crud_overview_cursor_points_and_ownership(context):
     assert [point["spot_name"] for point in points] == ["Newest", "Middle", "Oldest"]
     assert set(points[0]) == {
         "id",
+        "author",
         "spot_name",
         "latitude",
         "longitude",
         "started_at",
         "catch_count",
+        "is_own",
     }
+    assert points[0]["is_own"] is True
 
     overview = (await client.get("/api/v1/journal/overview", headers=headers)).json()
     assert overview["total_trips"] == 3
@@ -188,7 +191,9 @@ async def test_trip_crud_overview_cursor_points_and_ownership(context):
     assert updated.status_code == 200, updated.text
     assert updated.json()["spot_name"] == "Updated"
     assert updated.json()["version"] == 2
-    assert len(batch_spy.await_args.args[0]) == 2
+    # Update, read-back, and the authorship probe that separates 403 from 404 now that a
+    # trip is readable by members who do not own it. Still one bounded D1 batch.
+    assert len(batch_spy.await_args.args[0]) == 3
 
     stale = await client.put(
         f"/api/v1/trips/{trip_ids[0]}",
@@ -203,18 +208,45 @@ async def test_trip_crud_overview_cursor_points_and_ownership(context):
     assert detail.json()["trip"]["spot_name"] == "Updated"
     assert detail.json()["catches"] == detail.json()["events"] == detail.json()["photos"] == []
 
-    _, other_headers = await create_active_user(services)
-    assert (await client.get("/api/v1/trips", headers=other_headers)).json()["items"] == []
+    other_id, other_headers = await create_active_user(services)
+    # The journal is shared: another member reads the whole feed, including this trip.
+    shared_feed = await client.get("/api/v1/trips", headers=other_headers)
+    assert shared_feed.status_code == 200
+    assert {item["id"] for item in shared_feed.json()["items"]} == {str(t) for t in trip_ids}
+    assert shared_feed.json()["items"][0]["author"] == {"id": ADMIN_ID, "name": "Admin"}
+
+    # `author=me` narrows the same endpoint back to the caller, which is what the
+    # journal screen's "Mine" view requests. The other member has written nothing.
     assert (
-        await client.get(f"/api/v1/trips/{trip_ids[0]}", headers=other_headers)
-    ).status_code == 404
+        await client.get("/api/v1/trips?author=me", headers=other_headers)
+    ).json()["items"] == []
+    mine = await client.get("/api/v1/trips?author=me", headers=headers)
+    assert {item["id"] for item in mine.json()["items"]} == {str(t) for t in trip_ids}
+    assert (
+        await client.get(f"/api/v1/trips?author={ADMIN_ID}", headers=other_headers)
+    ).json()["items"][0]["author"]["id"] == ADMIN_ID
+    assert (
+        await client.get("/api/v1/trips?author=not-a-member", headers=other_headers)
+    ).status_code == 400
+
+    visible = await client.get(f"/api/v1/trips/{trip_ids[0]}", headers=other_headers)
+    assert visible.status_code == 200
+    assert visible.json()["trip"]["author"]["name"] == "Admin"
+
+    # Reading is public; writing is not. A trip the caller can see but does not own is
+    # forbidden rather than missing -- 404 would claim a visible trip does not exist.
     assert (
         await client.put(
             f"/api/v1/trips/{trip_ids[0]}",
             headers=other_headers,
             json=update_body(oldest, version=2, spot_name="Not mine"),
         )
-    ).status_code == 404
+    ).status_code == 403
+    assert (
+        await client.delete(
+            f"/api/v1/trips/{trip_ids[0]}?version=2&photo_count=0", headers=other_headers
+        )
+    ).status_code == 403
     assert (
         await client.post(
             "/api/v1/trips",
@@ -222,6 +254,21 @@ async def test_trip_crud_overview_cursor_points_and_ownership(context):
             json=trip_body(trip_ids[0], spot_name="Collision"),
         )
     ).status_code == 409
+
+    # Suspending an author withdraws their trips from every shared surface.
+    await services.users.transition_status(
+        ADMIN_ID, UserStatus.ACTIVE, UserStatus.SUSPENDED, isoformat(utc_now())
+    )
+    assert (await client.get("/api/v1/trips", headers=other_headers)).json()["items"] == []
+    assert (
+        await client.get(f"/api/v1/trips/{trip_ids[0]}", headers=other_headers)
+    ).status_code == 404
+    assert (await client.get("/api/v1/trips/points", headers=other_headers)).json()["items"] == []
+    await services.users.transition_status(
+        ADMIN_ID, UserStatus.SUSPENDED, UserStatus.ACTIVE, isoformat(utc_now())
+    )
+    assert len((await client.get("/api/v1/trips", headers=other_headers)).json()["items"]) == 3
+    assert other_id != ADMIN_ID
 
     stale_delete = await client.delete(
         f"/api/v1/trips/{trip_ids[0]}?version=1&photo_count=0", headers=headers
@@ -238,7 +285,8 @@ async def test_trip_crud_overview_cursor_points_and_ownership(context):
         "event_count": 0,
         "photo_count": 0,
     }
-    assert len(batch_spy.await_args.args[0]) == 3
+    # Summary, storage keys, delete, and the same authorship probe.
+    assert len(batch_spy.await_args.args[0]) == 4
     assert await services.db.fetch_one("SELECT 1 FROM trips WHERE id=?", (str(trip_ids[0]),)) is None
 
 
@@ -357,9 +405,17 @@ async def test_nested_detail_immutable_photo_and_cascade_cleanup(context):
     assert downloaded.headers["content-length"] == str(len(b"original-photo"))
     assert downloaded.headers["cache-control"] == "private, max-age=31536000, immutable"
 
+    # Trip photos follow the trip: any active member can read them, and the response
+    # stays privately cached because it is served per-viewer against a bearer token.
     _, other_headers = await create_active_user(services)
+    shared_photo = await client.get(
+        f"/api/v1/photos/{photo_id}/content", headers=other_headers
+    )
+    assert shared_photo.status_code == 200
+    assert shared_photo.content == b"original-photo"
+    assert shared_photo.headers["cache-control"] == "private, max-age=31536000, immutable"
     assert (
-        await client.get(f"/api/v1/photos/{photo_id}/content", headers=other_headers)
+        await client.get(f"/api/v1/photos/{uuid4()}/content", headers=other_headers)
     ).status_code == 404
 
     detail = await client.get(f"/api/v1/trips/{trip_id}", headers=headers)
