@@ -216,58 +216,51 @@ class RefreshTokenRepository:
         )
 
 
-class EmailVerificationRepository:
-    """One live email-ownership challenge per account."""
+class PendingRegistrationRepository:
+    """Registrations that have not yet proved their email address.
+
+    Rows here are not accounts: nothing else in the schema references them, and an
+    abandoned or expired attempt only ever blocks its own email address from starting a
+    second attempt, never from being registered.
+    """
 
     def __init__(self, db: Database) -> None:
         self.db = db
 
     async def upsert(self, values: dict[str, Any]) -> None:
-        # A resend replaces the previous challenge outright, so the attempt counter
-        # restarts and the superseded code stops being accepted.
+        # Registering again with the same address replaces the previous attempt outright:
+        # the newest name/password win, the attempt counter restarts, and the superseded
+        # code stops being accepted.
         await self.db.execute(
-            "INSERT INTO email_verifications(user_id,code_hash,attempts,expires_at,sent_at,"
-            "created_at) VALUES(?,?,0,?,?,?) "
-            "ON CONFLICT(user_id) DO UPDATE SET code_hash=excluded.code_hash,attempts=0,"
+            "INSERT INTO pending_registrations(email,name,password_hash,code_hash,attempts,"
+            "expires_at,sent_at,created_at) VALUES(?,?,?,?,0,?,?,?) "
+            "ON CONFLICT(email) DO UPDATE SET name=excluded.name,"
+            "password_hash=excluded.password_hash,code_hash=excluded.code_hash,attempts=0,"
             "expires_at=excluded.expires_at,sent_at=excluded.sent_at",
             tuple(
                 values[key]
-                for key in ("user_id", "code_hash", "expires_at", "sent_at", "created_at")
+                for key in (
+                    "email", "name", "password_hash", "code_hash", "expires_at", "sent_at",
+                    "created_at",
+                )
             ),
         )
 
-    async def get(self, user_id: str) -> dict | None:
+    async def get(self, email: str) -> dict | None:
         return await self.db.fetch_one(
-            "SELECT * FROM email_verifications WHERE user_id = ?", (user_id,)
+            "SELECT * FROM pending_registrations WHERE email = ?", (email.lower(),)
         )
 
-    async def record_failed_attempt(self, user_id: str) -> None:
+    async def record_failed_attempt(self, email: str) -> None:
         await self.db.execute(
-            "UPDATE email_verifications SET attempts = attempts + 1 WHERE user_id = ?",
-            (user_id,),
+            "UPDATE pending_registrations SET attempts = attempts + 1 WHERE email = ?",
+            (email.lower(),),
         )
 
-    async def delete(self, user_id: str) -> None:
-        await self.db.execute("DELETE FROM email_verifications WHERE user_id = ?", (user_id,))
-
-    async def consume(self, user_id: str, code_hash: str, now: str) -> bool:
-        """Verify the account and retire the challenge in one round trip.
-
-        The delete is guarded by the presented hash so two concurrent submissions of
-        the same code cannot both count as the winning attempt.
-        """
-        results = await self.db.batch([
-            (
-                "DELETE FROM email_verifications WHERE user_id = ? AND code_hash = ?",
-                (user_id, code_hash),
-            ),
-            (
-                "UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?), "
-                "updated_at = ? WHERE id = ? AND email_verified_at IS NULL",
-                (now, now, user_id),
-            ),
-        ])
-        return results[0].rows_affected == 1
+    async def delete(self, email: str) -> None:
+        await self.db.execute(
+            "DELETE FROM pending_registrations WHERE email = ?", (email.lower(),)
+        )
 
 
 class JournalRepository:

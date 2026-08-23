@@ -64,7 +64,13 @@ class UserResponse(APIModel):
 
 
 class RegistrationResponse(APIModel):
-    user: UserResponse
+    """No account exists yet, so there is no user to describe.
+
+    Registration only parks the submitted details until the address is proved; the
+    account is created by `verify-email`.
+    """
+
+    email: EmailStr
     email_verification_required: bool = True
     verification_email_sent: bool = False
     message: str = (
@@ -74,7 +80,14 @@ class RegistrationResponse(APIModel):
 
 
 class VerificationResponse(APIModel):
-    user: UserResponse
+    """Deliberately carries no user record.
+
+    A retried submission of a consumed code cannot be told apart from a guess once the
+    challenge is gone, so this response is returned for both. Echoing the account's id,
+    name, and role here would hand them to anyone who knows the address.
+    """
+
+    email: EmailStr
     message: str = (
         "Email confirmed. Your registration is awaiting administrator approval, "
         "and you will get an email as soon as it is approved."

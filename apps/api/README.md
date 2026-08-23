@@ -63,10 +63,11 @@ review it whenever the Worker runtime or a core dependency pin changes.
 
 Use Python 3.13.15, pinned by the repository for native/Worker package parity. The package metadata
 intentionally accepts only Python 3.13.x until the Worker runtime's native dependency set supports
-3.14. From `apps/api`:
+3.14. Configuration lives in one gitignored `.env` at the **repository root**, created from the
+`.env.example` beside it; `config.py` finds that file from any working directory. From `apps/api`:
 
 ```powershell
-Copy-Item .env.example .env
+Copy-Item ../../.env.example ../../.env
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[local]"
@@ -112,13 +113,21 @@ The script only promotes an existing local account; it never accepts or stores a
 Registration proves address ownership with a six-digit code before an administrator reviews
 anything, and approval is announced by email.
 
+**A registration is not an account.** `register` writes only to `pending_registrations`; the row in
+`users` is created by `verify-email`. Every account in `users` therefore has a confirmed address.
+That is what keeps an abandoned signup from occupying an email address forever: registering again
+with the same address replaces the parked attempt (newest name and password win, attempt counter
+resets) instead of colliding with a half-made account.
+
 Flow:
 
-1. `POST /api/v1/auth/register` creates the pending account, stores one challenge, and emails the
-   code. The response carries `verification_email_sent` so the app can offer "resend" instead of
-   claiming a mail was delivered that never left.
-2. `POST /api/v1/auth/verify-email` with `{email, code}` confirms the address. Re-submitting the
-   winning code stays successful so a lost response cannot strand the app on the code screen.
+1. `POST /api/v1/auth/register` parks the name, email, and password hash, stores one challenge, and
+   emails the code. It returns only the address plus `verification_email_sent`, so the app can offer
+   "resend" instead of claiming a mail was delivered that never left. There is no user to return.
+2. `POST /api/v1/auth/verify-email` with `{email, code}` creates the account with
+   `status='pending'` and `email_verified_at` set, then clears the parked registration.
+   Re-submitting the winning code stays successful so a lost response cannot strand the app on the
+   code screen.
 3. The member then waits on the "awaiting confirmation" screen.
 4. `POST /api/v1/admin/users/{id}/approve` activates the account and emails the member; `reject`
    emails them as well.
@@ -135,6 +144,13 @@ Hardening:
 - `verify-email` and `resend-verification` answer identically for an unknown address, a wrong
   code, an expired code, and a throttled resend, so neither endpoint becomes an
   account-existence oracle.
+- Neither response carries a user record. Once a challenge is consumed a retry cannot be told
+  apart from a guess, so returning the account's id, name, and role would hand them to anyone
+  who knows the address.
+- `login` recognises a parked registration's password and answers 403 "not confirmed" rather than
+  401, so the app can reopen the code screen. A wrong password against a parked registration is
+  indistinguishable from an address nobody has used. Exactly one Argon2 verification runs on every
+  path, whichever record supplied the hash.
 - Every send is best-effort: a mail outage is logged and never fails registration or turns a
   committed approval into an error the administrator would retry.
 
@@ -314,6 +330,10 @@ hardening paths. See `../../docs/architecture.md` for the evaluated trade-off.
    `email_verifications`, and backfills every pre-existing account as verified so accounts created
    before email verification existed are not locked out of login. Apply it **before** deploying the
    Worker; the login path reads that column and a Worker running ahead of the migration returns 500.
+   `0009` then creates `pending_registrations`, moves every remaining unverified `users` row into it
+   (name, email, and password hash survive; the carried-over challenge is stored already expired so
+   a fresh code must be requested), and drops `email_verifications`. Review that move against the
+   real data before approving it: it deletes those `users` rows.
    If a database predates the ledger, stop and perform an audited schema/data baseline; never mark
    files applied or replay them by guesswork.
 5. Register the first admin through the deployed API, then manually update that known user's

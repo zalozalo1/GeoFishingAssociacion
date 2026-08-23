@@ -239,27 +239,6 @@ export async function saveCachedUser(user: User, generation = getSessionGenerati
   });
 }
 
-export async function savePendingUser(user: User, generation = getSessionGeneration()): Promise<void> {
-  return secureStore.run(async () => {
-    assertSessionGeneration(generation);
-    const next: PersistedSessionV1 = { ...emptySession(), cached_user: user };
-    try {
-      await persistThenCommit(
-        () => writeStoredSession(next),
-        () => {
-          assertSessionGeneration(generation);
-          sessionCache = next;
-          notifyTokenListeners();
-          sessionIdentity.update(null);
-        },
-        writeLoggedOutTombstone,
-      );
-    } catch (error) {
-      await failClosedAfterAccountWrite(error, generation);
-    }
-  });
-}
-
 export function invalidateLocalSession(generation = getSessionGeneration()): LocalSessionInvalidation {
   assertSessionGeneration(generation);
   const refreshToken = sessionCache?.refresh_token ?? null;

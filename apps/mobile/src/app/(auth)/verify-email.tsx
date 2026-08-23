@@ -40,8 +40,8 @@ export default function VerifyEmailScreen() {
   const submit = useCallback(async (value: string) => {
     if (value.length !== CODE_LENGTH || !email) return;
     try {
-      await verifyEmail(email, value);
-      router.replace('/(auth)/pending');
+      const confirmed = await verifyEmail(email, value);
+      router.replace({ pathname: '/(auth)/pending', params: { email: confirmed } });
     } catch { /* Render the store error. */ }
   }, [email, verifyEmail]);
 

@@ -159,3 +159,54 @@ def test_email_verification_migration_backfills_pre_existing_accounts():
         assert connection.execute("SELECT COUNT(*) FROM email_verifications").fetchone() == (0,)
     finally:
         connection.close()
+
+
+def test_pending_registration_migration_rescues_unverified_accounts():
+    migrations = Path(__file__).parents[1] / "migrations"
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        for name in ("0001_initial.sql", "0008_email_verification.sql"):
+            connection.executescript((migrations / name).read_text(encoding="utf-8"))
+        connection.execute("PRAGMA foreign_keys = ON")
+        for user_id, email, verified in (
+            ("user-1", "confirmed@example.com", "2026-08-01T08:00:00.000Z"),
+            ("user-2", "abandoned@example.com", None),
+        ):
+            connection.execute(
+                "INSERT INTO users(id,name,email,password_hash,status,role,email_verified_at,"
+                "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    user_id, "Angler", email, f"hash-for-{user_id}", "pending", "user",
+                    verified, "2026-08-01T08:00:00.000Z", "2026-08-01T08:00:00.000Z",
+                ),
+            )
+
+        connection.executescript(
+            (migrations / "0009_pending_registrations.sql").read_text(encoding="utf-8")
+        )
+
+        # The unverified account leaves `users` and stops occupying its address.
+        assert [row[0] for row in connection.execute("SELECT email FROM users")] == [
+            "confirmed@example.com"
+        ]
+        rescued = connection.execute(
+            "SELECT * FROM pending_registrations WHERE email='abandoned@example.com'"
+        ).fetchone()
+        # Name and password survive so the person can finish with a fresh code.
+        assert rescued["name"] == "Angler"
+        assert rescued["password_hash"] == "hash-for-user-2"
+        # The carried-over challenge is unusable: expired, and '' matches no HMAC.
+        assert rescued["code_hash"] == ""
+        assert rescued["expires_at"] == "2026-08-01T08:00:00.000Z"
+        # The verified account is not moved.
+        assert connection.execute(
+            "SELECT COUNT(*) FROM pending_registrations WHERE email='confirmed@example.com'"
+        ).fetchone()[0] == 0
+        # The standalone challenge table is gone.
+        assert connection.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='email_verifications'"
+        ).fetchone()[0] == 0
+    finally:
+        connection.close()

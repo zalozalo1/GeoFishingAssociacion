@@ -45,6 +45,34 @@ async def verify_email(client: AsyncClient, services, email: str) -> dict:
     return response.json()
 
 
+async def register_member(
+    client: AsyncClient,
+    email: str,
+    name: str = "Angler",
+    password: str = "StrongPassword123!",
+) -> dict:
+    response = await client.post(
+        "/api/v1/auth/register", json={"name": name, "email": email, "password": password}
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def registered_user(
+    client: AsyncClient,
+    services,
+    email: str,
+    name: str = "Angler",
+    password: str = "StrongPassword123!",
+) -> dict:
+    """Complete both signup steps and return the account verification created."""
+    await register_member(client, email, name, password)
+    await verify_email(client, services, email)
+    user = await services.users.by_email(email)
+    assert user is not None, "verification did not create the account"
+    return user
+
+
 @pytest.fixture
 async def context(tmp_path: Path):
     settings = Settings(

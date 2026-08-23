@@ -49,13 +49,20 @@ def user_response(user: dict) -> UserResponse:
     return UserResponse.model_validate(fields)
 
 
-async def issue_verification_code(services: Any, user: dict) -> bool:
-    """Store a fresh challenge and mail it. Returns whether SMTP accepted the message."""
+async def issue_verification_code(
+    services: Any, email: str, name: str, password_hash: str
+) -> bool:
+    """Park the registration with a fresh challenge and mail the code.
+
+    Returns whether SMTP accepted the message.
+    """
     code = verification.generate_code()
     now = isoformat(utc_now())
-    await services.verifications.upsert({
-        "user_id": user["id"],
-        "code_hash": verification.fingerprint(services.settings, user["id"], code),
+    await services.registrations.upsert({
+        "email": email,
+        "name": name,
+        "password_hash": password_hash,
+        "code_hash": verification.fingerprint(services.settings, email, code),
         "expires_at": verification.expiry(services.settings),
         "sent_at": now,
         "created_at": now,
@@ -63,10 +70,7 @@ async def issue_verification_code(services: Any, user: dict) -> bool:
     return await send_best_effort(
         services.emails,
         verification_email(
-            user["email"],
-            user["name"],
-            code,
-            services.settings.email_verification_ttl_minutes,
+            email, name, code, services.settings.email_verification_ttl_minutes
         ),
     )
 
@@ -164,39 +168,26 @@ async def register(body: RegisterRequest, services: ServicesDep) -> Registration
     email = str(body.email).strip().lower()
     if await services.users.by_email(email):
         raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists")
-    now = isoformat(utc_now())
-    try:
-        user = await services.users.create({
-            "id": str(uuid4()),
-            "name": body.name,
-            "email": email,
-            "password_hash": services.security.hash_password(body.password),
-            "status": UserStatus.PENDING.value,
-            "role": UserRole.USER.value,
-            "created_at": now,
-            "updated_at": now,
-        })
-    except Exception:
-        if await services.users.by_email(email):
-            raise HTTPException(
-                status.HTTP_409_CONFLICT, "An account with this email already exists"
-            ) from None
-        raise
-    sent = await issue_verification_code(services, user)
-    return RegistrationResponse(user=user_response(user), verification_email_sent=sent)
+    # No account is created here. An abandoned attempt must never occupy the address,
+    # so the details wait in `pending_registrations` and a second attempt simply
+    # replaces the first with a fresh code.
+    sent = await issue_verification_code(
+        services, email, body.name, services.security.hash_password(body.password)
+    )
+    return RegistrationResponse(email=email, verification_email_sent=sent)
 
 
 @router.post("/verify-email", response_model=VerificationResponse)
 async def verify_email(body: VerifyEmailRequest, services: ServicesDep) -> VerificationResponse:
-    user = await services.users.by_email(str(body.email).strip().lower())
-    if not user:
+    email = str(body.email).strip().lower()
+    record = await services.registrations.get(email)
+    if record is None:
+        # The challenge is gone either because it was already consumed or because it
+        # never existed. Only an account proves the former.
+        if await services.users.by_email(email):
+            return VerificationResponse(email=email)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, INVALID_CODE_DETAIL)
-    if user["email_verified_at"] is not None:
-        # A retried submission of the winning code must stay successful, otherwise a
-        # lost response leaves the app stuck on the code screen.
-        return VerificationResponse(user=user_response(user))
-    record = await services.verifications.get(user["id"])
-    if record is None or verification.is_expired(record):
+    if verification.is_expired(record):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, INVALID_CODE_DETAIL)
     if int(record["attempts"]) >= services.settings.email_verification_max_attempts:
         raise HTTPException(
@@ -204,47 +195,78 @@ async def verify_email(body: VerifyEmailRequest, services: ServicesDep) -> Verif
             "Too many incorrect codes were entered. Request a new code.",
         )
     if not verification.matches(
-        services.settings, user["id"], body.code, str(record["code_hash"])
+        services.settings, email, body.code, str(record["code_hash"])
     ):
-        await services.verifications.record_failed_attempt(user["id"])
+        await services.registrations.record_failed_attempt(email)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, INVALID_CODE_DETAIL)
-    await services.verifications.consume(
-        user["id"], str(record["code_hash"]), isoformat(utc_now())
-    )
-    verified = await services.users.get(user["id"])
-    if verified is None or verified["email_verified_at"] is None:
-        raise HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            "Your email could not be confirmed right now. Please try again.",
-        )
-    return VerificationResponse(user=user_response(verified))
+
+    now = isoformat(utc_now())
+    try:
+        await services.users.create({
+            "id": str(uuid4()),
+            "name": record["name"],
+            "email": email,
+            "password_hash": record["password_hash"],
+            "status": UserStatus.PENDING.value,
+            "role": UserRole.USER.value,
+            # Accounts only ever reach `users` through this path, so the column is
+            # never NULL for a row created here.
+            "email_verified_at": now,
+            "created_at": now,
+            "updated_at": now,
+        })
+    except Exception:
+        # Two submissions of the same winning code race here; the unique email index
+        # lets exactly one create the account and the loser reports the same success.
+        if not await services.users.by_email(email):
+            raise
+    await services.registrations.delete(email)
+    return VerificationResponse(email=email)
 
 
 @router.post("/resend-verification", response_model=MessageResponse)
 async def resend_verification(
     body: ResendVerificationRequest, services: ServicesDep
 ) -> MessageResponse:
-    user = await services.users.by_email(str(body.email).strip().lower())
-    if user is not None and user["email_verified_at"] is None:
-        record = await services.verifications.get(user["id"])
-        # Silently skipping a throttled resend keeps the response identical for every
-        # address, so the throttle window cannot be used to probe for accounts.
-        if verification.resend_allowed(record, services.settings):
-            await issue_verification_code(services, user)
+    email = str(body.email).strip().lower()
+    record = await services.registrations.get(email)
+    # Silently skipping a throttled or absent registration keeps the response identical
+    # for every address, so this cannot be used to probe for accounts.
+    if record is not None and verification.resend_allowed(record, services.settings):
+        await issue_verification_code(
+            services, email, str(record["name"]), str(record["password_hash"])
+        )
     return MessageResponse(message=RESEND_MESSAGE)
 
 
 @router.post("/login", response_model=TokenPair)
 async def login(body: LoginRequest, services: ServicesDep) -> TokenPair:
-    user = await services.users.by_email(str(body.email).lower())
-    # Always run a hash verification to reduce account enumeration timing differences.
-    hash_value = user["password_hash"] if user else services.security.dummy_password_hash
+    email = str(body.email).strip().lower()
+    user = await services.users.by_email(email)
+    # Someone who registered but never entered their code has no account yet, so the
+    # honest answer would be "invalid email or password". Recognising their password
+    # against the parked registration instead lets the app reopen the code screen.
+    pending = None if user else await services.registrations.get(email)
+    # Exactly one hash verification on every path, whichever record supplied the hash,
+    # so an unknown address costs the same as a known one.
+    if user:
+        hash_value = user["password_hash"]
+    elif pending:
+        hash_value = str(pending["password_hash"])
+    else:
+        hash_value = services.security.dummy_password_hash
     valid = services.security.verify_password(hash_value, body.password)
+    if pending and valid:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Your email address is not confirmed yet. Enter the code we emailed you.",
+        )
     if not user or not valid:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email or password")
     if user["email_verified_at"] is None:
-        # Checked before status so the app can send the user back to the code screen
-        # instead of showing a generic "awaiting approval" wall they cannot clear.
+        # Unreachable by construction: verify-email is the only path that inserts into
+        # `users`, and migration 0009 moved every older unverified row out. Kept as a
+        # fail-closed backstop rather than trusting that to stay true.
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             "Your email address is not confirmed yet. Enter the code we emailed you.",

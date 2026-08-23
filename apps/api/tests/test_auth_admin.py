@@ -2,7 +2,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from conftest import login, verify_email
+from conftest import login, register_member, registered_user, verify_email
 
 from geofishing_api.config import Settings
 from geofishing_api.security import SecurityService, TokenError
@@ -11,21 +11,21 @@ from geofishing_api.time import isoformat, utc_now
 
 async def test_pending_registration_requires_admin_approval(context):
     client, services = context
-    register = await client.post("/api/v1/auth/register", json={
-        "name": "Angler", "email": "angler@example.com", "password": "StrongPassword123!",
-    })
-    assert register.status_code == 201
-    assert register.json()["user"]["status"] == "pending"
-    assert register.json()["user"]["email_verified"] is False
+    body = await register_member(client, "angler@example.com")
+    assert body["email"] == "angler@example.com"
+    # Registration must not have created anything in `users` yet.
+    assert await services.users.by_email("angler@example.com") is None
+
     unverified = await client.post("/api/v1/auth/login", json={
         "email": "angler@example.com", "password": "StrongPassword123!",
     })
     assert unverified.status_code == 403
     assert "not confirmed" in unverified.json()["detail"]
 
-    verified = await verify_email(client, services, "angler@example.com")
-    assert verified["user"]["email_verified"] is True
-    assert verified["user"]["status"] == "pending"
+    await verify_email(client, services, "angler@example.com")
+    user = await services.users.by_email("angler@example.com")
+    assert user is not None and user["email_verified_at"] is not None
+    assert user["status"] == "pending"
     denied = await client.post("/api/v1/auth/login", json={
         "email": "angler@example.com", "password": "StrongPassword123!",
     })
@@ -33,9 +33,8 @@ async def test_pending_registration_requires_admin_approval(context):
     assert denied.json()["detail"] == "Account is pending"
 
     admin = await login(client, "admin@example.com", "AdminPassword123!")
-    user_id = register.json()["user"]["id"]
     approved = await client.post(
-        f"/api/v1/admin/users/{user_id}/approve",
+        f"/api/v1/admin/users/{user['id']}/approve",
         headers={"Authorization": f"Bearer {admin['access_token']}"},
     )
     assert approved.status_code == 200
@@ -46,25 +45,20 @@ async def test_pending_registration_requires_admin_approval(context):
 
 
 async def test_registration_trims_name_and_rejects_blank(context):
-    client, _ = context
+    client, services = context
     blank = await client.post("/api/v1/auth/register", json={
         "name": "   ", "email": "blank@example.com", "password": "StrongPassword123!",
     })
     assert blank.status_code == 422
-    trimmed = await client.post("/api/v1/auth/register", json={
-        "name": "  River Angler  ", "email": "trimmed@example.com",
-        "password": "StrongPassword123!",
-    })
-    assert trimmed.status_code == 201
-    assert trimmed.json()["user"]["name"] == "River Angler"
+    user = await registered_user(
+        client, services, "trimmed@example.com", name="  River Angler  "
+    )
+    assert user["name"] == "River Angler"
 
 
 async def test_admin_state_machine_and_server_authorization(context):
-    client, _ = context
-    registered = await client.post("/api/v1/auth/register", json={
-        "name": "New", "email": "new@example.com", "password": "StrongPassword123!",
-    })
-    user_id = registered.json()["user"]["id"]
+    client, services = context
+    user_id = (await registered_user(client, services, "new@example.com", name="New"))["id"]
     admin = await login(client, "admin@example.com", "AdminPassword123!")
     headers = {"Authorization": f"Bearer {admin['access_token']}"}
     invalid = await client.post(f"/api/v1/admin/users/{user_id}/suspend", headers=headers)
@@ -197,11 +191,9 @@ async def test_logout_with_old_token_revokes_current_successor(context):
 
 async def test_suspension_revokes_tokens_and_access(context):
     client, services = context
-    registered = await client.post("/api/v1/auth/register", json={
-        "name": "Active Angler", "email": "active@example.com", "password": "StrongPassword123!",
-    })
-    user_id = registered.json()["user"]["id"]
-    await verify_email(client, services, "active@example.com")
+    user_id = (
+        await registered_user(client, services, "active@example.com", name="Active Angler")
+    )["id"]
     admin = await login(client, "admin@example.com", "AdminPassword123!")
     admin_headers = {"Authorization": f"Bearer {admin['access_token']}"}
     await client.post(f"/api/v1/admin/users/{user_id}/approve", headers=admin_headers)

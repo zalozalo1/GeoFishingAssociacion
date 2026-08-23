@@ -1,5 +1,5 @@
 import pytest
-from conftest import login, verify_email
+from conftest import login, register_member, registered_user, verify_email
 
 from geofishing_api import verification
 from geofishing_api.config import Settings
@@ -20,18 +20,18 @@ REGISTRATION = {
 
 
 async def register(client) -> dict:
-    response = await client.post("/api/v1/auth/register", json=REGISTRATION)
-    assert response.status_code == 201, response.text
-    return response.json()
+    return await register_member(client, REGISTRATION["email"], REGISTRATION["name"])
 
 
 async def test_registration_emails_a_code_and_reports_delivery(context):
     client, services = context
     body = await register(client)
 
+    assert body["email"] == "angler@example.com"
     assert body["email_verification_required"] is True
     assert body["verification_email_sent"] is True
-    assert body["user"]["email_verified"] is False
+    # The account must not exist until the address is proved.
+    assert await services.users.by_email("angler@example.com") is None
 
     message = services.emails.sent_to("angler@example.com")[-1]
     code = services.emails.verification_code("angler@example.com")
@@ -39,14 +39,16 @@ async def test_registration_emails_a_code_and_reports_delivery(context):
     assert code in message.text
     assert message.html is not None and code in message.html
 
-    record = await services.verifications.get(body["user"]["id"])
+    record = await services.registrations.get("angler@example.com")
     # Only the fingerprint is stored: the plaintext code exists solely in the email.
     assert code not in str(record["code_hash"])
+    # Nor is the password kept in the clear while the registration waits.
+    assert REGISTRATION["password"] not in str(record["password_hash"])
 
 
 async def test_wrong_code_is_rejected_then_the_right_one_succeeds(context):
     client, services = context
-    body = await register(client)
+    await register(client)
     code = services.emails.verification_code("angler@example.com")
     wrong = "000000" if code != "000000" else "111111"
 
@@ -54,12 +56,13 @@ async def test_wrong_code_is_rejected_then_the_right_one_succeeds(context):
         "/api/v1/auth/verify-email", json={"email": "angler@example.com", "code": wrong}
     )
     assert rejected.status_code == 400
-    record = await services.verifications.get(body["user"]["id"])
+    record = await services.registrations.get("angler@example.com")
     assert int(record["attempts"]) == 1
 
-    verified = await verify_email(client, services, "angler@example.com")
-    assert verified["user"]["email_verified"] is True
-    assert await services.verifications.get(body["user"]["id"]) is None
+    await verify_email(client, services, "angler@example.com")
+    user = await services.users.by_email("angler@example.com")
+    assert user is not None and user["email_verified_at"] is not None
+    assert await services.registrations.get("angler@example.com") is None
 
 
 async def test_code_is_accepted_with_the_spacing_people_paste(context):
@@ -84,12 +87,15 @@ async def test_verification_is_idempotent_after_a_lost_response(context):
     second = await client.post("/api/v1/auth/verify-email", json=payload)
     assert first.status_code == 200
     assert second.status_code == 200
-    assert second.json()["user"]["email_verified"] is True
+    assert second.json() == first.json()
+    # Exactly one account, despite two submissions of the winning code.
+    _, total = await services.users.list(None, "angler@example.com", 10, 0)
+    assert total == 1
 
 
 async def test_attempt_limit_locks_the_code_until_a_resend(context):
     client, services = context
-    body = await register(client)
+    await register(client)
     limit = services.settings.email_verification_max_attempts
 
     for _ in range(limit):
@@ -110,20 +116,19 @@ async def test_attempt_limit_locks_the_code_until_a_resend(context):
         "/api/v1/auth/resend-verification", json={"email": "angler@example.com"}
     )
     assert resend.status_code == 200
-    record = await services.verifications.get(body["user"]["id"])
+    record = await services.registrations.get("angler@example.com")
     assert int(record["attempts"]) == 0
-    assert (await verify_email(client, services, "angler@example.com"))["user"][
-        "email_verified"
-    ] is True
+    await verify_email(client, services, "angler@example.com")
+    assert await services.users.by_email("angler@example.com") is not None
 
 
 async def test_expired_code_is_rejected(context):
     client, services = context
-    body = await register(client)
+    await register(client)
     code = services.emails.verification_code("angler@example.com")
     await services.db.execute(
-        "UPDATE email_verifications SET expires_at = ? WHERE user_id = ?",
-        ("2020-01-01T00:00:00.000Z", body["user"]["id"]),
+        "UPDATE pending_registrations SET expires_at = ? WHERE email = ?",
+        ("2020-01-01T00:00:00.000Z", "angler@example.com"),
     )
 
     expired = await client.post(
@@ -201,25 +206,21 @@ async def test_unknown_address_and_wrong_code_share_one_response(context):
 
 async def test_approval_emails_the_member_and_rejection_says_so(context):
     client, services = context
-    body = await register(client)
-    await verify_email(client, services, "angler@example.com")
+    user = await registered_user(client, services, "angler@example.com")
     admin = await login(client, "admin@example.com", "AdminPassword123!")
     headers = {"Authorization": f"Bearer {admin['access_token']}"}
 
     approved = await client.post(
-        f"/api/v1/admin/users/{body['user']['id']}/approve", headers=headers
+        f"/api/v1/admin/users/{user['id']}/approve", headers=headers
     )
     assert approved.status_code == 200
     message = services.emails.sent_to("angler@example.com")[-1]
     assert message.subject == "Your GeoFishing account is approved"
     assert "approved" in message.text
 
-    second = await client.post("/api/v1/auth/register", json={
-        "name": "Other", "email": "other@example.com", "password": "StrongPassword123!",
-    })
-    await verify_email(client, services, "other@example.com")
+    other = await registered_user(client, services, "other@example.com", name="Other")
     rejected = await client.post(
-        f"/api/v1/admin/users/{second.json()['user']['id']}/reject", headers=headers
+        f"/api/v1/admin/users/{other['id']}/reject", headers=headers
     )
     assert rejected.status_code == 200
     assert "not approved" in services.emails.sent_to("other@example.com")[-1].subject
@@ -235,19 +236,18 @@ async def test_a_failing_mail_server_does_not_fail_the_request(context, monkeypa
     response = await client.post("/api/v1/auth/register", json=REGISTRATION)
 
     assert response.status_code == 201
-    # The account and its challenge exist, so the app can offer "resend" instead of
-    # stranding a half-created registration.
+    # The parked registration exists, so the app can offer "resend" instead of
+    # stranding a half-finished signup.
     assert response.json()["verification_email_sent"] is False
-    assert await services.verifications.get(response.json()["user"]["id"]) is not None
+    assert await services.registrations.get("angler@example.com") is not None
 
 
 async def test_suspended_and_rejected_accounts_still_report_status_after_verifying(context):
     client, services = context
-    body = await register(client)
-    await verify_email(client, services, "angler@example.com")
+    user = await registered_user(client, services, "angler@example.com")
     admin = await login(client, "admin@example.com", "AdminPassword123!")
     headers = {"Authorization": f"Bearer {admin['access_token']}"}
-    await client.post(f"/api/v1/admin/users/{body['user']['id']}/reject", headers=headers)
+    await client.post(f"/api/v1/admin/users/{user['id']}/reject", headers=headers)
 
     denied = await client.post("/api/v1/auth/login", json={
         "email": "angler@example.com", "password": "StrongPassword123!",

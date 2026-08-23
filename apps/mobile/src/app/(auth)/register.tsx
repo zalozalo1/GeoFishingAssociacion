@@ -14,10 +14,10 @@ export default function RegisterScreen() {
   const submit = async () => {
     if (!valid) return;
     try {
-      const { user, verificationEmailSent } = await register(name, email, password);
+      const { email: address, verificationEmailSent } = await register(name, email, password);
       router.replace({
         pathname: '/(auth)/verify-email',
-        params: { email: user.email, emailSent: String(verificationEmailSent) },
+        params: { email: address, emailSent: String(verificationEmailSent) },
       });
     } catch { /* Render store error. */ }
   };

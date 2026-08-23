@@ -8,7 +8,6 @@ import {
   assertSessionGeneration,
   getSessionGeneration,
   getTokenSnapshot,
-  savePendingUser,
   saveSession,
 } from './token-storage';
 import { ApiError } from './api-error';
@@ -192,12 +191,12 @@ interface AuthResponse {
 }
 
 interface RegistrationResponse {
-  user: ApiUser;
+  email: string;
   verification_email_sent?: boolean;
 }
 
 export interface RegistrationResult {
-  user: User;
+  email: string;
   verificationEmailSent: boolean;
 }
 
@@ -207,27 +206,29 @@ const mapUser = (user: ApiUser): User => ({
   emailVerified: user.email_verified ?? false,
 });
 
+// Registration creates no account, so there is nothing to cache: the address waits
+// server-side until the code proves it.
 export async function register(input: { name: string; email: string; password: string },
   generation: number): Promise<RegistrationResult> {
-  const data = await publicApiFetch<RegistrationResponse & ApiUser>('/api/v1/auth/register', {
+  const data = await publicApiFetch<RegistrationResponse>('/api/v1/auth/register', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   }, generation);
-  const user = mapUser(data.user ?? data);
-  await savePendingUser(user, generation);
   assertSessionGeneration(generation);
-  return { user, verificationEmailSent: data.verification_email_sent ?? false };
+  return {
+    email: data.email ?? input.email,
+    verificationEmailSent: data.verification_email_sent ?? false,
+  };
 }
 
-export async function verifyEmail(email: string, code: string, generation: number): Promise<User> {
-  const data = await publicApiFetch<{ user: ApiUser }>('/api/v1/auth/verify-email', {
+export async function verifyEmail(email: string, code: string, generation: number): Promise<string> {
+  const data = await publicApiFetch<{ email?: string }>('/api/v1/auth/verify-email', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, code }),
   }, generation);
-  const user = mapUser(data.user);
-  // The account still has no tokens: verification only proves the address.
-  await savePendingUser(user, generation);
   assertSessionGeneration(generation);
-  return user;
+  // The account now exists but is unapproved and has no tokens, so there is still no
+  // session to store. It is reachable by signing in once an administrator approves it.
+  return data.email ?? email;
 }
 
 export async function resendVerification(email: string, generation: number): Promise<string> {

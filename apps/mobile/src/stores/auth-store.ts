@@ -24,7 +24,7 @@ interface AuthState {
   retryVerification: () => Promise<void>;
   login: (email: string, password: string) => Promise<User>;
   register: (name: string, email: string, password: string) => Promise<api.RegistrationResult>;
-  verifyEmail: (email: string, code: string) => Promise<User>;
+  verifyEmail: (email: string, code: string) => Promise<string>;
   resendVerification: (email: string) => Promise<string>;
   refreshProfile: () => Promise<void>;
   logout: () => Promise<void>;
@@ -164,7 +164,8 @@ export const useAuthStore = create<AuthState>((set) => ({
         generation,
       );
       assertSessionGeneration(generation);
-      set({ user: result.user, busy: false, verificationError: null });
+      // No account exists yet, so there is deliberately no user to hold here.
+      set({ user: null, busy: false, verificationError: null });
       return result;
     } catch (error) {
       if (isSessionCancelled(error)) throw error;
@@ -177,10 +178,12 @@ export const useAuthStore = create<AuthState>((set) => ({
     const generation = getSessionGeneration();
     set({ busy: true, error: null });
     try {
-      const user = await api.verifyEmail(email.trim().toLowerCase(), code, generation);
+      const confirmed = await api.verifyEmail(email.trim().toLowerCase(), code, generation);
       assertSessionGeneration(generation);
-      set({ user, busy: false, verificationError: null });
-      return user;
+      // The account is created but unapproved and holds no tokens, so there is still
+      // no session: it becomes reachable by signing in after an administrator approves.
+      set({ user: null, busy: false, verificationError: null });
+      return confirmed;
     } catch (error) {
       if (isSessionCancelled(error)) throw error;
       const message = error instanceof Error ? error.message : 'Unable to confirm this code';

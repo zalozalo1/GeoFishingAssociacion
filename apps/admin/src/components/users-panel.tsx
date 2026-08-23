@@ -232,14 +232,7 @@ export function UsersPanel({ pendingOnly = false }: { pendingOnly?: boolean }) {
                         </span>
                         <div>
                           <strong>{user.name}</strong>
-                          <small>
-                            {user.email}
-                            {user.email_verified === false ? (
-                              <span className="email-flag" title="This person has not entered the code we emailed them">
-                                unconfirmed email
-                              </span>
-                            ) : null}
-                          </small>
+                          <small>{user.email}</small>
                         </div>
                       </div>
                     </td>

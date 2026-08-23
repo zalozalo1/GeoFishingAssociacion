@@ -5,6 +5,9 @@ the application secret rather than being a bare digest: a leaked database row ca
 be reversed with a table of a million hashes. Argon2 is deliberately not used here --
 the guessing budget is bounded by `email_verification_max_attempts`, and the Worker's
 password Durable Object is the only place with room for that much CPU.
+
+The fingerprint is bound to the email address rather than a user id, because no
+account exists until the address is proved.
 """
 
 import hashlib
@@ -22,16 +25,16 @@ def generate_code() -> str:
     return f"{secrets.randbelow(10**CODE_DIGITS):0{CODE_DIGITS}d}"
 
 
-def fingerprint(settings: Settings, user_id: str, code: str) -> str:
+def fingerprint(settings: Settings, email: str, code: str) -> str:
     return hmac.new(
         settings.jwt_secret.encode(),
-        f"email-verification:{user_id}:{code}".encode(),
+        f"email-verification:{email.lower()}:{code}".encode(),
         hashlib.sha256,
     ).hexdigest()
 
 
-def matches(settings: Settings, user_id: str, code: str, stored_hash: str) -> bool:
-    return hmac.compare_digest(fingerprint(settings, user_id, code), stored_hash)
+def matches(settings: Settings, email: str, code: str, stored_hash: str) -> bool:
+    return hmac.compare_digest(fingerprint(settings, email, code), stored_hash)
 
 
 def expiry(settings: Settings) -> str:

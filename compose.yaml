@@ -10,7 +10,13 @@ services:
     environment:
       APP_ENV: development
       APP_DATABASE_PATH: /data/geofishing.db
-      APP_PHOTO_BACKEND: ${APP_PHOTO_BACKEND:-local}
+      # Pinned, not inherited from the repository-root .env, for the same reason as
+      # the two container paths around it: this selects a storage layout, and the dev
+      # container owns the api_data volume. The root .env's APP_PHOTO_BACKEND=r2 is a
+      # choice for the local uvicorn run; inheriting it here fails startup whenever the
+      # APP_R2_* credentials are not filled in. Change this to r2 (and supply the four
+      # APP_R2_* values below) to exercise R2 from the container instead.
+      APP_PHOTO_BACKEND: local
       APP_LOCAL_PHOTO_PATH: /data/photos
       APP_JWT_SECRET: ${APP_JWT_SECRET:-development-only-secret-change-me-32-chars}
       APP_JWT_ISSUER: geofishing-api

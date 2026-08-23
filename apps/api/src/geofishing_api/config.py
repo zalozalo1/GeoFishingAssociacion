@@ -6,9 +6,27 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _repository_env_file() -> Path | str:
+    """Locate the single repository-root .env, whatever directory the API is run from.
+
+    Local development keeps one configuration file at the repository root, so a
+    working-directory-relative lookup would find it only when uvicorn happens to be
+    launched there. The `apps` check keeps an unrelated `.env` in some parent of an
+    installed package from being picked up; Docker and the Worker pass real
+    environment variables and never reach a file at all.
+    """
+    for directory in Path(__file__).resolve().parents:
+        if (directory / "apps").is_dir() and (directory / ".env").is_file():
+            return directory / ".env"
+    return ".env"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env", env_prefix="APP_", extra="ignore", case_sensitive=False
+        env_file=_repository_env_file(),
+        env_prefix="APP_",
+        extra="ignore",
+        case_sensitive=False,
     )
 
     env: Literal["development", "test", "production"] = "development"

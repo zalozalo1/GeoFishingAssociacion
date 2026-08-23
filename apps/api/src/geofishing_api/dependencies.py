@@ -10,8 +10,8 @@ from geofishing_api.db.base import Database
 from geofishing_api.emails import EmailSender, build_email_sender
 from geofishing_api.enums import UserRole, UserStatus
 from geofishing_api.repositories import (
-    EmailVerificationRepository,
     JournalRepository,
+    PendingRegistrationRepository,
     RefreshTokenRepository,
     UserRepository,
 )
@@ -30,7 +30,7 @@ class Services:
     emails: EmailSender
     users: UserRepository
     refresh_tokens: RefreshTokenRepository
-    verifications: EmailVerificationRepository
+    registrations: PendingRegistrationRepository
     journal: JournalRepository
 
 
@@ -48,7 +48,7 @@ def build_services(
         emails=emails if emails is not None else build_email_sender(settings),
         users=UserRepository(db),
         refresh_tokens=RefreshTokenRepository(db),
-        verifications=EmailVerificationRepository(db),
+        registrations=PendingRegistrationRepository(db),
         journal=JournalRepository(db),
     )
 

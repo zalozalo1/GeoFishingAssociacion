@@ -39,21 +39,25 @@ Install JavaScript dependencies from the repository root:
 npm install
 ```
 
-Prepare and start the API in a second terminal:
+Create the single local configuration file at the repository root, then start the API in a
+second terminal:
 
 ```powershell
-Set-Location apps/api
 Copy-Item .env.example .env
+Set-Location apps/api
 uv sync --extra local
 uv run uvicorn geofishing_api.main:app --reload
 ```
+
+One repository-root `.env` supplies both the API's `APP_*` settings and Docker Compose. The API
+locates it from any working directory, so it does not matter where uvicorn is launched from.
 
 The API creates its local SQLite database and applies local migrations at startup. Follow
 the API README's explicit first-administrator step before using the dashboard.
 
 Registration now confirms the email address with a six-digit code before an administrator
 reviews it, and approval is announced by email. Set `APP_SMTP_*` and `APP_EMAIL_FROM_ADDRESS`
-in `apps/api/.env` to send real mail; while `APP_SMTP_HOST` is empty the API logs each rendered
+in the root `.env` to send real mail; while `APP_SMTP_HOST` is empty the API logs each rendered
 message instead, so the code appears in the API console and local registration still works.
 Cloudflare Workers cannot open outbound port 25 -- use 587 with STARTTLS or 465 with implicit
 TLS. See the API README's "Email verification and transactional mail" section.
