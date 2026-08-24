@@ -29,6 +29,7 @@ services:
       # A trip video is uploaded and served whole, so this is also the peak memory one
       # media request costs. The mobile app caps recording at 60 seconds to stay inside it.
       APP_MAX_VIDEO_BYTES: ${APP_MAX_VIDEO_BYTES:-26214400}
+      APP_MAX_PROFILE_IMAGE_BYTES: ${APP_MAX_PROFILE_IMAGE_BYTES:-2097152}
       APP_R2_ENDPOINT_URL: ${APP_R2_ENDPOINT_URL:-}
       APP_R2_ACCESS_KEY_ID: ${APP_R2_ACCESS_KEY_ID:-}
       APP_R2_SECRET_ACCESS_KEY: ${APP_R2_SECRET_ACCESS_KEY:-}

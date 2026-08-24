@@ -2,6 +2,7 @@ import type { Author, FeedScope, FinishedTripInput, Reaction, Trip, TripFeedItem
 import { mediaKindOf } from '@/types/models';
 
 import { ApiError } from './api-error';
+import { mapProfileImageDto } from './profile-contract';
 
 /** Mirrors the server's write limits so a bad form is caught before the round trip. */
 export const MAX_BAITS = 8;
@@ -11,6 +12,8 @@ export const MAX_PARTICIPANT_MEMBERS = 10;
 export interface AuthorDto {
   id: string;
   name: string;
+  avatar_media_id?: string | null;
+  avatar_version?: string | null;
 }
 
 export interface TripDto {
@@ -203,7 +206,7 @@ export function serializeTripInput(input: FinishedTripInput): TripWriteDto {
 }
 
 export function mapAuthorDto(dto: AuthorDto): Author {
-  return { id: dto.id, name: dto.name };
+  return { id: dto.id, name: dto.name, avatar: mapProfileImageDto(dto.avatar_media_id, dto.avatar_version) };
 }
 
 export function mapTripDto(dto: TripDto): Trip {

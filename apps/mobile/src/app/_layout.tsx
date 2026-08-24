@@ -8,6 +8,7 @@ import { Button } from '@/components/ui';
 import { colors, radii, spacing, type } from '@/constants/theme';
 import { ServerStateProvider } from '@/services/query-client';
 import { useAuthStore } from '@/stores/auth-store';
+import { usePreferencesStore } from '@/stores/preferences-store';
 
 export default function RootLayout() {
   return <ServerStateProvider><RootNavigator /></ServerStateProvider>;
@@ -21,7 +22,11 @@ function RootNavigator() {
   const ready = useAuthStore((state) => state.ready);
   const busy = useAuthStore((state) => state.busy);
   const verificationError = useAuthStore((state) => state.verificationError);
+  const hydratePreferences = usePreferencesStore((state) => state.hydrate);
   useEffect(() => { void bootstrap(); }, [bootstrap]);
+  // Device preferences are not part of the session, so they load alongside it rather than
+  // after it: they decide what the first screen renders, signed in or not.
+  useEffect(() => { void hydratePreferences(); }, [hydratePreferences]);
 
   if (!ready) return <View style={styles.gate}><ActivityIndicator size="large" color={colors.primary} /></View>;
   if (verificationError) return <SafeAreaView style={styles.gate}>
@@ -53,6 +58,9 @@ function RootNavigator() {
         <Stack.Screen name="trip/log" options={{ title: 'New fishing trip', presentation: 'modal' }} />
         <Stack.Screen name="trip/edit" options={{ title: 'Edit fishing trip', presentation: 'modal' }} />
         <Stack.Screen name="trip/[id]" options={{ title: 'Trip' }} />
+        <Stack.Screen name="settings/index" options={{ title: 'Settings' }} />
+        <Stack.Screen name="settings/profile" options={{ title: 'Edit profile' }} />
+        <Stack.Screen name="settings/about" options={{ title: 'About' }} />
       </Stack.Protected>
     </Stack>
   </>;

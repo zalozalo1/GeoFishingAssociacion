@@ -3,15 +3,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
 import { AdaptivePhoto } from '@/components/adaptive-photo';
+import { AuthorAvatar } from '@/components/authenticated-avatar';
 import { AuthenticatedVideo } from '@/components/authenticated-video';
 import { CommentsSheet } from '@/components/comments-sheet';
 import { ReactionBar } from '@/components/reaction-bar';
 import { ReactionSummarySheet } from '@/components/reaction-summary-sheet';
-import { Avatar, BottomSheet, Chip, IconButton, SheetAction } from '@/components/ui';
+import { BottomSheet, Chip, IconButton, SheetAction } from '@/components/ui';
 import { DEFAULT_REACTION, reactionStyles } from '@/constants/reactions';
 import { colors, radii, spacing, type } from '@/constants/theme';
+import { usePreference } from '@/stores/preferences-store';
 import type { Reaction, TripFeedItem } from '@/types/models';
 import { plural, relativeTime, shortDate } from '@/utils/format';
+import { pressureLabel } from '@/utils/units';
 
 /** iOS will not present a second modal while the first is still dismissing. */
 const SHEET_HANDOFF_MS = 240;
@@ -77,10 +80,11 @@ export function TripPostCard({
     ],
   };
   const reactionStyle = reactionStyles[item.viewerReaction ?? DEFAULT_REACTION];
+  const units = usePreference('units');
 
   return <View style={styles.card}>
     <View style={styles.header}>
-      <Avatar name={item.author.name} size={38} />
+      <AuthorAvatar author={item.author} size={38} />
       <View style={styles.headerCopy}>
         <View style={styles.nameRow}>
           <Text numberOfLines={1} style={styles.author}>{item.author.name}</Text>
@@ -155,7 +159,7 @@ export function TripPostCard({
       <View style={styles.chips}>
         <Chip icon={item.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{item.fishingMode}</Chip>
         {item.catchRating ? <Chip icon="star-outline" tone="brand">{item.catchRating}/5</Chip> : null}
-        {item.airPressureHpa ? <Chip icon="speedometer-outline">{Math.round(item.airPressureHpa)} hPa</Chip> : null}
+        {item.airPressureHpa ? <Chip icon="speedometer-outline">{pressureLabel(item.airPressureHpa, units)}</Chip> : null}
       </View>
     </Pressable>
 

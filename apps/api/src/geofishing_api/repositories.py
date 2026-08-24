@@ -9,11 +9,52 @@ from geofishing_api.time import isoformat, utc_now
 
 MAX_PHOTOS_PER_TRIP = 8
 MAX_MEMBER_PAGE = 25
+# The two profile-image slots. Each names a fixed group of `users` columns, so the writers
+# below build column names from this value: it must never come from request data unchecked.
+PROFILE_MEDIA_KINDS = ("avatar", "cover")
+
+
+def _profile_media_kind(kind: str) -> str:
+    if kind not in PROFILE_MEDIA_KINDS:
+        raise ValueError(f"Unknown profile media kind: {kind!r}")
+    return kind
+
 
 
 def _escape_like(value: str) -> str:
     """Neutralize LIKE wildcards so a typed `%` searches for that character."""
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+# A member's public identity travels with every piece of shared content: the display name
+# and the pointer to their profile picture. `avatar_updated_at` rides along as the version
+# a client caches under, so replacing a picture invalidates it without changing its id.
+# Every statement that already joins `users` for the name projects these three columns
+# under fixed aliases, and `author_of` is the single place that shapes them for the API.
+AUTHOR_COLUMNS = (
+    "u.name AS author_name,"
+    "u.avatar_media_id AS author_avatar_id,"
+    "u.avatar_updated_at AS author_avatar_version"
+)
+
+
+def author_of(row: dict, user_id: str) -> dict:
+    return {
+        "id": user_id,
+        "name": row["author_name"],
+        "avatar_media_id": row["author_avatar_id"],
+        "avatar_version": row["author_avatar_version"],
+    }
+
+
+def member_author(row: dict) -> dict:
+    """Shape a directly selected `users` row as a public author."""
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "avatar_media_id": row["avatar_media_id"],
+        "avatar_version": row["avatar_updated_at"],
+    }
+
 
 # The journal is readable by every active member, so a trip is visible on its own merits
 # rather than on who is asking. Authorship still gates writes; suspending an account also
@@ -25,7 +66,7 @@ VISIBLE_TRIP = "t.deleted_at IS NULL AND u.status='active'"
 # is kept last in the select list so that ordering cannot drift as columns are added.
 TRIP_SELECT = """
 SELECT
-    t.id,t.user_id,u.name AS author_name,t.spot_name,t.fishing_mode,t.latitude,t.longitude,
+    t.id,t.user_id,""" + AUTHOR_COLUMNS + """,t.spot_name,t.fishing_mode,t.latitude,t.longitude,
     t.participants_json,t.participant_members_json,t.target_species_json,t.equipment,
     t.baits_json,t.initial_bait,
     t.water_temperature,t.air_temperature_c,t.wind_speed_kph,t.air_pressure_hpa,
@@ -85,7 +126,7 @@ def journal_trip(row: dict) -> dict:
     return {
         "id": row["id"],
         "user_id": row["user_id"],
-        "author": {"id": row["user_id"], "name": row["author_name"]},
+        "author": author_of(row, row["user_id"]),
         "spot_name": row["spot_name"],
         "fishing_mode": row["fishing_mode"],
         "latitude": row["latitude"],
@@ -155,6 +196,64 @@ class UserRepository:
 
     async def by_email(self, email: str) -> dict | None:
         return await self.db.fetch_one("SELECT * FROM users WHERE email = ?", (email.lower(),))
+
+    async def update_profile(
+        self, user_id: str, name: str, bio: str, updated_at: str
+    ) -> dict | None:
+        await self.db.execute(
+            "UPDATE users SET name=?,bio=?,updated_at=? WHERE id=?",
+            (name, bio, updated_at, user_id),
+        )
+        return await self.get(user_id)
+
+    async def by_media_id(self, media_id: str) -> dict | None:
+        """Find the member a profile-image id belongs to, whichever slot holds it.
+
+        The download route resolves trip photos first and falls back to here, so this
+        runs only for an id that names no photo. Both partial indexes are unique, so
+        each branch is a seek that can match at most one member.
+        """
+        return await self.db.fetch_one(
+            "SELECT * FROM users WHERE avatar_media_id=? OR cover_media_id=?",
+            (media_id, media_id),
+        )
+
+    async def set_profile_media(
+        self,
+        user_id: str,
+        kind: str,
+        media_id: str,
+        storage_key: str,
+        content_type: str,
+        updated_at: str,
+    ) -> str | None:
+        """Point a member's avatar or cover at newly stored bytes.
+
+        Returns the storage key this replaced, if any, so the caller can delete the
+        orphaned object. The read happens in the same call rather than in the endpoint
+        because only the row that was actually overwritten names the object to remove.
+        """
+        column = _profile_media_kind(kind)
+        previous = await self.get(user_id)
+        await self.db.execute(
+            f"UPDATE users SET {column}_media_id=?,{column}_storage_key=?,"
+            f"{column}_content_type=?,{column}_updated_at=?,updated_at=? WHERE id=?",
+            (media_id, storage_key, content_type, updated_at, updated_at, user_id),
+        )
+        return previous[f"{column}_storage_key"] if previous else None
+
+    async def clear_profile_media(
+        self, user_id: str, kind: str, updated_at: str
+    ) -> str | None:
+        """Remove a member's avatar or cover, returning the storage key it freed."""
+        column = _profile_media_kind(kind)
+        previous = await self.get(user_id)
+        await self.db.execute(
+            f"UPDATE users SET {column}_media_id=NULL,{column}_storage_key=NULL,"
+            f"{column}_content_type=NULL,{column}_updated_at=NULL,updated_at=? WHERE id=?",
+            (updated_at, user_id),
+        )
+        return previous[f"{column}_storage_key"] if previous else None
 
     async def transition_status(
         self, user_id: str, expected: UserStatus, status: UserStatus, updated_at: str
@@ -324,6 +423,10 @@ class JournalRepository:
         path and none at all on any read. An id that is not an active member is dropped
         rather than rejected: an account suspended after the trip was written must not block
         an unrelated edit, and the response echoes exactly what was stored.
+
+        Only the name is snapshotted. A profile picture is replaceable, so freezing a
+        pointer to it here would serve a companion's old picture forever; companion chips
+        therefore render initials rather than resolving a photo per tagged member per trip.
         """
         if not member_ids:
             return []
@@ -354,12 +457,12 @@ class JournalRepository:
             params.append(f"%{_escape_like(normalized)}%")
         params.append(limit)
         rows = await self.db.fetch_all(
-            "SELECT id,name FROM users "
+            "SELECT id,name,avatar_media_id,avatar_updated_at FROM users "
             f"WHERE status='active' AND id<>?{name_clause} "
             "ORDER BY name,id LIMIT ?",
             tuple(params),
         )
-        return [{"id": row["id"], "name": row["name"]} for row in rows]
+        return [member_author(row) for row in rows]
 
     # `initial_bait` and `current_bait` were a live-session pair: the second advanced as
     # `bait_change` events were logged during a trip. Trips are written whole now, and a
@@ -485,7 +588,7 @@ class JournalRepository:
         # Growing past that needs a reviewed bounding-box or cursor contract, not a bigger
         # number, because the response is materialized in one Worker invocation.
         rows = await self.db.fetch_all(
-            "SELECT t.id,t.user_id,u.name AS author_name,t.spot_name,t.latitude,t.longitude,"
+            "SELECT t.id,t.user_id," + AUTHOR_COLUMNS + ",t.spot_name,t.latitude,t.longitude,"
             "t.started_at "
             "FROM trips t JOIN users u ON u.id=t.user_id "
             f"WHERE {VISIBLE_TRIP} "
@@ -495,7 +598,7 @@ class JournalRepository:
         return [
             {
                 "id": row["id"],
-                "author": {"id": row["user_id"], "name": row["author_name"]},
+                "author": author_of(row, row["user_id"]),
                 "spot_name": row["spot_name"],
                 "latitude": row["latitude"],
                 "longitude": row["longitude"],
@@ -784,7 +887,7 @@ REPLY_PREVIEW_COUNT = 3
 # A comment is identity-bearing public content, so it is visible on the same terms as a
 # trip: suspending a member withdraws their contributions from every shared surface.
 COMMENT_SELECT = """
-SELECT c.id,c.trip_id,c.parent_id,c.user_id,u.name AS author_name,c.body,
+SELECT c.id,c.trip_id,c.parent_id,c.user_id,""" + AUTHOR_COLUMNS + """,c.body,
     c.created_at,c.updated_at,
     (SELECT COUNT(*) FROM trip_comments r JOIN users ru ON ru.id=r.user_id
         WHERE r.parent_id=c.id AND ru.status='active') AS reply_count
@@ -798,7 +901,7 @@ def journal_comment(row: dict) -> dict:
         "id": row["id"],
         "trip_id": row["trip_id"],
         "parent_id": row["parent_id"],
-        "author": {"id": row["user_id"], "name": row["author_name"]},
+        "author": author_of(row, row["user_id"]),
         "body": row["body"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -970,8 +1073,8 @@ class SocialRepository:
             return {}
         placeholders = ",".join("?" for _ in root_ids)
         rows = await self.db.fetch_all(
-            "SELECT * FROM (SELECT c.id,c.trip_id,c.parent_id,c.user_id,"
-            "u.name AS author_name,c.body,c.created_at,c.updated_at,0 AS reply_count,"
+            "SELECT * FROM (SELECT c.id,c.trip_id,c.parent_id,c.user_id," + AUTHOR_COLUMNS + ","
+            "c.body,c.created_at,c.updated_at,0 AS reply_count,"
             "ROW_NUMBER() OVER (PARTITION BY c.parent_id ORDER BY c.created_at,c.id) "
             "AS position FROM trip_comments c JOIN users u ON u.id=c.user_id "
             f"WHERE c.parent_id IN ({placeholders}) AND {VISIBLE_COMMENT}) "

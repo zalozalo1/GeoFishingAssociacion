@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     # single media request costs the Worker. The client caps recording length to keep an
     # ordinary trip clip well inside it; raising it here without measuring that is unsafe.
     max_video_bytes: int = Field(default=25 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
+    # A profile picture and a cover image are downscaled on the device before upload and are
+    # fetched on every screen that names their owner, so they get a much tighter ceiling than
+    # trip media: the cost here is paid on reads, not once on a write.
+    max_profile_image_bytes: int = Field(default=2 * 1024 * 1024, ge=1024, le=10 * 1024 * 1024)
     r2_endpoint_url: str | None = None
     r2_access_key_id: str | None = None
     r2_secret_access_key: str | None = None

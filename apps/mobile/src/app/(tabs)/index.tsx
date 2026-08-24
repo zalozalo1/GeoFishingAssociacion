@@ -12,9 +12,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AuthenticatedAvatar } from '@/components/authenticated-avatar';
 import { AuthenticatedImage } from '@/components/authenticated-image';
 import {
-  Avatar,
   Chip,
   ErrorState,
   InlineError,
@@ -78,7 +78,7 @@ export default function Home() {
           onPress={() => router.push('/(tabs)/profile')}
           style={({ pressed }) => [pressed && styles.pressed]}
         >
-          <Avatar name={user.name} size={46} />
+          <AuthenticatedAvatar image={user.avatar} name={user.name} ownerId={user.id} size={46} />
         </Pressable>
       </View>
 

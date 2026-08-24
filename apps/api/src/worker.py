@@ -15,6 +15,7 @@ from geofishing_api.emails import build_email_sender
 from geofishing_api.main import create_app
 from geofishing_api.request_limits import (
     DEFAULT_MAX_PHOTO_BYTES,
+    DEFAULT_MAX_PROFILE_IMAGE_BYTES,
     DEFAULT_MAX_VIDEO_BYTES,
     InvalidContentLength,
     body_bearing_api_request,
@@ -23,6 +24,7 @@ from geofishing_api.request_limits import (
     parse_content_length_values,
     photo_content_id,
     photo_upload_id,
+    profile_media_upload_id,
 )
 from geofishing_api.storage.r2_binding import R2BindingPhotoStorage
 
@@ -197,18 +199,33 @@ def pre_asgi_body_guard(request: Any, env: Any) -> Response | None:
         int(env_value(env, "APP_MAX_VIDEO_BYTES", DEFAULT_MAX_VIDEO_BYTES)),
     )
     if content_length > body_limit_for_request(
-        method, normalized_path, max_media_bytes
+        method,
+        normalized_path,
+        max_media_bytes,
+        max_profile_image_bytes=int(
+            env_value(
+                env, "APP_MAX_PROFILE_IMAGE_BYTES", DEFAULT_MAX_PROFILE_IMAGE_BYTES
+            )
+        ),
     ):
         return body_limit_response(413, request, env)
     return None
 
 
 def photo_io_object_name(request: Any) -> str | None:
-    """Return the deterministic photo shard for exact upload/content routes."""
+    """Return the deterministic photo shard for exact upload/content routes.
+
+    Profile pictures and cover images are sharded here too, and on the same id space: the
+    client names the media id in the upload path and the download is served by the shared
+    `/photos/{id}/content` route, so both directions land on one object per image rather
+    than serializing every member's upload behind a single shard.
+    """
     normalized_path = normalized_request_path(request)
     method = str(request.method)
-    photo_id = photo_upload_id(method, normalized_path) or photo_content_id(
-        method, normalized_path
+    photo_id = (
+        photo_upload_id(method, normalized_path)
+        or profile_media_upload_id(method, normalized_path)
+        or photo_content_id(method, normalized_path)
     )
 
     if photo_id is None:

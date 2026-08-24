@@ -3,6 +3,7 @@ import Constants from 'expo-constants';
 import type { User } from '@/types/models';
 
 import { resolveApiUrl, responseErrorMessage } from './api-config';
+import { mapProfileImageDto } from './profile-contract';
 import { requireSuccessfulRefresh, type RefreshOutcome } from './refresh-outcome';
 import {
   assertSessionGeneration,
@@ -179,9 +180,14 @@ export function apiUrl(path: string): string {
   return `${API_URL}${path}`;
 }
 
-interface ApiUser {
+export interface ApiUser {
   id: string; name: string; email: string; status: User['status']; role?: User['role'];
   email_verified?: boolean;
+  bio?: string | null;
+  avatar_media_id?: string | null;
+  avatar_updated_at?: string | null;
+  cover_media_id?: string | null;
+  cover_updated_at?: string | null;
 }
 
 interface AuthResponse {
@@ -200,10 +206,16 @@ export interface RegistrationResult {
   verificationEmailSent: boolean;
 }
 
-const mapUser = (user: ApiUser): User => ({
-  ...user,
+export const mapUser = (user: ApiUser): User => ({
+  id: user.id,
+  name: user.name,
+  email: user.email,
+  status: user.status,
   role: user.role ?? 'user',
   emailVerified: user.email_verified ?? false,
+  bio: user.bio ?? '',
+  avatar: mapProfileImageDto(user.avatar_media_id, user.avatar_updated_at),
+  cover: mapProfileImageDto(user.cover_media_id, user.cover_updated_at),
 });
 
 // Registration creates no account, so there is nothing to cache: the address waits

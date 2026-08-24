@@ -8,7 +8,27 @@ export interface User {
   status: UserStatus;
   role: UserRole;
   emailVerified: boolean;
+  /** A short self-description shown under the name on the profile screen. */
+  bio: string;
+  /** The member's own profile images. `null` in either slot draws the fallback. */
+  avatar: ProfileImage | null;
+  cover: ProfileImage | null;
 }
+
+/**
+ * A stored profile image.
+ *
+ * `version` is the moment it was last replaced. It is what the image cache is keyed on,
+ * because a member who swaps their picture keeps neither the bytes nor the previous id,
+ * and a cache that only knew the id would keep drawing the picture they replaced.
+ */
+export interface ProfileImage {
+  mediaId: string;
+  version: string;
+}
+
+/** The two slots a member can fill with an image of their own. */
+export type ProfileImageKind = 'avatar' | 'cover';
 
 export type FishingMode = 'shore' | 'boat';
 
@@ -16,10 +36,16 @@ export type FishingMode = 'shore' | 'boat';
 export const REACTIONS = ['like', 'fish', 'fire', 'wow'] as const;
 export type Reaction = (typeof REACTIONS)[number];
 
-/** The public identity attached to shared journal content. */
+/**
+ * The public identity attached to shared journal content.
+ *
+ * `avatar` is absent for a companion tagged on a trip: that list is a name snapshot taken
+ * when the trip was written, so it carries no live pointer and those chips draw initials.
+ */
 export interface Author {
   id: string;
   name: string;
+  avatar: ProfileImage | null;
 }
 
 export interface Trip {

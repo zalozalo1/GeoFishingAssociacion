@@ -14,30 +14,25 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AuthenticatedImage } from '@/components/authenticated-image';
+import { ProfileHeader } from '@/components/profile-header';
 import { TripPostCard } from '@/components/trip-post-card';
 import {
-  Avatar,
-  Badge,
-  BottomSheet,
   Button,
   EmptyState,
-  IconButton,
   InlineError,
   SegmentedControl,
-  SheetAction,
   Skeleton,
   type SegmentOption,
 } from '@/components/ui';
-import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme';
+import { colors, layout, spacing, type } from '@/constants/theme';
 import { useTripCardActions } from '@/hooks/use-trip-actions';
-import { useJournalOverviewQuery, useTripsQuery } from '@/hooks/use-trips';
+import { useTripsQuery } from '@/hooks/use-trips';
 import { useAuthStore } from '@/stores/auth-store';
+import { usePreference, type ProfileView } from '@/stores/preferences-store';
 import type { TripFeedItem } from '@/types/models';
 import { shortDate } from '@/utils/format';
 
-type ViewMode = 'grid' | 'list';
-
-const MODES: readonly SegmentOption<ViewMode>[] = [
+const MODES: readonly SegmentOption<ProfileView>[] = [
   { value: 'grid', label: 'Photos', icon: 'grid-outline' },
   { value: 'list', label: 'Posts', icon: 'reorder-four-outline' },
 ];
@@ -46,18 +41,16 @@ const GRID_GAP = 2;
 
 export default function Profile() {
   const user = useAuthStore((state) => state.user);
-  const logout = useAuthStore((state) => state.logout);
   const refreshProfile = useAuthStore((state) => state.refreshProfile);
   const busy = useAuthStore((state) => state.busy);
   const error = useAuthStore((state) => state.error);
-  // The same shared-feed endpoint, narrowed to this member. The counts come from the
-  // overview query -- already cached by the home screen -- because a total taken from the
-  // loaded pages would understate it for anyone who has not scrolled to the end.
+  // The same shared-feed endpoint, narrowed to this member.
   const tripsQuery = useTripsQuery('mine', Boolean(user));
-  const overview = useJournalOverviewQuery(Boolean(user));
   const { confirmDelete, react } = useTripCardActions();
-  const [mode, setMode] = useState<ViewMode>('grid');
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // The stored preference is the screen's opening state, not its only state: switching
+  // here is a look at the same trips, so it stays local rather than rewriting the setting.
+  const preferredView = usePreference('profileView');
+  const [mode, setMode] = useState<ProfileView>(preferredView);
   const { width } = useWindowDimensions();
   const trips = useMemo(() => tripsQuery.data?.pages.flatMap((page) => page.items) ?? [], [tripsQuery.data]);
   const tile = Math.floor((Math.min(width, layout.maxWidth) - GRID_GAP * 2) / 3);
@@ -67,13 +60,6 @@ export default function Profile() {
   const refreshAll = () => {
     void refreshProfile();
     void tripsQuery.refetch();
-    void overview.refetch();
-  };
-
-  const signOut = async () => {
-    setSettingsOpen(false);
-    await logout();
-    router.replace('/(auth)/login');
   };
 
   return <SafeAreaView edges={['top']} style={styles.safe}>
@@ -95,37 +81,10 @@ export default function Profile() {
         tintColor={colors.primary}
       />}
       ListHeaderComponent={<View style={styles.header}>
-        <View style={styles.cover}>
-          <View style={styles.coverBubble} />
-          <View style={styles.coverBubbleSmall} />
-          <IconButton
-            color={colors.white}
-            icon="settings-outline"
-            label="Account settings"
-            onPress={() => setSettingsOpen(true)}
-            style={styles.settingsButton}
-          />
-        </View>
-
-        <View style={styles.identity}>
-          <Avatar name={user.name} ring size={92} style={styles.avatar} />
-          <Text numberOfLines={1} style={styles.name}>{user.name}</Text>
-          <Text numberOfLines={1} style={styles.email}>{user.email}</Text>
-          <View style={styles.badges}>
-            <Badge tone={user.status === 'active' ? 'success' : 'accent'}>{user.status}</Badge>
-            {user.role === 'admin' ? <Badge tone="brand">admin</Badge> : null}
-          </View>
-        </View>
-
-        <View style={[styles.statsCard, shadow.sm]}>
-          <Stat label="trips shared" value={overview.data?.totalTrips} />
-        </View>
-
-        <Button
-          icon="add"
-          title="Log a fishing trip"
-          onPress={() => router.push('/trip/log')}
-          style={styles.logButton}
+        <ProfileHeader
+          onEditPhoto={() => router.push('/settings/profile')}
+          onOpenSettings={() => router.push('/settings')}
+          user={user}
         />
 
         {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
@@ -165,37 +124,7 @@ export default function Profile() {
           viewerId={user.id}
         />}
     />
-
-    <BottomSheet
-      onClose={() => setSettingsOpen(false)}
-      subtitle={user.email}
-      title="Account"
-      visible={settingsOpen}
-    >
-      <SheetAction
-        icon="refresh-outline"
-        label="Refresh account"
-        description="Check your membership status with the association"
-        onPress={() => { setSettingsOpen(false); void refreshProfile(); }}
-      />
-      <SheetAction
-        icon="log-out-outline"
-        label="Sign out"
-        description="Clears this device's session and cached journal"
-        tone="danger"
-        onPress={() => void signOut()}
-      />
-    </BottomSheet>
   </SafeAreaView>;
-}
-
-function Stat({ value, label }: { value: number | undefined; label: string }) {
-  return <View accessibilityLabel={`${value ?? 0} ${label}`} style={styles.stat}>
-    {value == null
-      ? <Skeleton height={24} width={34} />
-      : <Text style={styles.statValue}>{value}</Text>}
-    <Text style={styles.statLabel}>{label}</Text>
-  </View>;
 }
 
 /**
@@ -243,34 +172,9 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   content: { width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center', paddingBottom: spacing.huge, flexGrow: 1 },
   header: { paddingBottom: spacing.md },
-  cover: { height: 108, backgroundColor: colors.navy, overflow: 'hidden' },
-  coverBubble: {
-    position: 'absolute', width: 210, height: 210, borderRadius: 105,
-    backgroundColor: colors.primaryDark, right: -54, top: -96, opacity: 0.85,
-  },
-  coverBubbleSmall: {
-    position: 'absolute', width: 92, height: 92, borderRadius: 46,
-    backgroundColor: colors.primary, left: -22, bottom: -46, opacity: 0.5,
-  },
-  settingsButton: { position: 'absolute', right: spacing.md, top: spacing.md },
-  identity: { alignItems: 'center', paddingHorizontal: spacing.lg, gap: 3, marginTop: -46 },
-  avatar: { marginBottom: spacing.sm },
-  name: { ...type.title, color: colors.ink, textAlign: 'center' },
-  email: { ...type.callout, color: colors.muted },
-  badges: { flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm },
-  statsCard: {
-    flexDirection: 'row', alignItems: 'center', marginHorizontal: spacing.lg, marginTop: spacing.lg,
-    paddingVertical: spacing.md, borderRadius: radii.lg, backgroundColor: colors.surface,
-    borderWidth: 1, borderColor: colors.borderSoft,
-  },
-  stat: { flex: 1, alignItems: 'center', gap: 3 },
-  statDivider: { width: StyleSheet.hairlineWidth, alignSelf: 'stretch', backgroundColor: colors.border },
-  statValue: { ...type.title, color: colors.ink },
-  statLabel: { ...type.caption, color: colors.muted },
-  logButton: { marginHorizontal: spacing.lg, marginTop: spacing.md },
   error: { ...type.callout, color: colors.danger, textAlign: 'center', marginTop: spacing.md },
   inlineError: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },
-  modeRow: { paddingHorizontal: spacing.lg, marginTop: spacing.lg },
+  modeRow: { paddingHorizontal: spacing.lg, marginTop: spacing.xl },
   gridRow: { gap: GRID_GAP },
   separator: { height: spacing.sm },
   tile: { backgroundColor: colors.surfaceSunken, marginBottom: GRID_GAP, overflow: 'hidden' },

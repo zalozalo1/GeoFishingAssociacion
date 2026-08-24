@@ -2,6 +2,8 @@ import { Image } from 'expo-image';
 import { create } from 'zustand';
 
 import * as api from '@/services/api';
+import * as profileApi from '@/services/profile-api';
+import type { ProfileImageDraft } from '@/services/media';
 import { completeBestEffortLogout, isSessionCancelled } from '@/services/session-coordinator';
 import {
   assertSessionGeneration,
@@ -12,7 +14,7 @@ import {
   recordAuthenticatedUser,
   saveCachedUser,
 } from '@/services/token-storage';
-import type { User } from '@/types/models';
+import type { ProfileImageKind, User } from '@/types/models';
 
 interface AuthState {
   user: User | null;
@@ -27,6 +29,9 @@ interface AuthState {
   verifyEmail: (email: string, code: string) => Promise<string>;
   resendVerification: (email: string) => Promise<string>;
   refreshProfile: () => Promise<void>;
+  saveProfile: (edit: profileApi.ProfileEdit) => Promise<void>;
+  saveProfileImage: (kind: ProfileImageKind, draft: ProfileImageDraft) => Promise<void>;
+  removeProfileImage: (kind: ProfileImageKind) => Promise<void>;
   logout: () => Promise<void>;
   clearError: () => void;
 }
@@ -78,6 +83,41 @@ export async function handleAuthoritativeUnauthorized(message = 'Session expired
     ready: true, busy: false });
   try { await clearing.cleanup; } catch (error) {
     if (!isSessionCancelled(error)) throw error;
+  }
+}
+
+/**
+ * Run one profile write and adopt the account it returns.
+ *
+ * Every profile endpoint answers with the whole updated account, so there is no separate
+ * refresh to race: the response *is* the new truth, and writing it to secure storage in
+ * the same step keeps the next cold start showing what was just saved. A revoked or
+ * suspended session is handled exactly as it is on `refreshProfile`, because a member
+ * whose account changed underneath them must not be left editing a stale one.
+ */
+async function writeProfile(
+  set: (partial: Partial<AuthState>) => void,
+  write: () => Promise<User>,
+  fallbackMessage: string,
+): Promise<void> {
+  const generation = getSessionGeneration();
+  set({ busy: true, error: null });
+  try {
+    const user = await write();
+    await saveCachedUser(user, generation);
+    assertSessionGeneration(generation);
+    set({ user, busy: false, error: null });
+  } catch (error) {
+    if (isSessionCancelled(error)) return;
+    if (error instanceof api.ApiError && error.status === 403) {
+      await handleAuthoritativeForbidden(error.message, generation);
+    } else if (error instanceof api.ApiError && error.status === 401) {
+      await handleAuthoritativeUnauthorized(error.message, generation);
+    } else {
+      assertSessionGeneration(generation);
+      set({ busy: false, error: error instanceof Error ? error.message : fallbackMessage });
+      throw error;
+    }
   }
 }
 
@@ -227,6 +267,12 @@ export const useAuthStore = create<AuthState>((set) => ({
       }
     }
   },
+  saveProfile: (edit) => writeProfile(set, () => profileApi.updateProfile(edit),
+    'Unable to save your profile'),
+  saveProfileImage: (kind, draft) => writeProfile(set,
+    () => profileApi.uploadProfileImage(kind, draft), 'Unable to upload that image'),
+  removeProfileImage: (kind) => writeProfile(set,
+    () => profileApi.deleteProfileImage(kind), 'Unable to remove that image'),
   logout: async () => {
     try {
       await completeBestEffortLogout(() => {

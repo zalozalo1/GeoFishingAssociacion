@@ -254,6 +254,69 @@ async def test_scope_services_override_default_photo_limit():
     assert response_status(messages) == 204
 
 
+async def test_profile_image_upload_gets_its_own_allowance_not_the_photo_one():
+    """A profile image is multipart like a trip photo but must not inherit its ceiling."""
+    limited = RequestBodyLimitMiddleware(
+        consuming_app,
+        default_max_photo_bytes=100,
+        default_max_profile_image_bytes=10,
+        ordinary_body_bytes=8,
+        multipart_overhead_bytes=4,
+    )
+    path = "/api/v1/me/media/avatar/media-id"
+
+    within, _ = await run_asgi(
+        limited,
+        http_scope(method="PUT", path=path, headers=[(b"content-length", b"14")]),
+        [request_chunk(b"x" * 14, more_body=False)],
+    )
+    over, over_receive_calls = await run_asgi(
+        limited,
+        http_scope(method="PUT", path=path, headers=[(b"content-length", b"15")]),
+        [request_chunk(b"x" * 15, more_body=False)],
+    )
+
+    assert response_status(within) == 204
+    assert response_status(over) == 413
+    assert over_receive_calls == 0
+
+
+async def test_profile_edit_is_admitted_at_the_ordinary_body_size():
+    """PATCH /me is the API's only PATCH; leaving it out would 413 every bio edit."""
+    limited = RequestBodyLimitMiddleware(consuming_app, ordinary_body_bytes=8)
+    messages, _ = await run_asgi(
+        limited,
+        http_scope(method="PATCH", path="/api/v1/me", headers=[(b"content-length", b"8")]),
+        [request_chunk(b"x" * 8, more_body=False)],
+    )
+    assert response_status(messages) == 204
+
+    oversized, receive_calls = await run_asgi(
+        limited,
+        http_scope(method="PATCH", path="/api/v1/me", headers=[(b"content-length", b"9")]),
+        [request_chunk(b"x" * 9, more_body=False)],
+    )
+    assert response_status(oversized) == 413
+    assert receive_calls == 0
+
+
+async def test_scope_services_override_the_default_profile_image_limit():
+    scope = http_scope(method="PUT", path="/api/v1/me/media/cover/media-id")
+    scope["geofishing.services"] = SimpleNamespace(
+        settings=SimpleNamespace(max_photo_bytes=10, max_profile_image_bytes=1_234)
+    )
+    scope["headers"] = [(b"content-length", b"100")]
+    middleware = RequestBodyLimitMiddleware(
+        consuming_app,
+        default_max_photo_bytes=10,
+        default_max_profile_image_bytes=10,
+        multipart_overhead_bytes=4,
+    )
+    messages, _ = await run_asgi(middleware, scope, [request_chunk(b"x" * 100, more_body=False)])
+
+    assert response_status(messages) == 204
+
+
 async def test_fastapi_json_parser_preserves_streamed_413(context):
     _, services = context
     app = create_app(local_runtime=False)

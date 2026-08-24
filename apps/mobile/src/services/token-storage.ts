@@ -76,8 +76,16 @@ function parseSession(value: string | null): PersistedSessionV1 {
       refresh_token: hasCompleteTokenPair ? refreshToken : null,
       // Sessions written before email verification existed have no flag; treat the
       // absent value as unverified rather than letting `undefined` reach the router.
+      // Profile fields are filled the same way: a session cached by an older build
+      // carries none, and a screen reading `undefined` for a bio would crash on it.
       cached_user: isUser(parsed.cached_user)
-        ? { ...parsed.cached_user, emailVerified: parsed.cached_user.emailVerified === true }
+        ? {
+          ...parsed.cached_user,
+          emailVerified: parsed.cached_user.emailVerified === true,
+          bio: typeof parsed.cached_user.bio === 'string' ? parsed.cached_user.bio : '',
+          avatar: parsed.cached_user.avatar ?? null,
+          cover: parsed.cached_user.cover ?? null,
+        }
         : null,
     };
   } catch {

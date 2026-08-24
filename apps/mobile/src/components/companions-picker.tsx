@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { Avatar } from '@/components/ui';
+import { AuthorAvatar } from '@/components/authenticated-avatar';
 import { colors, radii, shadow, spacing, type } from '@/constants/theme';
 import { useMemberSearchQuery } from '@/hooks/use-members';
 import { MAX_PARTICIPANT_MEMBERS } from '@/services/trip-contract';
@@ -77,7 +77,7 @@ export function CompanionsPicker({
 
     {members.length || guestList(guests).length ? <View style={styles.chips}>
       {members.map((member) => <View key={member.id} style={styles.memberChip}>
-        <Avatar name={member.name} size={22} />
+        <AuthorAvatar author={member} size={22} />
         <Text numberOfLines={1} style={styles.memberChipText}>{member.name}</Text>
         <Pressable
           accessibilityLabel={`Remove ${member.name}`}
@@ -136,7 +136,7 @@ export function CompanionsPicker({
           onPress={() => add(member)}
           style={({ pressed }) => [styles.result, index > 0 && styles.dividedResult, pressed && styles.resultPressed]}
         >
-          <Avatar name={member.name} size={32} />
+          <AuthorAvatar author={member} size={32} />
           <Text numberOfLines={1} style={styles.resultName}>{member.name}</Text>
           <Ionicons color={colors.primary} name="add-circle-outline" size={20} />
         </Pressable>)}

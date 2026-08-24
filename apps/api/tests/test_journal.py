@@ -206,7 +206,9 @@ async def test_trip_crud_overview_cursor_points_and_ownership(context):
     shared_feed = await client.get("/api/v1/trips", headers=other_headers)
     assert shared_feed.status_code == 200
     assert {item["id"] for item in shared_feed.json()["items"]} == {str(t) for t in trip_ids}
-    assert shared_feed.json()["items"][0]["author"] == {"id": ADMIN_ID, "name": "Admin"}
+    assert shared_feed.json()["items"][0]["author"] == {
+        "id": ADMIN_ID, "name": "Admin", "avatar_media_id": None, "avatar_version": None,
+    }
 
     # `author=me` narrows the same endpoint back to the caller, which is what the
     # journal screen's "Mine" view requests. The other member has written nothing.
@@ -819,13 +821,19 @@ async def test_tagged_members_are_snapshot_from_the_directory_not_the_request(co
     directory = await client.get("/api/v1/members", headers=companion_headers)
     assert directory.status_code == 200
     # The caller never appears in their own companion list; every other active member does.
-    assert directory.json()["items"] == [{"id": ADMIN_ID, "name": "Admin"}]
+    assert directory.json()["items"] == [
+        {"id": ADMIN_ID, "name": "Admin", "avatar_media_id": None, "avatar_version": None}
+    ]
+    companion_entry = {
+        "id": companion_id, "name": "Other Angler",
+        "avatar_media_id": None, "avatar_version": None,
+    }
     assert (await client.get("/api/v1/members", headers=headers)).json()["items"] == [
-        {"id": companion_id, "name": "Other Angler"}
+        companion_entry
     ]
     assert (
         await client.get("/api/v1/members?q=other", headers=headers)
-    ).json()["items"] == [{"id": companion_id, "name": "Other Angler"}]
+    ).json()["items"] == [companion_entry]
     # A typed wildcard is searched for literally rather than matching every member.
     assert (await client.get("/api/v1/members?q=%25", headers=headers)).json()["items"] == []
     assert (await client.get("/api/v1/members?limit=0", headers=headers)).status_code == 422
@@ -838,17 +846,15 @@ async def test_tagged_members_are_snapshot_from_the_directory_not_the_request(co
     created = await client.post("/api/v1/trips", headers=headers, json=body)
     assert created.status_code == 201, created.text
     # The name is read from `users`, and the unknown id is dropped instead of stored.
-    assert created.json()["participant_members"] == [
-        {"id": companion_id, "name": "Other Angler"}
-    ]
+    # The snapshot is deliberately name-only: pinning a picture id here would keep
+    # serving a companion's old profile picture after they replaced it.
+    assert created.json()["participant_members"] == [companion_entry]
     assert created.json()["participant_ids"] == [companion_id]
     # Guests without an account still travel as free text alongside the tagged members.
     assert created.json()["participants"] == ["Admin", "Guest"]
 
     feed = await client.get("/api/v1/trips", headers=companion_headers)
-    assert feed.json()["items"][0]["participant_members"] == [
-        {"id": companion_id, "name": "Other Angler"}
-    ]
+    assert feed.json()["items"][0]["participant_members"] == [companion_entry]
 
     over_limit = trip_body(uuid4())
     over_limit["participant_ids"] = [str(uuid4()) for _ in range(11)]

@@ -52,6 +52,9 @@ class ResendVerificationRequest(APIModel):
     email: EmailStr
 
 
+MAX_BIO_LENGTH = 280
+
+
 class UserResponse(APIModel):
     id: UUID
     name: str
@@ -59,8 +62,41 @@ class UserResponse(APIModel):
     status: UserStatus
     role: UserRole
     email_verified: bool
+    bio: str = ""
+    # `*_media_id` names the stored object; `*_updated_at` is the version the client caches
+    # it under, because replacing a picture reuses neither the id nor the bytes' URL.
+    avatar_media_id: UUID | None = None
+    avatar_updated_at: datetime | None = None
+    cover_media_id: UUID | None = None
+    cover_updated_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class UpdateProfileRequest(APIModel):
+    """A member editing their own display name and bio.
+
+    Both are optional so the settings screen can save one field without resending the
+    other, and an omitted field is left exactly as it was.
+    """
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    bio: str | None = Field(default=None, max_length=MAX_BIO_LENGTH)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Name must not be blank")
+        return normalized
+
+    @field_validator("bio")
+    @classmethod
+    def normalize_bio(cls, value: str) -> str:
+        # A bio is free-form prose, so interior blank lines are the member's own
+        # formatting; only the surrounding whitespace is theirs by accident.
+        return value.strip()
 
 
 class RegistrationResponse(APIModel):

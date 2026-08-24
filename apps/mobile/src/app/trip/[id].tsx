@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 
+import { AuthorAvatar } from '@/components/authenticated-avatar';
 import { AuthenticatedImage } from '@/components/authenticated-image';
 import { AuthenticatedVideo } from '@/components/authenticated-video';
 import { CommentsSheet } from '@/components/comments-sheet';
@@ -27,7 +28,6 @@ import {
 import { ReactionBar } from '@/components/reaction-bar';
 import { ReactionSummarySheet } from '@/components/reaction-summary-sheet';
 import {
-  Avatar,
   BottomSheet,
   Card,
   Chip,
@@ -42,6 +42,8 @@ import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme'
 import { useSetReactionMutation } from '@/hooks/use-social';
 import { useDeleteTripMutation, useTripDetailsQuery } from '@/hooks/use-trips';
 import { useAuthStore } from '@/stores/auth-store';
+import { usePreference } from '@/stores/preferences-store';
+import { pressureLabel, temperatureLabel, windLabel } from '@/utils/units';
 import type { Author, PhotoRecord, Reaction } from '@/types/models';
 import { mediaKindOf } from '@/types/models';
 import { clockTime, durationLabel, longDate, plural, shortDate } from '@/utils/format';
@@ -53,6 +55,7 @@ const fallback = require('../../../assets/images/fisherman-hero.jpg');
 
 export default function Detail() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const units = usePreference('units');
   const user = useAuthStore((state) => state.user);
   const detailsQuery = useTripDetailsQuery(id, Boolean(user));
   const deleteMutation = useDeleteTripMutation();
@@ -118,7 +121,7 @@ export default function Detail() {
 
       <View style={styles.headline}>
         <View style={styles.authorRow}>
-          <Avatar name={trip.author.name} size={44} />
+          <AuthorAvatar author={trip.author} size={44} />
           <View style={styles.authorCopy}>
             <View style={styles.nameRow}>
               <Text numberOfLines={1} style={styles.author}>{trip.author.name}</Text>
@@ -196,13 +199,13 @@ export default function Detail() {
         />
         {hasConditions ? <View style={styles.conditions}>
           {trip.airTemperatureC != null
-            ? <Condition icon="thermometer-outline" label="Air" value={`${trip.airTemperatureC}°C`} /> : null}
+            ? <Condition icon="thermometer-outline" label="Air" value={temperatureLabel(trip.airTemperatureC, units)} /> : null}
           {trip.waterTemperature != null
-            ? <Condition icon="water-outline" label="Water" value={`${trip.waterTemperature}°C`} /> : null}
+            ? <Condition icon="water-outline" label="Water" value={temperatureLabel(trip.waterTemperature, units)} /> : null}
           {trip.windSpeedKph != null
-            ? <Condition icon="navigate-outline" label="Wind" value={`${trip.windSpeedKph} km/h`} /> : null}
+            ? <Condition icon="navigate-outline" label="Wind" value={windLabel(trip.windSpeedKph, units)} /> : null}
           {trip.airPressureHpa
-            ? <Condition icon="speedometer-outline" label="Pressure" value={`${Math.round(trip.airPressureHpa)} hPa`} /> : null}
+            ? <Condition icon="speedometer-outline" label="Pressure" value={pressureLabel(trip.airPressureHpa, units)} /> : null}
           {trip.weatherSummary
             ? <Condition icon="partly-sunny-outline" label="Weather" value={trip.weatherSummary} /> : null}
         </View> : null}
@@ -425,7 +428,7 @@ function CompanionsRow({ members, guests }: { members: Author[]; guests: string 
       <Text style={styles.infoLabel}>Fishing with</Text>
       {members.length ? <View style={styles.companions}>
         {members.map((member) => <View key={member.id} style={styles.companion}>
-          <Avatar name={member.name} size={22} />
+          <AuthorAvatar author={member} size={22} />
           <Text numberOfLines={1} style={styles.companionName}>{member.name}</Text>
         </View>)}
       </View> : null}

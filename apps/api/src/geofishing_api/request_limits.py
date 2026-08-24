@@ -6,6 +6,8 @@ ORDINARY_BODY_BYTES = 64 * 1024
 MULTIPART_OVERHEAD_BYTES = 32 * 1024
 DEFAULT_MAX_PHOTO_BYTES = 10 * 1024 * 1024
 DEFAULT_MAX_VIDEO_BYTES = 25 * 1024 * 1024
+DEFAULT_MAX_PROFILE_IMAGE_BYTES = 2 * 1024 * 1024
+PROFILE_MEDIA_KINDS = frozenset({"avatar", "cover"})
 
 _BODY_LIMIT_DETAILS = {
     400: "Invalid Content-Length",
@@ -40,6 +42,25 @@ def photo_upload_id(method: str, normalized_path: str) -> str | None:
         and segments[:4] == ["", "api", "v1", "trips"]
         and segments[4]
         and segments[5] == "photos"
+        and segments[6]
+    ):
+        return None
+    return segments[6]
+
+
+def profile_media_upload_id(method: str, normalized_path: str) -> str | None:
+    """Match `PUT /api/v1/me/media/{kind}/{media_id}`, the only profile-image write.
+
+    An unknown kind is deliberately not matched: FastAPI answers it with its usual 422,
+    and admitting the larger multipart ceiling for a path no endpoint serves would widen
+    the guard for nothing.
+    """
+    segments = normalized_path.split("/")
+    if not (
+        method == "PUT"
+        and len(segments) == 7
+        and segments[:5] == ["", "api", "v1", "me", "media"]
+        and segments[5] in PROFILE_MEDIA_KINDS
         and segments[6]
     ):
         return None
@@ -85,9 +106,15 @@ def body_bearing_api_request(method: str, normalized_path: str) -> bool:
             or normalized_path == "/api/v1/trips"
             or trip_subresource(normalized_path, "comments")
         )
+    # Editing a name or a bio is the only PATCH the API serves. Deleting a profile image
+    # is correctly absent: like a reaction removal, it carries no body.
+    if method == "PATCH":
+        return normalized_path == "/api/v1/me"
     if method != "PUT":
         return False
     if photo_upload_id(method, normalized_path) is not None:
+        return True
+    if profile_media_upload_id(method, normalized_path) is not None:
         return True
     if trip_subresource(normalized_path, "reaction"):
         return True
@@ -104,11 +131,16 @@ def body_limit_for_request(
     normalized_path: str,
     max_photo_bytes: int,
     *,
+    max_profile_image_bytes: int = DEFAULT_MAX_PROFILE_IMAGE_BYTES,
     ordinary_body_bytes: int = ORDINARY_BODY_BYTES,
     multipart_overhead_bytes: int = MULTIPART_OVERHEAD_BYTES,
 ) -> int:
     if photo_upload_id(method, normalized_path) is not None:
         return max_photo_bytes + multipart_overhead_bytes
+    # A profile image keeps its own, much tighter ceiling: it is fetched on every screen
+    # that names its owner, so it must not be admitted at trip-media size.
+    if profile_media_upload_id(method, normalized_path) is not None:
+        return max_profile_image_bytes + multipart_overhead_bytes
     return ordinary_body_bytes
 
 
@@ -144,6 +176,23 @@ def asgi_content_length_values(scope: dict[str, Any]) -> list[bytes]:
     ]
 
 
+def _settings_from_scope(scope: dict[str, Any]) -> Any:
+    services = scope.get("geofishing.services")
+    if services is None:
+        app = scope.get("app")
+        services = getattr(getattr(app, "state", None), "services", None)
+    return getattr(services, "settings", None)
+
+
+def max_profile_image_bytes_from_scope(scope: dict[str, Any], fallback: int) -> int:
+    configured = getattr(_settings_from_scope(scope), "max_profile_image_bytes", fallback)
+    try:
+        value = int(configured)
+    except (TypeError, ValueError):
+        return fallback
+    return value if value > 0 else fallback
+
+
 def max_photo_bytes_from_scope(scope: dict[str, Any], fallback: int) -> int:
     """Resolve the upload ceiling this deployment allows for one media item.
 
@@ -151,11 +200,7 @@ def max_photo_bytes_from_scope(scope: dict[str, Any], fallback: int) -> int:
     part is a still or a clip. `max_media_bytes` is the larger of the two ceilings; the
     upload endpoint applies the per-kind limit once the content type is known.
     """
-    services = scope.get("geofishing.services")
-    if services is None:
-        app = scope.get("app")
-        services = getattr(getattr(app, "state", None), "services", None)
-    settings = getattr(services, "settings", None)
+    settings = _settings_from_scope(scope)
     configured = getattr(
         settings, "max_media_bytes", getattr(settings, "max_photo_bytes", fallback)
     )
@@ -195,11 +240,13 @@ class RequestBodyLimitMiddleware:
         app,
         *,
         default_max_photo_bytes: int = DEFAULT_MAX_PHOTO_BYTES,
+        default_max_profile_image_bytes: int = DEFAULT_MAX_PROFILE_IMAGE_BYTES,
         ordinary_body_bytes: int = ORDINARY_BODY_BYTES,
         multipart_overhead_bytes: int = MULTIPART_OVERHEAD_BYTES,
     ) -> None:
         self.app = app
         self.default_max_photo_bytes = default_max_photo_bytes
+        self.default_max_profile_image_bytes = default_max_profile_image_bytes
         self.ordinary_body_bytes = ordinary_body_bytes
         self.multipart_overhead_bytes = multipart_overhead_bytes
 
@@ -218,6 +265,9 @@ class RequestBodyLimitMiddleware:
             method,
             normalized_path,
             max_photo_bytes,
+            max_profile_image_bytes=max_profile_image_bytes_from_scope(
+                scope, self.default_max_profile_image_bytes
+            ),
             ordinary_body_bytes=self.ordinary_body_bytes,
             multipart_overhead_bytes=self.multipart_overhead_bytes,
         )

@@ -20,8 +20,9 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AuthenticatedAvatar } from '@/components/authenticated-avatar';
 import { Thread } from '@/components/comment-thread';
-import { Avatar, EmptyState, ErrorState, InlineError, Skeleton } from '@/components/ui';
+import { EmptyState, ErrorState, InlineError, Skeleton } from '@/components/ui';
 import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme';
 import {
   useCommentsQuery,
@@ -258,7 +259,7 @@ export function CommentsSheet({
             </View> : null}
 
             <View style={styles.composerRow}>
-              <Avatar name={user.name} size={34} />
+              <AuthenticatedAvatar image={user.avatar} name={user.name} ownerId={user.id} size={34} />
               <View style={styles.inputShell}>
                 <TextInput
                   accessibilityLabel={replyTo ? `Reply to ${replyTo.author.name}` : 'Write a comment'}

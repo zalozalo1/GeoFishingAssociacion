@@ -2,10 +2,24 @@ import { randomUUID } from 'expo-crypto';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 
-import type { MediaKind } from '@/types/models';
+import type { MediaKind, ProfileImageKind } from '@/types/models';
 
 const MAX_IMAGE_DIMENSION = 1920;
 const JPEG_QUALITY = 0.82;
+
+/**
+ * Profile images are downscaled harder than trip media.
+ *
+ * A trip photo is opened deliberately, once. A profile picture is drawn on every feed
+ * card, comment and member row, so its cost is paid on every screen: a face at 512px and
+ * a cover at 1280px are indistinguishable at the sizes they render, and are small enough
+ * that the whole grid stays inside the API's 2 MB ceiling with room to spare.
+ */
+const PROFILE_IMAGE_DIMENSION: Record<ProfileImageKind, number> = { avatar: 512, cover: 1280 };
+const PROFILE_IMAGE_ASPECT: Record<ProfileImageKind, [number, number]> = {
+  avatar: [1, 1],
+  cover: [16, 9],
+};
 
 /** Photos and videos share one cap: a trip holds this many items, whatever the mix. */
 export const MAX_TRIP_MEDIA = 8;
@@ -183,4 +197,58 @@ export async function recordVideoDraft(): Promise<MediaDraft | null> {
   });
   if (result.canceled || !result.assets[0]) return null;
   return toVideoDraft(result.assets[0]);
+}
+
+/** A profile picture or cover image, cropped and downscaled and ready to upload. */
+export interface ProfileImageDraft {
+  id: string;
+  uri: string;
+  mimeType: string;
+  fileName: string;
+  width: number;
+  height: number;
+}
+
+/**
+ * Pick and prepare a profile picture or cover image.
+ *
+ * The crop is fixed to the shape the slot draws -- a square for the picture, 16:9 for the
+ * cover -- so the member frames the image themselves rather than discovering afterwards
+ * that the header cut their face in half. The system cropper does that framing; this only
+ * bounds what leaves the device.
+ */
+export async function pickProfileImageDraft(
+  kind: ProfileImageKind,
+  source: 'camera' | 'library',
+): Promise<ProfileImageDraft | null> {
+  await requestMediaPermission(source);
+  const options: ImagePicker.ImagePickerOptions = {
+    mediaTypes: ['images'],
+    quality: 1,
+    allowsEditing: true,
+    aspect: PROFILE_IMAGE_ASPECT[kind],
+  };
+  const result = source === 'camera'
+    ? await ImagePicker.launchCameraAsync(options)
+    : await ImagePicker.launchImageLibraryAsync({ ...options, selectionLimit: 1 });
+  if (result.canceled || !result.assets[0]) return null;
+
+  const asset = result.assets[0];
+  const context = ImageManipulator.manipulate(asset.uri);
+  const limit = PROFILE_IMAGE_DIMENSION[kind];
+  if (Math.max(asset.width, asset.height) > limit) {
+    if (asset.width >= asset.height) context.resize({ width: limit, height: null });
+    else context.resize({ width: null, height: limit });
+  }
+  const rendered = await context.renderAsync();
+  const saved = await rendered.saveAsync({ compress: JPEG_QUALITY, format: SaveFormat.JPEG });
+  const id = randomUUID();
+  return {
+    id,
+    uri: saved.uri,
+    mimeType: 'image/jpeg',
+    fileName: `${id}.jpg`,
+    width: saved.width,
+    height: saved.height,
+  };
 }

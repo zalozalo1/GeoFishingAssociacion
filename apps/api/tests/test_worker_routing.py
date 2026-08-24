@@ -8,6 +8,7 @@ import pytest
 TRIP_ID = "11111111-1111-4111-8111-111111111111"
 PHOTO_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 OTHER_PHOTO_ID = "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb"
+AVATAR_ID = "22222222-3333-4444-8555-666666666666"
 ALLOWED_ORIGIN = "https://admin.example.com"
 
 
@@ -970,4 +971,173 @@ async def test_social_writes_reach_the_general_runtime_not_the_photo_shards(
     assert await entrypoint.fetch(request) == "api-runtime-response"
     assert names == ["api-runtime-v1"]
     assert module.photo_io_object_name(request) is None
+    assert asgi_calls == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"https://api.example.com/api/v1/me/media/avatar/{AVATAR_ID}",
+        f"https://api.example.com/api/v1/me/media/cover/{AVATAR_ID}",
+        f"https://api.example.com/api/v1/me/m%65dia/avatar/{AVATAR_ID}?retry=1",
+        "https://api.example.com/api/v1/me/media/avatar/not-a-uuid",
+    ],
+)
+def test_profile_media_uploads_claim_a_photo_shard(worker_module, url):
+    """A profile image is R2 I/O like any other, so it belongs on the photo shards."""
+    module, _ = worker_module
+    request = SimpleNamespace(method="PUT", url=url)
+    assert module.photo_io_object_name(request) is not None
+
+
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        ("POST", f"https://api.example.com/api/v1/me/media/avatar/{AVATAR_ID}"),
+        ("PUT", f"https://api.example.com/api/v1/me/media/avatar/{AVATAR_ID}/"),
+        ("PUT", f"https://api.example.com/api/v1/me/media/banner/{AVATAR_ID}"),
+        ("PUT", f"https://api.example.com/api/v1/me/media/avatar/{AVATAR_ID}%2Fextra"),
+        ("PUT", "https://api.example.com/api/v1/me/media/avatar"),
+        ("PATCH", "https://api.example.com/api/v1/me"),
+        ("DELETE", "https://api.example.com/api/v1/me/media/avatar"),
+    ],
+)
+def test_profile_routes_that_move_no_bytes_stay_off_the_photo_shards(
+    worker_module, method, url
+):
+    module, _ = worker_module
+    request = SimpleNamespace(method=method, url=url)
+    assert module.photo_io_object_name(request) is None
+
+
+def test_profile_media_shards_per_image_not_per_slot(worker_module):
+    """Two members changing a picture at once must not queue behind one shared object."""
+    module, _ = worker_module
+    mine = SimpleNamespace(
+        method="PUT", url=f"https://api.example.com/api/v1/me/media/avatar/{AVATAR_ID}"
+    )
+    theirs = SimpleNamespace(
+        method="PUT", url=f"https://api.example.com/api/v1/me/media/avatar/{PHOTO_ID}"
+    )
+    # The download travels the shared photo route, so it lands where the upload did.
+    download = SimpleNamespace(
+        method="GET", url=f"https://api.example.com/api/v1/photos/{AVATAR_ID}/content"
+    )
+    assert module.photo_io_object_name(mine) != module.photo_io_object_name(theirs)
+    assert module.photo_io_object_name(mine) == module.photo_io_object_name(download)
+
+
+async def test_worker_admits_the_profile_edit_and_image_upload_bodies(worker_module):
+    """Regression guard for the 413-in-production shape, on the profile write routes.
+
+    `body_bearing_api_request` matches exactly. A profile route left out of it would be
+    treated as bodyless and its declared Content-Length rejected at the Worker boundary,
+    while a local ASGI server -- which never runs this guard -- kept working.
+    """
+    module, asgi_calls = worker_module
+    durable_calls = []
+    names = []
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace(
+        API_RUNTIME=FakeDurableNamespace("api-runtime-response", durable_calls, names),
+        PHOTO_IO=FakeDurableNamespace("photo-io-response", durable_calls, names),
+    )
+
+    edit = SimpleNamespace(
+        method="PATCH",
+        url="https://api.example.com/api/v1/me",
+        headers={"content-length": "256"},
+    )
+    assert await entrypoint.fetch(edit) == "api-runtime-response"
+
+    upload = SimpleNamespace(
+        method="PUT",
+        url=f"https://api.example.com/api/v1/me/media/avatar/{AVATAR_ID}",
+        headers={"content-length": "65536"},
+    )
+    assert await entrypoint.fetch(upload) == "photo-io-response"
+    assert asgi_calls == []
+
+
+async def test_worker_holds_profile_images_to_their_own_ceiling(worker_module):
+    """A profile image is read on every screen naming its owner, so it stays small.
+
+    The guard must not admit it at trip-media size just because both are multipart.
+    """
+    module, asgi_calls = worker_module
+    max_profile_image_bytes = 2_000
+    url = f"https://api.example.com/api/v1/me/media/avatar/{AVATAR_ID}"
+    limit = module.body_limit_for_request(
+        "PUT",
+        f"/api/v1/me/media/avatar/{AVATAR_ID}",
+        50_000,
+        max_profile_image_bytes=max_profile_image_bytes,
+    )
+    assert limit < 50_000
+    dispatched = []
+    names = []
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace(
+        APP_MAX_PHOTO_BYTES="50000",
+        APP_MAX_VIDEO_BYTES="50000",
+        APP_MAX_PROFILE_IMAGE_BYTES=str(max_profile_image_bytes),
+        PHOTO_IO=FakeDurableNamespace("photo-io-response", dispatched, names),
+    )
+
+    exact = SimpleNamespace(method="PUT", url=url, headers={"content-length": str(limit)})
+    assert await entrypoint.fetch(exact) == "photo-io-response"
+
+    oversized = SimpleNamespace(
+        method="PUT", url=url, headers={"content-length": str(limit + 1)}
+    )
+    response = await entrypoint.fetch(oversized)
+    assert response.status == 413
+    assert response.body == '{"detail":"Request body too large"}'
+    assert dispatched == [exact]
+    assert asgi_calls == []
+
+
+async def test_worker_keeps_profile_image_removal_bodyless(worker_module):
+    """Clearing a picture carries no body, so none may be declared on that route."""
+    module, asgi_calls = worker_module
+    durable_calls = []
+    names = []
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace(
+        API_RUNTIME=FakeDurableNamespace("api-runtime-response", durable_calls, names)
+    )
+    url = "https://api.example.com/api/v1/me/media/avatar"
+
+    empty_stream = SimpleNamespace(
+        method="DELETE", url=url, headers={}, body=object()
+    )
+    assert await entrypoint.fetch(empty_stream) == "api-runtime-response"
+
+    declared = SimpleNamespace(
+        method="DELETE", url=url, headers={"content-length": "1"}
+    )
+    response = await entrypoint.fetch(declared)
+    assert response.status == 413
+    assert asgi_calls == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://api.example.com/api/v1/me/",
+        "https://api.example.com/api/v1/me/media",
+        "https://api.example.com/api/v1/members",
+    ],
+)
+async def test_profile_edit_allowance_does_not_widen_to_neighbouring_paths(
+    worker_module, url
+):
+    module, asgi_calls = worker_module
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace()
+
+    response = await entrypoint.fetch(
+        SimpleNamespace(method="PATCH", url=url, headers={"content-length": "1"})
+    )
+    assert response.status == 413
     assert asgi_calls == []

@@ -2,7 +2,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Avatar, BottomSheet, SheetAction } from '@/components/ui';
+import { AuthorAvatar } from '@/components/authenticated-avatar';
+import { BottomSheet, SheetAction } from '@/components/ui';
 import { colors, radii, spacing, type } from '@/constants/theme';
 import { useRepliesQuery } from '@/hooks/use-social';
 import type { Comment, CommentThread } from '@/types/models';
@@ -29,7 +30,7 @@ export function CommentRow({ comment, canDelete, isReply = false, isOwn = false,
   const [menuOpen, setMenuOpen] = useState(false);
 
   return <View style={[styles.row, isReply && styles.replyRow]}>
-    <Avatar name={comment.author.name} size={isReply ? 30 : 36} />
+    <AuthorAvatar author={comment.author} size={isReply ? 30 : 36} />
     <View style={styles.copy}>
       <Pressable
         accessibilityHint="Long press for actions"

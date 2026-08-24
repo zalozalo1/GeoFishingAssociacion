@@ -157,10 +157,18 @@ class TripUpdateRequest(TripFields):
 
 
 class AuthorResponse(APIModel):
-    """The public identity attached to shared journal content."""
+    """The public identity attached to shared journal content.
+
+    The picture fields are absent for a companion tagged on a trip: that list is a stored
+    name snapshot, so it carries no live pointer and those chips render initials. Every
+    author read from `users` supplies both, and `avatar_version` is what the client caches
+    the image under, so replacing a picture invalidates it without changing its id.
+    """
 
     id: UUID
     name: str
+    avatar_media_id: UUID | None = None
+    avatar_version: datetime | None = None
 
 
 class MemberListResponse(APIModel):

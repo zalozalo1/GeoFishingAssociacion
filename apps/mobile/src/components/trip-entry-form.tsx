@@ -26,6 +26,7 @@ import {
 } from '@/services/media';
 import { getWeatherSuggestion, type WeatherSuggestion } from '@/services/weather';
 import { useAuthStore } from '@/stores/auth-store';
+import { usePreference } from '@/stores/preferences-store';
 import type { Author, FishingMode, Trip } from '@/types/models';
 
 import { LocationPickerMap } from './LocationPickerMap';
@@ -121,7 +122,9 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
   const [draftTripId] = useState(() => trip?.id ?? randomUUID());
   const [serverTrip, setServerTrip] = useState<Trip | undefined>(trip);
   const [spot, setSpot] = useState(trip?.spotName ?? '');
-  const [fishingMode, setFishingMode] = useState<FishingMode>(trip?.fishingMode ?? 'shore');
+  // Editing keeps the trip's own answer; only a new trip falls back to the preference.
+  const defaultFishingMode = usePreference('defaultFishingMode');
+  const [fishingMode, setFishingMode] = useState<FishingMode>(trip?.fishingMode ?? defaultFishingMode);
   const [guests, setGuests] = useState(trip?.participants ?? '');
   const [companions, setCompanions] = useState<Author[]>(trip?.participantMembers ?? []);
   const [targetSpecies, setTargetSpecies] = useState(trip?.targetSpecies ?? '');

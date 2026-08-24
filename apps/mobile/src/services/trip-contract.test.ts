@@ -42,6 +42,9 @@ const input: FinishedTripInput = {
 
 const attemptedTrip = serializeTripInput(input);
 const author = { id: '22222222-2222-4222-8222-222222222222', name: 'Ana' };
+// An author who has set no profile picture maps to a null image, not a missing key:
+// every avatar call site reads the field, so it must always be present.
+const mappedAuthor = { ...author, avatar: null };
 const recoveredTrip: TripDto = {
   id: '11111111-1111-4111-8111-111111111111',
   user_id: author.id,
@@ -205,11 +208,11 @@ test('trip page response maps counts, cover photo, cursor, and nullable finish t
   assert.equal(result.items[0]?.coverMediaKind, 'image');
   assert.deepEqual(result.items[0]?.baits, ['worm', 'Sweet corn']);
   assert.equal(result.items[0]?.participants, 'Ana, Giorgi');
-  assert.deepEqual(result.items[0]?.participantMembers, [author]);
+  assert.deepEqual(result.items[0]?.participantMembers, [mappedAuthor]);
   assert.equal(result.items[0]?.endedAt, trip.started_at);
   // A shared feed row carries its own author; the card must never fall back to the
   // signed-in member's name, which was correct only while trips were private.
-  assert.deepEqual(result.items[0]?.author, author);
+  assert.deepEqual(result.items[0]?.author, mappedAuthor);
   assert.equal(result.items[0]?.reactionCount, 4);
   assert.equal(result.items[0]?.commentCount, 2);
   assert.equal(result.items[0]?.viewerReaction, 'fish');

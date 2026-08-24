@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 
 from geofishing_api.dependencies import configure_local_services
 from geofishing_api.request_limits import RequestBodyLimitMiddleware
-from geofishing_api.routers import admin, auth, journal, photos, social
+from geofishing_api.routers import admin, auth, journal, photos, profile, social
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +34,7 @@ def create_app(*, local_runtime: bool = True) -> FastAPI:
     app.include_router(admin.router, prefix="/api/v1")
     app.include_router(journal.router, prefix="/api/v1")
     app.include_router(photos.router, prefix="/api/v1")
+    app.include_router(profile.router, prefix="/api/v1")
     app.include_router(social.router, prefix="/api/v1")
     app.add_middleware(RequestBodyLimitMiddleware)
     if local_runtime:
