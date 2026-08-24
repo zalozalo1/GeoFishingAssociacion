@@ -7,10 +7,11 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, status
 
 from geofishing_api.dependencies import CurrentUser, ServicesDep
-from geofishing_api.repositories import MAX_PHOTOS_PER_TRIP
+from geofishing_api.repositories import MAX_MEMBER_PAGE, MAX_PHOTOS_PER_TRIP
 from geofishing_api.schemas.journal import (
     DeleteTripResponse,
     JournalOverviewResponse,
+    MemberListResponse,
     TripCreateRequest,
     TripDetailResponse,
     TripListResponse,
@@ -24,6 +25,12 @@ from geofishing_api.time import isoformat, parse_datetime, utc_now
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Journal"])
 allowed_photo_types = {"image/jpeg", "image/png", "image/webp", "image/heic"}
+# A trip's media can be a clip as well as a still. The two formats below are what a phone
+# camera roll actually yields; anything else is re-encoded by the client before upload.
+# `photos` stores both kinds -- `content_type` already tells them apart -- so a clip needs
+# no new table, only its own byte ceiling, because one is worth many stills.
+allowed_video_types = {"video/mp4", "video/quicktime"}
+allowed_media_types = allowed_photo_types | allowed_video_types
 
 
 def encode_cursor(trip: dict) -> str:
@@ -52,6 +59,24 @@ def decode_cursor(value: str | None) -> tuple[str, str] | None:
 @router.get("/journal/overview", response_model=JournalOverviewResponse)
 async def overview(user: CurrentUser, services: ServicesDep) -> JournalOverviewResponse:
     return JournalOverviewResponse.model_validate(await services.journal.overview(user["id"]))
+
+
+@router.get("/members", response_model=MemberListResponse)
+async def list_members(
+    user: CurrentUser,
+    services: ServicesDep,
+    q: str = Query(default="", max_length=100),
+    limit: int = Query(default=10, ge=1, le=MAX_MEMBER_PAGE),
+) -> MemberListResponse:
+    """Search active members so a trip can name the people it was fished with.
+
+    Only the id and display name leave this endpoint: it exists to label a companion, not
+    to expose the member list. The caller is filtered out because a trip's author is
+    already recorded as its author.
+    """
+    return MemberListResponse.model_validate(
+        {"items": await services.journal.search_members(user["id"], q, limit)}
+    )
 
 
 def resolve_author(author: str | None, user: dict) -> str | None:
@@ -230,13 +255,25 @@ async def put_photo(
         )
 
     content_type = (file.content_type or "application/octet-stream").split(";", 1)[0].lower()
-    if content_type not in allowed_photo_types:
-        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Unsupported photo format")
-    body = await file.read(services.settings.max_photo_bytes + 1)
+    if content_type not in allowed_media_types:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Unsupported media format")
+    # A clip gets its own ceiling. Reading the whole body is what the storage adapters take,
+    # so the ceiling is also the memory this request costs the Worker: keep it deliberate.
+    is_video = content_type in allowed_video_types
+    max_bytes = (
+        services.settings.max_video_bytes if is_video else services.settings.max_photo_bytes
+    )
+    body = await file.read(max_bytes + 1)
     if not body:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Photo must not be empty")
-    if len(body) > services.settings.max_photo_bytes:
-        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Photo is too large")
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Video must not be empty" if is_video else "Photo must not be empty",
+        )
+    if len(body) > max_bytes:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            "Video is too large" if is_video else "Photo is too large",
+        )
 
     # Every first-write attempt gets a private object. If two attempts overlap, the D1 loser
     # can delete its own object without risking the immutable winner's bytes.

@@ -11,7 +11,7 @@ import type {
 } from '@/types/models';
 
 import { ApiError, apiFetch, uploadApiForm } from './api';
-import type { PhotoDraft } from './media';
+import type { MediaDraft } from './media';
 import {
   assertRecoveredTripCreate,
   buildDeleteTripPath,
@@ -159,12 +159,18 @@ export async function deleteTrip(id: string, version: number, photoCount: number
   return { tripId: dto.trip_id };
 }
 
-export async function uploadTripPhoto(tripId: string, draft: PhotoDraft): Promise<PhotoRecord> {
+/**
+ * Upload one photo or video against its client-generated id.
+ *
+ * The endpoint is the same for both kinds -- the API tells them apart by the declared
+ * content type -- so a retry after a lost response is still idempotent on the draft's id.
+ */
+export async function uploadTripMedia(tripId: string, draft: MediaDraft): Promise<PhotoRecord> {
   const form = new FormData();
   form.append('file', {
     uri: draft.uri,
-    name: `${draft.id}.jpg`,
-    type: 'image/jpeg',
+    name: draft.fileName,
+    type: draft.mimeType,
   } as unknown as Blob);
   form.append('captured_at', draft.capturedAt);
   const dto = await uploadApiForm<PhotoDto>(

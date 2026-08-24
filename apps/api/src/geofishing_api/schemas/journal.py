@@ -1,12 +1,29 @@
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, computed_field, field_validator, model_validator
 
 from geofishing_api.enums import Reaction
 from geofishing_api.schemas.common import APIModel
 from geofishing_api.schemas.photos import PhotoResponse
+
+MAX_BAITS = 8
+MAX_BAIT_LENGTH = 100
+MAX_PARTICIPANT_MEMBERS = 10
+
+
+def _deduplicate(values: list[str]) -> list[str]:
+    """Keep the first spelling of each value, comparing case-insensitively."""
+    seen: set[str] = set()
+    kept: list[str] = []
+    for value in values:
+        key = value.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append(value)
+    return kept
 
 
 class TripFields(APIModel):
@@ -15,9 +32,14 @@ class TripFields(APIModel):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     participants: list[str] = Field(default_factory=list, max_length=50)
+    # Members tagged from the directory. Names are never taken from the request: the write
+    # path resolves each id against `users` and stores the canonical name alongside it.
+    participant_ids: list[UUID] = Field(
+        default_factory=list, max_length=MAX_PARTICIPANT_MEMBERS
+    )
     target_species: list[str] = Field(default_factory=list, max_length=100)
     equipment: str = Field(min_length=1, max_length=500)
-    bait: str = Field(min_length=1, max_length=200)
+    baits: list[str] = Field(min_length=1, max_length=MAX_BAITS)
     water_temperature: float | None = Field(default=None, ge=-5, le=60)
     air_temperature_c: float | None = Field(default=None, ge=-100, le=70)
     wind_speed_kph: float | None = Field(default=None, ge=0, le=500)
@@ -35,7 +57,23 @@ class TripFields(APIModel):
     # models require it, and only `TripResponse` stays permissive, for rows written then.
     finished_at: datetime
 
-    @field_validator("spot_name", "equipment", "bait", mode="after")
+    @model_validator(mode="before")
+    @classmethod
+    def accept_legacy_single_bait(cls, data: Any) -> Any:
+        """Read a pre-multi-bait `bait` string as a one-item list.
+
+        `APIModel` forbids unknown fields, so an installed client still writing the retired
+        singular key would otherwise be answered 422 rather than understood.
+        """
+        if not isinstance(data, dict) or "bait" not in data:
+            return data
+        remaining = {key: value for key, value in data.items() if key != "bait"}
+        legacy = data["bait"]
+        if remaining.get("baits") is None and isinstance(legacy, str):
+            remaining["baits"] = [part for part in legacy.split(",") if part.strip()] or [legacy]
+        return remaining
+
+    @field_validator("spot_name", "equipment", mode="after")
     @classmethod
     def normalize_required_text(cls, value: str) -> str:
         normalized = value.strip()
@@ -58,18 +96,40 @@ class TripFields(APIModel):
         normalized = value.strip()
         return normalized or None
 
+    @field_validator("baits")
+    @classmethod
+    def normalize_baits(cls, values: list[str]) -> list[str]:
+        normalized = _deduplicate([value.strip() for value in values if value.strip()])
+        if not normalized:
+            raise ValueError("Choose at least one bait")
+        if any(len(value) > MAX_BAIT_LENGTH for value in normalized):
+            raise ValueError(f"Each bait must be at most {MAX_BAIT_LENGTH} characters")
+        return normalized
+
     @field_validator("participants")
     @classmethod
     def normalize_participants(cls, values: list[str]) -> list[str]:
-        normalized = [value.strip() for value in values if value.strip()]
+        normalized = _deduplicate([value.strip() for value in values if value.strip()])
         if any(len(value) > 100 for value in normalized):
             raise ValueError("Each participant must be at most 100 characters")
         return normalized
 
+    @field_validator("participant_ids")
+    @classmethod
+    def normalize_participant_ids(cls, values: list[UUID]) -> list[UUID]:
+        seen: set[UUID] = set()
+        kept: list[UUID] = []
+        for value in values:
+            if value in seen:
+                continue
+            seen.add(value)
+            kept.append(value)
+        return kept
+
     @field_validator("target_species")
     @classmethod
     def normalize_target_species(cls, values: list[str]) -> list[str]:
-        normalized = [value.strip() for value in values if value.strip()]
+        normalized = _deduplicate([value.strip() for value in values if value.strip()])
         if any(len(value) > 200 for value in normalized):
             raise ValueError("Each target species must be at most 200 characters")
         return normalized
@@ -103,6 +163,12 @@ class AuthorResponse(APIModel):
     name: str
 
 
+class MemberListResponse(APIModel):
+    """The member directory the trip form's companion picker searches."""
+
+    items: list[AuthorResponse]
+
+
 class TripResponse(TripFields):
     # Trips written by the retired live-session flow can still carry no end time. Reads stay
     # permissive so historic rows remain readable; writing one back fills the gap.
@@ -110,13 +176,24 @@ class TripResponse(TripFields):
     id: UUID
     user_id: UUID
     author: AuthorResponse
+    # The tagged members with the name each carried when the trip was written.
+    # `participant_ids` holds the same ids; this adds the labels a reader needs to render
+    # the trip without a second request.
+    participant_members: list[AuthorResponse] = Field(default_factory=list)
     version: int
     updated_at: datetime
     photo_count: int
     cover_photo_id: UUID | None
+    cover_content_type: str | None = None
     reaction_count: int
     comment_count: int
     viewer_reaction: Reaction | None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def bait(self) -> str:
+        """The retired single-bait spelling, kept so an older client still renders a trip."""
+        return ", ".join(self.baits)
 
 
 class TripListResponse(APIModel):

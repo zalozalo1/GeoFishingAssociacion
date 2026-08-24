@@ -95,8 +95,10 @@ The V1 mobile contract is direct REST rather than an operation envelope:
 - `GET /api/v1/trips/{id}` returns one aggregate readable by any active member.
 - `POST /api/v1/trips`, `PUT /api/v1/trips/{id}`, and
   `DELETE /api/v1/trips/{id}` are server-authoritative mutations.
-- `PUT /api/v1/trips/{trip_id}/photos/{photo_id}` is an idempotent multipart upload.
+- `PUT /api/v1/trips/{trip_id}/photos/{photo_id}` is an idempotent multipart upload of one media
+  item, photo or video; the declared content type decides which limit applies.
 - `GET /api/v1/photos/{photo_id}/content` re-checks visibility before returning private media.
+- `GET /api/v1/members` is a bounded id-and-name directory, used to tag trip companions.
 - `GET`/`POST /api/v1/trips/{id}/comments`, `GET /api/v1/comments/{id}/replies`, and
   `DELETE /api/v1/comments/{id}` carry the conversation on a trip.
 - `PUT`/`DELETE /api/v1/trips/{id}/reaction` and `GET /api/v1/trips/{id}/reactions` carry the
@@ -125,6 +127,29 @@ database descendants -- now including its comments and reactions -- and then bes
 referenced objects. Operators must retain a D1-reference-to-R2 reconciliation procedure because D1
 and R2 cannot participate in one atomic transaction. Age-only lifecycle deletion is not safe
 because live and orphan objects share the same prefix.
+
+## Trip media, baits and companions
+
+One `photos` table holds both stills and clips: it already carries `content_type`, so a second
+table would buy nothing and split every count, cap, and cleanup path in two. Videos get their own
+byte ceiling because that ceiling is the peak memory a media request costs the Worker, which reads
+and writes each object whole. `cover_photo_id` prefers a still, and `cover_content_type` says which
+kind was chosen, so a feed card can badge a video-covered trip instead of decoding video bytes as
+an image -- and no list surface ever mounts a player.
+
+A trip's baits are a list (`baits_json`), because a day is rarely fished on one bait and a journal
+that records only the first loses the part worth reading back. The retired `initial_bait` /
+`current_bait` columns stay NOT NULL and keep the comma-joined spelling, and the response mirrors
+it back as a computed `bait` field, so the migration is reversible and an installed client keeps
+rendering trips across the deploy.
+
+Companions are stored as an `{id, name}` snapshot resolved from `users` at write time, not as bare
+ids resolved on read. Reading is the hot path: resolving ids per trip would add a fan-out query to
+every feed page and can exceed D1's per-statement parameter limit at 50 trips. The snapshot costs
+one bounded lookup on the low-frequency write path and nothing at all on reads. The name is always
+the directory's, never the client's, and an id that no longer belongs to an active member is
+dropped rather than rejected, so a later suspension cannot block an unrelated edit. Guests without
+an account remain free text in `participants_json`.
 
 ## Reactions and comments
 
@@ -181,9 +206,10 @@ The data path is designed around free-plan limits:
   the response is materialized in one Worker invocation -- a bounding-box or cursor contract is,
   and it is a release requirement before the club's live trip count approaches 200.
 - Mobile revalidation is event-driven instead of polling.
-- Photos are size/count bounded, cached on-device, and stored in R2 rather than D1.
-- A pre-parser limiter caps ordinary bodies at 64 KiB and the exact photo upload route at the
-  configured file limit plus 32 KiB of multipart framing/form overhead.
+- Photos and videos are size/count bounded, cached on-device, and stored in R2 rather than D1.
+- A pre-parser limiter caps ordinary bodies at 64 KiB and the exact media upload route at the
+  larger of the configured photo and video limits plus 32 KiB of multipart framing/form overhead;
+  the endpoint applies the per-kind limit once the content type is known.
 - D1 and R2 usage must be monitored; free allowances are hard failure thresholds, not automatic
   paid overage.
 

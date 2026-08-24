@@ -9,13 +9,24 @@ import { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { BaitPicker } from '@/components/bait-picker';
+import { CompanionsPicker } from '@/components/companions-picker';
+import { SpotSearchField } from '@/components/spot-search-field';
 import { Button, Field } from '@/components/ui';
 import { colors, layout, radii, spacing, type } from '@/constants/theme';
-import { useSaveTripMutation, useUploadTripPhotosMutation } from '@/hooks/use-trips';
-import { MAX_TRIP_PHOTOS, pickPhotoDraft, pickPhotoDraftsFromLibrary, type PhotoDraft } from '@/services/media';
+import { useSaveTripMutation, useUploadTripMediaMutation } from '@/hooks/use-trips';
+import type { PlaceResult } from '@/services/geocoding';
+import {
+  MAX_TRIP_MEDIA,
+  MAX_VIDEO_SECONDS,
+  MediaPickError,
+  pickMediaDraftsFromLibrary,
+  pickPhotoDraft,
+  recordVideoDraft,
+  type MediaDraft,
+} from '@/services/media';
 import { getWeatherSuggestion, type WeatherSuggestion } from '@/services/weather';
 import { useAuthStore } from '@/stores/auth-store';
-import type { FishingMode, Trip } from '@/types/models';
+import type { Author, FishingMode, Trip } from '@/types/models';
 
 import { LocationPickerMap } from './LocationPickerMap';
 
@@ -105,16 +116,17 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
   const compact = width < 380 || fontScale > 1.15;
   const connectionUnavailable = network.isConnected === false || network.isInternetReachable === false;
   const saveMutation = useSaveTripMutation();
-  const uploadMutation = useUploadTripPhotosMutation();
+  const uploadMutation = useUploadTripMediaMutation();
   const now = new Date();
   const [draftTripId] = useState(() => trip?.id ?? randomUUID());
   const [serverTrip, setServerTrip] = useState<Trip | undefined>(trip);
   const [spot, setSpot] = useState(trip?.spotName ?? '');
   const [fishingMode, setFishingMode] = useState<FishingMode>(trip?.fishingMode ?? 'shore');
-  const [participants, setParticipants] = useState(trip?.participants ?? '');
+  const [guests, setGuests] = useState(trip?.participants ?? '');
+  const [companions, setCompanions] = useState<Author[]>(trip?.participantMembers ?? []);
   const [targetSpecies, setTargetSpecies] = useState(trip?.targetSpecies ?? '');
   const [equipment, setEquipment] = useState(trip?.equipment ?? '');
-  const [bait, setBait] = useState(trip?.bait ?? '');
+  const [baits, setBaits] = useState<string[]>(trip?.baits ?? []);
   const [waterTemperature, setWaterTemperature] = useState(trip?.waterTemperature == null ? '' : String(trip.waterTemperature));
   const [airTemperature, setAirTemperature] = useState(trip?.airTemperatureC == null ? '' : String(trip.airTemperatureC));
   const [windSpeed, setWindSpeed] = useState(trip?.windSpeedKph == null ? '' : String(trip.windSpeedKph));
@@ -132,14 +144,14 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
   const [weather, setWeather] = useState<WeatherSuggestion | null>(null);
   const [weatherAccepted, setWeatherAccepted] = useState(false);
   const [weatherBusy, setWeatherBusy] = useState(false);
-  const [setupPhoto, setSetupPhoto] = useState<PhotoDraft | null>(null);
-  const [tripPhotos, setTripPhotos] = useState<PhotoDraft[]>([]);
+  const [setupPhoto, setSetupPhoto] = useState<MediaDraft | null>(null);
+  const [tripMedia, setTripMedia] = useState<MediaDraft[]>([]);
   const [catchRating, setCatchRating] = useState<number | null>(trip?.catchRating ?? null);
   const [catchReview, setCatchReview] = useState(trip?.catchReview ?? '');
   const busy = saveMutation.isPending || uploadMutation.isPending;
-  const selectedPhotoCount = (setupPhoto ? 1 : 0) + tripPhotos.length;
-  const existingPhotoCount = serverTrip?.photoCount ?? 0;
-  const totalPhotoCount = existingPhotoCount + selectedPhotoCount;
+  const selectedMediaCount = (setupPhoto ? 1 : 0) + tripMedia.length;
+  const existingMediaCount = serverTrip?.photoCount ?? 0;
+  const totalMediaCount = existingMediaCount + selectedMediaCount;
 
   const invalidateSuggestedWeather = () => {
     setWeather(null); setWeatherAccepted(false); setWeatherSource(null); setWeatherObservedAt(null);
@@ -148,6 +160,10 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
   const setCoordinates = ({ latitude: nextLat, longitude: nextLng }: { latitude: number; longitude: number }) => {
     setLatitude(nextLat); setLongitude(nextLng); invalidateSuggestedWeather();
   };
+
+  // Choosing a searched place sets the name and the pin together, so a trip cannot end up
+  // labelled "Turtle Lake" with a pin somewhere else.
+  const selectSpot = (place: PlaceResult) => setCoordinates(place);
 
   const setManualWeather = (value: string) => {
     setWeatherSummary(value); setWeatherAccepted(false); setWeatherSource(null); setWeatherObservedAt(null);
@@ -188,8 +204,8 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
   const addSetupPhoto = (source: 'camera' | 'library') => {
     void (async () => {
       try {
-        if (!setupPhoto && totalPhotoCount >= MAX_TRIP_PHOTOS) {
-          Alert.alert('Photo limit reached', `A trip can have up to ${MAX_TRIP_PHOTOS} photos.`);
+        if (!setupPhoto && totalMediaCount >= MAX_TRIP_MEDIA) {
+          Alert.alert('Media limit reached', `A trip can hold up to ${MAX_TRIP_MEDIA} photos and videos.`);
           return;
         }
         const photo = await pickPhotoDraft(source);
@@ -210,31 +226,63 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
     ],
   );
 
-  const addTripPhotos = async () => {
+  const remainingMediaSlots = () => {
+    const remaining = MAX_TRIP_MEDIA - totalMediaCount;
+    if (remaining <= 0) {
+      Alert.alert('Media limit reached', `A trip can hold up to ${MAX_TRIP_MEDIA} photos and videos.`);
+      return 0;
+    }
+    return remaining;
+  };
+
+  const keepNewMedia = (selected: MediaDraft[]) => setTripMedia((current) => {
+    const existingUris = new Set([setupPhoto?.originalUri, ...current.map((item) => item.originalUri)].filter(Boolean));
+    return [...current, ...selected.filter((item) => !existingUris.has(item.originalUri))]
+      .slice(0, MAX_TRIP_MEDIA - existingMediaCount - (setupPhoto ? 1 : 0));
+  });
+
+  const addTripMedia = async () => {
     try {
-      const remaining = MAX_TRIP_PHOTOS - totalPhotoCount;
-      if (remaining <= 0) {
-        Alert.alert('Photo limit reached', `A trip can have up to ${MAX_TRIP_PHOTOS} photos.`);
-        return;
-      }
-      const selected = await pickPhotoDraftsFromLibrary(remaining);
-      setTripPhotos((current) => {
-        const existingUris = new Set([setupPhoto?.originalUri, ...current.map((item) => item.originalUri)].filter(Boolean));
-        return [...current, ...selected.filter((photo) => !existingUris.has(photo.originalUri))]
-          .slice(0, MAX_TRIP_PHOTOS - existingPhotoCount - (setupPhoto ? 1 : 0));
-      });
+      const remaining = remainingMediaSlots();
+      if (!remaining) return;
+      const { drafts, rejected } = await pickMediaDraftsFromLibrary(remaining);
+      keepNewMedia(drafts);
+      // A clip the API would refuse is reported here rather than after a long upload, and
+      // the rest of the selection is kept instead of being discarded with it.
+      if (rejected.length) Alert.alert('Some items were not added', [...new Set(rejected)].join('\n\n'));
     } catch (error) {
-      Alert.alert('Could not add images', error instanceof Error ? error.message : 'Try again');
+      Alert.alert('Could not add media', error instanceof Error ? error.message : 'Try again');
     }
   };
+
+  const recordTripVideo = async () => {
+    try {
+      if (!remainingMediaSlots()) return;
+      const clip = await recordVideoDraft();
+      if (clip) keepNewMedia([clip]);
+    } catch (error) {
+      const message = error instanceof MediaPickError || error instanceof Error ? error.message : 'Try again';
+      Alert.alert('Could not add the video', message);
+    }
+  };
+
+  const chooseTripMedia = () => Alert.alert(
+    'Add media',
+    `Choose photos and videos from your library, or record a clip of up to ${MAX_VIDEO_SECONDS} seconds.`,
+    [
+      { text: 'Choose from library', onPress: () => void addTripMedia() },
+      { text: 'Record a video', onPress: () => void recordTripVideo() },
+      { text: 'Cancel', style: 'cancel' },
+    ],
+  );
 
   const submit = async () => {
     if (!user) return;
     if (connectionUnavailable) {
       return Alert.alert('Connection required', 'Reconnect to save this trip to your account. Your entries and selected photos will stay in this form.');
     }
-    if (!spot.trim() || !equipment.trim() || !bait.trim() || latitude == null || longitude == null) {
-      return Alert.alert('A few details are missing', 'Add a spot, setup, bait, and location to save this trip.');
+    if (!spot.trim() || !equipment.trim() || !baits.length || latitude == null || longitude == null) {
+      return Alert.alert('A few details are missing', 'Add a spot, setup, at least one bait, and a location to save this trip.');
     }
     const pressureValue = pressure ? Number(pressure) : null;
     if (pressure && !Number.isFinite(pressureValue)) return Alert.alert('Check the pressure', 'Enter pressure in hPa, for example 1013.');
@@ -246,7 +294,13 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
     if (windSpeed && !Number.isFinite(windSpeedValue)) return Alert.alert('Check the wind speed', 'Enter a number in km/h, for example 12.');
     try {
       const common = {
-        spotName: spot, fishingMode, participants, targetSpecies, equipment, bait,
+        spotName: spot,
+        fishingMode,
+        participants: guests,
+        participantIds: companions.map((member) => member.id),
+        targetSpecies,
+        equipment,
+        baits,
         waterTemperature: waterTemperatureValue,
         airTemperatureC: airTemperatureValue,
         windSpeedKph: windSpeedValue,
@@ -263,20 +317,20 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
       const savedTrip = await saveMutation.mutateAsync({ id: draftTripId, version: serverTrip?.version, input });
       setServerTrip(savedTrip);
 
-      const drafts = [setupPhoto, ...tripPhotos]
-        .filter((photo): photo is PhotoDraft => photo != null)
-        .filter((photo, index, all) => all.findIndex((item) => item.id === photo.id) === index);
+      const drafts = [setupPhoto, ...tripMedia]
+        .filter((item): item is MediaDraft => item != null)
+        .filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index);
       if (drafts.length) {
         const result = await uploadMutation.mutateAsync({ tripId: savedTrip.id, drafts });
         const uploaded = new Set(result.uploadedIds);
         if (uploaded.size) {
           setServerTrip((current) => current ? {
             ...current,
-            photoCount: Math.min(MAX_TRIP_PHOTOS, (current.photoCount ?? 0) + uploaded.size),
+            mediaCount: Math.min(MAX_TRIP_MEDIA, (current.photoCount ?? 0) + uploaded.size),
           } : current);
         }
         if (setupPhoto && uploaded.has(setupPhoto.id)) setSetupPhoto(null);
-        setTripPhotos((current) => current.filter((photo) => !uploaded.has(photo.id)));
+        setTripMedia((current) => current.filter((item) => !uploaded.has(item.id)));
         if (result.failures.length) {
           const transportFailures = result.failures.filter((failure) => failure.status === 0);
           const serverFailures = result.failures.filter((failure) => failure.status != null && failure.status >= 500);
@@ -293,8 +347,8 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
             guidance.push(`${serverFailures.length} upload${serverFailures.length === 1 ? '' : 's'} hit a temporary server problem. Tap Save again shortly.`);
           }
           Alert.alert(
-            'Trip saved; some photos need attention',
-            `${guidance.join('\n\n')} Unuploaded photos remain selected in this form.`,
+            'Trip saved; some media needs attention',
+            `${guidance.join('\n\n')} Anything that did not upload stays selected in this form.`,
           );
           return;
         }
@@ -314,8 +368,13 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
       <DateRow compact={compact} label="End time" value={endedAt} onChange={(date) => setEndedAt(new Date(endedAt.getFullYear(), endedAt.getMonth(), endedAt.getDate(), date.getHours(), date.getMinutes()))} mode="time" />
     </View>
 
-    <SectionTitle number="2" title="Where did you fish?" body="Use GPS or tap the map to drop the pin exactly where you want it." />
-    <Field label="Fishing spot" value={spot} onChangeText={setSpot} placeholder="Lake, river, or secret spot" />
+    <SectionTitle number="2" title="Where did you fish?" body="Search the water by name, or tap the map to drop the pin exactly where you want it." />
+    <SpotSearchField
+      bias={latitude == null || longitude == null ? null : { latitude, longitude }}
+      onChangeText={setSpot}
+      onSelectPlace={selectSpot}
+      value={spot}
+    />
     <LocationPickerMap latitude={latitude} longitude={longitude} onLocationChange={setCoordinates} height={230} />
     <Button title="Use my current location" variant="secondary" onPress={() => void locate()} />
     <View style={[styles.coordinateRow, compact && styles.stackGrid]}>
@@ -325,7 +384,7 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
 
     <SectionTitle number="3" title="How did you fish?" />
     <ModeChoice value={fishingMode} onChange={setFishingMode} />
-    <BaitPicker value={bait} onChange={setBait} />
+    <BaitPicker value={baits} onChange={setBaits} />
     <Field label="Rod and setup" value={equipment} onChangeText={setEquipment} placeholder="Rod, reel, line and rig…" />
     <Pressable accessibilityRole="button" accessibilityLabel="Add a bait or setup photo" onPress={chooseSetupPhoto} style={({ pressed }) => [styles.photoButton, pressed && styles.pressed]}>
       <View style={styles.photoButtonIcon}><Ionicons name="camera-outline" size={24} color={colors.primaryDark} /></View>
@@ -381,7 +440,13 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
       <Ionicons name={showMore ? 'chevron-up' : 'chevron-down'} size={19} color={colors.primaryDark} />
     </Pressable>
     {showMore ? <View style={styles.moreFields}>
-      <Field label="Fishing with" value={participants} onChangeText={setParticipants} placeholder="Names, separated by commas" />
+      <CompanionsPicker
+        guests={guests}
+        members={companions}
+        onChangeGuests={setGuests}
+        onChangeMembers={setCompanions}
+        viewerId={user.id}
+      />
       <Field label="Target species" value={targetSpecies} onChangeText={setTargetSpecies} placeholder="Trout, carp…" />
       <Field label="Trip notes" value={notes} onChangeText={setNotes} placeholder="Water clarity, technique, memorable moments…" multiline />
     </View> : null}
@@ -391,14 +456,25 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
       <StarRating value={catchRating} onChange={setCatchRating} />
       <Field label="Description" value={catchReview} onChangeText={setCatchReview} maxLength={2000} placeholder="What made the catching good, difficult, or memorable?" multiline />
 
-      <View style={styles.tripPhotosHead}><View style={styles.tripPhotosCopy}><Text style={styles.tripPhotosTitle}>Trip images</Text><Text style={styles.tripPhotosBody}>Choose up to {MAX_TRIP_PHOTOS} photos to keep with this trip.</Text></View>{totalPhotoCount ? <Text style={styles.photoCount}>{totalPhotoCount}/{MAX_TRIP_PHOTOS}</Text> : null}</View>
-      <Pressable accessibilityRole="button" accessibilityLabel="Add images from photo library" onPress={() => void addTripPhotos()} style={({ pressed }) => [styles.addImagesButton, pressed && styles.pressed]}>
-        <Ionicons name="images-outline" size={24} color={colors.primaryDark} /><Text style={styles.addImagesText}>Add images</Text>
+      <View style={styles.tripMediaHead}>
+        <View style={styles.tripMediaCopy}>
+          <Text style={styles.tripMediaTitle}>Trip media</Text>
+          <Text style={styles.tripMediaBody}>Keep up to {MAX_TRIP_MEDIA} photos and videos with this trip. Videos can run up to {MAX_VIDEO_SECONDS} seconds.</Text>
+        </View>
+        {totalMediaCount ? <Text style={styles.mediaCount}>{totalMediaCount}/{MAX_TRIP_MEDIA}</Text> : null}
+      </View>
+      <Pressable accessibilityRole="button" accessibilityLabel="Add photos or videos" onPress={chooseTripMedia} style={({ pressed }) => [styles.addImagesButton, pressed && styles.pressed]}>
+        <Ionicons name="images-outline" size={24} color={colors.primaryDark} /><Text style={styles.addImagesText}>Add media</Text>
       </Pressable>
-      {tripPhotos.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photoStrip}>
-        {tripPhotos.map((photo, index) => <View key={`${photo.uri}-${index}`} style={styles.galleryPreview}>
-          <Image accessibilityLabel={`Selected trip image ${index + 1} of ${tripPhotos.length}`} source={{ uri: photo.uri }} style={styles.galleryImage} />
-          <Pressable accessibilityRole="button" accessibilityLabel={`Remove selected image ${index + 1}`} onPress={() => setTripPhotos((current) => current.filter((_, itemIndex) => itemIndex !== index))} style={styles.removePhoto}><Ionicons name="close" size={19} color={colors.white} /></Pressable>
+      {tripMedia.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photoStrip}>
+        {tripMedia.map((item, index) => <View key={item.id} style={styles.galleryPreview}>
+          {item.kind === 'video'
+            ? <View style={styles.videoPreview}>
+              <Ionicons name="videocam" size={26} color={colors.onDarkSoft} />
+              <Text style={styles.videoPreviewText}>{item.durationMs ? `${Math.round(item.durationMs / 1000)}s` : 'Video'}</Text>
+            </View>
+            : <Image accessibilityLabel={`Selected trip photo ${index + 1} of ${tripMedia.length}`} source={{ uri: item.uri }} style={styles.galleryImage} />}
+          <Pressable accessibilityRole="button" accessibilityLabel={`Remove selected ${item.kind === 'video' ? 'video' : 'photo'} ${index + 1}`} onPress={() => setTripMedia((current) => current.filter((_, itemIndex) => itemIndex !== index))} style={styles.removePhoto}><Ionicons name="close" size={19} color={colors.white} /></Pressable>
         </View>)}
       </ScrollView> : null}
     </>
@@ -535,11 +611,11 @@ const styles = StyleSheet.create({
   starButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   ratingLabel: { ...type.caption, fontWeight: '600', color: colors.warning },
   pressed: { opacity: 0.75 },
-  tripPhotosHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginTop: spacing.sm },
-  tripPhotosCopy: { flex: 1, gap: 2 },
-  tripPhotosTitle: { ...type.subhead, color: colors.ink },
-  tripPhotosBody: { ...type.caption, color: colors.muted },
-  photoCount: {
+  tripMediaHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginTop: spacing.sm },
+  tripMediaCopy: { flex: 1, gap: 2 },
+  tripMediaTitle: { ...type.subhead, color: colors.ink },
+  tripMediaBody: { ...type.caption, color: colors.muted },
+  mediaCount: {
     minWidth: 44, height: 28, paddingHorizontal: spacing.sm, borderRadius: 14, ...type.caption,
     fontWeight: '800', color: colors.primaryDark, backgroundColor: colors.primaryFaint,
     textAlign: 'center', lineHeight: 28,
@@ -557,6 +633,11 @@ const styles = StyleSheet.create({
     width: 128, height: 128, borderRadius: radii.md, overflow: 'hidden', backgroundColor: colors.surfaceSunken,
   },
   galleryImage: { width: '100%', height: '100%' },
+  videoPreview: {
+    width: '100%', height: '100%', backgroundColor: colors.navyDeep,
+    alignItems: 'center', justifyContent: 'center', gap: 4,
+  },
+  videoPreviewText: { ...type.caption, fontWeight: '700', color: colors.onDarkSoft },
   stackGrid: { flexDirection: 'column' },
   fullWidth: { width: '100%' },
 });

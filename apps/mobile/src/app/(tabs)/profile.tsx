@@ -198,7 +198,13 @@ function Stat({ value, label }: { value: number | undefined; label: string }) {
   </View>;
 }
 
-/** One photo in the profile grid: the trip's cover, or its name when it has no photo. */
+/**
+ * One tile in the profile grid: the trip's cover photo, or its name.
+ *
+ * A grid of dozens of tiles is the wrong place for a video player, so a trip covered by a
+ * clip shows the same named tile as one with no media, badged with a camera. The clip
+ * plays on the trip's own page.
+ */
 function GridTile({ item, size, onOpen }: { item: TripFeedItem; size: number; onOpen: () => void }) {
   return <Pressable
     accessibilityLabel={`Trip at ${item.spotName}, ${shortDate(item.startedAt)}`}
@@ -206,7 +212,7 @@ function GridTile({ item, size, onOpen }: { item: TripFeedItem; size: number; on
     onPress={onOpen}
     style={({ pressed }) => [{ width: size, height: size }, styles.tile, pressed && styles.tilePressed]}
   >
-    {item.coverPhotoId
+    {item.coverPhotoId && item.coverMediaKind === 'image'
       ? <AuthenticatedImage
         accessibilityLabel=""
         ownerId={item.userId}
@@ -215,7 +221,11 @@ function GridTile({ item, size, onOpen }: { item: TripFeedItem; size: number; on
         version={item.updatedAt}
       />
       : <View style={styles.tileEmpty}>
-        <Ionicons color={colors.primary} name="fish-outline" size={22} />
+        <Ionicons
+          color={colors.primary}
+          name={item.coverPhotoId ? 'videocam-outline' : 'fish-outline'}
+          size={22}
+        />
         <Text numberOfLines={2} style={styles.tileName}>{item.spotName}</Text>
       </View>}
     {item.photoCount > 1 ? <View style={styles.tileBadge}>

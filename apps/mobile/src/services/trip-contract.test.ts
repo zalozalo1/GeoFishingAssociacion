@@ -21,9 +21,10 @@ const input: FinishedTripInput = {
   latitude: 42.151,
   longitude: 42.716,
   participants: ' Ana, , Giorgi ',
+  participantIds: ['44444444-4444-4444-8444-444444444444'],
   targetSpecies: 'Trout, Barbel',
   equipment: '  2.4 m spinning rod  ',
-  bait: '  worm  ',
+  baits: ['  worm  ', 'Sweet corn', 'WORM', '  '],
   waterTemperature: 14,
   airTemperatureC: 18,
   windSpeedKph: 9,
@@ -46,10 +47,12 @@ const recoveredTrip: TripDto = {
   user_id: author.id,
   author,
   ...attemptedTrip,
+  participant_members: [{ id: '44444444-4444-4444-8444-444444444444', name: 'Giorgi' }],
   version: 1,
   updated_at: '2026-08-20T10:01:00.000Z',
   photo_count: 0,
   cover_photo_id: null,
+  cover_content_type: null,
   reaction_count: 0,
   comment_count: 0,
   viewer_reaction: null,
@@ -59,8 +62,11 @@ test('trip input serializes to the backend snake_case write contract', () => {
   const dto = serializeTripInput(input);
   assert.equal(dto.spot_name, 'Rioni bend');
   assert.deepEqual(dto.participants, ['Ana', 'Giorgi']);
+  assert.deepEqual(dto.participant_ids, ['44444444-4444-4444-8444-444444444444']);
   assert.deepEqual(dto.target_species, ['Trout', 'Barbel']);
-  assert.equal(dto.bait, 'worm');
+  // Blanks are dropped and a repeated bait collapses case-insensitively, matching the
+  // server's own normalization so an idempotent retry compares equal to what it stored.
+  assert.deepEqual(dto.baits, ['worm', 'Sweet corn']);
   assert.equal(dto.weather_description, null);
   assert.equal(dto.weather_source, 'Open-Meteo');
   assert.equal(dto.finished_at, '2026-08-20T10:00:00.000Z');
@@ -70,8 +76,16 @@ test('trip input serializes to the backend snake_case write contract', () => {
 test('an unrelated edit preserves every other write field', () => {
   const dto = serializeTripInput({ ...input, spotName: 'Updated spot name' });
   assert.equal(dto.spot_name, 'Updated spot name');
-  assert.equal(dto.bait, 'worm');
+  assert.deepEqual(dto.baits, ['worm', 'Sweet corn']);
   assert.equal(dto.equipment, '2.4 m spinning rod');
+});
+
+test('a trip without a bait is rejected before it reaches the network', () => {
+  assert.throws(() => serializeTripInput({ ...input, baits: ['  '] }), /at least one bait/i);
+  assert.throws(
+    () => serializeTripInput({ ...input, baits: Array.from({ length: 9 }, (_, i) => `Bait ${i}`) }),
+    /at most 8 baits/i,
+  );
 });
 
 test('trip page path treats the backend cursor as opaque', () => {
@@ -115,9 +129,10 @@ test('ambiguous create recovery rejects a difference in every canonical write fi
     latitude: 42.152,
     longitude: 42.717,
     participants: ['Different person'],
+    participant_ids: ['55555555-5555-4555-8555-555555555555'],
     target_species: ['Different species'],
     equipment: 'Different setup',
-    bait: 'different bait',
+    baits: ['different bait'],
     water_temperature: 15,
     air_temperature_c: 19,
     wind_speed_kph: 10,
@@ -156,9 +171,11 @@ test('trip page response maps counts, cover photo, cursor, and nullable finish t
     latitude: 42.151,
     longitude: 42.716,
     participants: ['Ana', 'Giorgi'],
+    participant_ids: [author.id],
+    participant_members: [author],
     target_species: ['Trout'],
     equipment: 'Spinning rod',
-    bait: 'worm',
+    baits: ['worm', 'Sweet corn'],
     water_temperature: null,
     air_temperature_c: 18,
     wind_speed_kph: null,
@@ -176,6 +193,7 @@ test('trip page response maps counts, cover photo, cursor, and nullable finish t
     updated_at: '2026-08-20T10:01:00.000Z',
     photo_count: 1,
     cover_photo_id: '33333333-3333-4333-8333-333333333333',
+    cover_content_type: 'image/jpeg',
     reaction_count: 4,
     comment_count: 2,
     viewer_reaction: 'fish',
@@ -184,8 +202,10 @@ test('trip page response maps counts, cover photo, cursor, and nullable finish t
   assert.equal(result.nextCursor, 'next/opaque');
   assert.equal(result.items[0]?.coverPhotoId, trip.cover_photo_id);
   assert.equal(result.items[0]?.photoCount, 1);
-  assert.equal(result.items[0]?.bait, 'worm');
+  assert.equal(result.items[0]?.coverMediaKind, 'image');
+  assert.deepEqual(result.items[0]?.baits, ['worm', 'Sweet corn']);
   assert.equal(result.items[0]?.participants, 'Ana, Giorgi');
+  assert.deepEqual(result.items[0]?.participantMembers, [author]);
   assert.equal(result.items[0]?.endedAt, trip.started_at);
   // A shared feed row carries its own author; the card must never fall back to the
   // signed-in member's name, which was correct only while trips were private.
@@ -193,4 +213,86 @@ test('trip page response maps counts, cover photo, cursor, and nullable finish t
   assert.equal(result.items[0]?.reactionCount, 4);
   assert.equal(result.items[0]?.commentCount, 2);
   assert.equal(result.items[0]?.viewerReaction, 'fish');
+});
+
+test('a video cover is reported as one so a feed card badges it instead of decoding it', () => {
+  const trip: TripDto = {
+    id: '11111111-1111-4111-8111-111111111111',
+    user_id: author.id,
+    author,
+    spot_name: 'Rioni bend',
+    fishing_mode: 'shore',
+    latitude: 42.151,
+    longitude: 42.716,
+    participants: [],
+    participant_ids: [],
+    participant_members: [],
+    target_species: [],
+    equipment: 'Spinning rod',
+    baits: ['worm'],
+    water_temperature: null,
+    air_temperature_c: null,
+    wind_speed_kph: null,
+    air_pressure_hpa: null,
+    weather_summary: null,
+    weather_description: null,
+    weather_source: null,
+    weather_observed_at: null,
+    catch_rating: null,
+    catch_review: null,
+    notes: null,
+    started_at: '2026-08-20T08:00:00.000Z',
+    finished_at: '2026-08-20T10:00:00.000Z',
+    version: 1,
+    updated_at: '2026-08-20T10:01:00.000Z',
+    photo_count: 1,
+    cover_photo_id: '33333333-3333-4333-8333-333333333333',
+    cover_content_type: 'video/mp4',
+    reaction_count: 0,
+    comment_count: 0,
+    viewer_reaction: null,
+  };
+  assert.equal(mapTripPageDto({ items: [trip], next_cursor: null }).items[0]?.coverMediaKind, 'video');
+  // A trip with no media at all has no cover to classify, and must not be called a video.
+  const empty = { ...trip, cover_photo_id: null, cover_content_type: null, photo_count: 0 };
+  assert.equal(mapTripPageDto({ items: [empty], next_cursor: null }).items[0]?.coverMediaKind, 'image');
+});
+
+test('a pre-multi-bait response still renders, reading the retired joined spelling', () => {
+  const legacy = {
+    id: '11111111-1111-4111-8111-111111111111',
+    user_id: author.id,
+    author,
+    spot_name: 'Rioni bend',
+    fishing_mode: 'shore',
+    latitude: 42.151,
+    longitude: 42.716,
+    participants: ['Ana'],
+    target_species: [],
+    equipment: 'Spinning rod',
+    bait: 'worm, sweet corn',
+    water_temperature: null,
+    air_temperature_c: null,
+    wind_speed_kph: null,
+    air_pressure_hpa: null,
+    weather_summary: null,
+    weather_description: null,
+    weather_source: null,
+    weather_observed_at: null,
+    catch_rating: null,
+    catch_review: null,
+    notes: null,
+    started_at: '2026-08-20T08:00:00.000Z',
+    finished_at: '2026-08-20T10:00:00.000Z',
+    version: 1,
+    updated_at: '2026-08-20T10:01:00.000Z',
+    photo_count: 0,
+    cover_photo_id: null,
+    reaction_count: 0,
+    comment_count: 0,
+    viewer_reaction: null,
+  } as unknown as TripDto;
+  const mapped = mapTripPageDto({ items: [legacy], next_cursor: null }).items[0];
+  assert.deepEqual(mapped?.baits, ['worm', 'sweet corn']);
+  assert.deepEqual(mapped?.participantMembers, []);
 });

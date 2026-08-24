@@ -311,3 +311,53 @@ def test_public_journal_social_migration_preserves_trips_and_constrains_new_tabl
         assert any("idx_trips_started_live" in str(dict(step)) for step in plan)
     finally:
         connection.close()
+
+
+def test_bait_and_member_migration_backfills_the_existing_single_bait():
+    migrations = Path(__file__).parents[1] / "migrations"
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    try:
+        for migration in sorted(migrations.glob("*.sql")):
+            if migration.name == "0011_trip_baits_members_media.sql":
+                break
+            connection.executescript(migration.read_text(encoding="utf-8"))
+        connection.execute(
+            "INSERT INTO users(id,name,email,password_hash,status,role,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (
+                "user-1", "Angler", "angler@example.com", "hash", "active", "user",
+                "2026-08-01T08:00:00.000Z", "2026-08-01T08:00:00.000Z",
+            ),
+        )
+        connection.execute(
+            "INSERT INTO trips(id,user_id,spot_name,fishing_mode,latitude,longitude,equipment,"
+            "initial_bait,current_bait,notes,started_at,finished_at,version,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "trip-1", "user-1", "Lake", "shore", 41.7, 44.8, "Rod", "Sweet corn",
+                "Sweet corn", "original notes", "2026-08-01T08:00:00.000Z",
+                "2026-08-01T12:00:00.000Z", 3, "2026-08-01T12:00:00.000Z",
+            ),
+        )
+
+        connection.executescript(
+            (migrations / "0011_trip_baits_members_media.sql").read_text(encoding="utf-8")
+        )
+
+        row = connection.execute(
+            "SELECT spot_name,version,baits_json,participant_members_json,initial_bait "
+            "FROM trips WHERE id=?",
+            ("trip-1",),
+        ).fetchone()
+        # The single bait a trip already carried becomes its one-item list, and the legacy
+        # column keeps holding it so a rollback still reads the trip.
+        assert dict(row) == {
+            "spot_name": "Lake", "version": 3, "baits_json": '["Sweet corn"]',
+            "participant_members_json": "[]", "initial_bait": "Sweet corn",
+        }
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_users_active_name'"
+        ).fetchone() is not None
+    finally:
+        connection.close()

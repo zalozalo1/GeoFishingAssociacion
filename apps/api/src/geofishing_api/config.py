@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     refresh_rotation_grace_seconds: int = Field(default=10, ge=1, le=30)
     allowed_origins: list[str] = ["http://localhost:3000"]
     max_photo_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=25 * 1024 * 1024)
+    # A clip is uploaded and served in one piece, so this ceiling is also the peak memory a
+    # single media request costs the Worker. The client caps recording length to keep an
+    # ordinary trip clip well inside it; raising it here without measuring that is unsafe.
+    max_video_bytes: int = Field(default=25 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
     r2_endpoint_url: str | None = None
     r2_access_key_id: str | None = None
     r2_secret_access_key: str | None = None
@@ -59,6 +63,11 @@ class Settings(BaseSettings):
     email_verification_ttl_minutes: int = Field(default=15, ge=1, le=120)
     email_verification_max_attempts: int = Field(default=5, ge=1, le=20)
     email_verification_resend_seconds: int = Field(default=60, ge=0, le=3600)
+
+    @property
+    def max_media_bytes(self) -> int:
+        """The upload ceiling the body guard enforces before the media type is known."""
+        return max(self.max_photo_bytes, self.max_video_bytes)
 
     @property
     def smtp_configured(self) -> bool:

@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
 import { AdaptivePhoto } from '@/components/adaptive-photo';
+import { AuthenticatedVideo } from '@/components/authenticated-video';
 import { CommentsSheet } from '@/components/comments-sheet';
 import { ReactionBar } from '@/components/reaction-bar';
 import { ReactionSummarySheet } from '@/components/reaction-summary-sheet';
@@ -103,25 +104,25 @@ export function TripPostCard({
       accessibilityRole="button"
       onPress={handlePhotoTap}
     >
-      <AdaptivePhoto
+      {/* A card in a scrolling feed never mounts a player: a clip cover is a still frame
+          with a play badge, and tapping it opens the trip, where playback belongs. */}
+      {item.coverMediaKind === 'video' ? <View style={[styles.media, styles.videoCover]}>
+        <AuthenticatedVideo
+          accessibilityLabel={`Video from the trip at ${item.spotName} by ${item.author.name}`}
+          photoId={item.coverPhotoId}
+          playable={false}
+          style={StyleSheet.absoluteFill}
+        />
+        <MediaOverlay burstStyle={burstStyle} icon={reactionStyle.icon} item={item} />
+      </View> : <AdaptivePhoto
         accessibilityLabel={`Fishing trip at ${item.spotName} by ${item.author.name}`}
         ownerId={item.userId}
         photoId={item.coverPhotoId}
         style={styles.media}
         version={item.updatedAt}
       >
-        <View style={styles.mediaOverlay}>
-          {item.photoCount > 1 ? <View style={styles.mediaBadge}>
-            <Ionicons color={colors.white} name="images" size={13} />
-            <Text style={styles.mediaBadgeText}>{item.photoCount}</Text>
-          </View> : null}
-        </View>
-        <View pointerEvents="none" style={styles.burstLayer}>
-          <Animated.View style={burstStyle}>
-            <Ionicons color={colors.white} name={reactionStyle.icon} size={92} style={styles.burstIcon} />
-          </Animated.View>
-        </View>
-      </AdaptivePhoto>
+        <MediaOverlay burstStyle={burstStyle} icon={reactionStyle.icon} item={item} />
+      </AdaptivePhoto>}
     </Pressable> : null}
 
     <ReactionBar
@@ -218,8 +219,34 @@ export function TripPostCard({
   </View>;
 }
 
+/** The media count and the double-tap reaction burst, drawn over a photo or a clip alike. */
+function MediaOverlay({ burstStyle, icon, item }: {
+  burstStyle: Animated.WithAnimatedObject<ViewStyle>;
+  icon: keyof typeof Ionicons.glyphMap;
+  item: TripFeedItem;
+}) {
+  return <>
+    <View style={styles.mediaOverlay}>
+      {item.photoCount > 1 ? <View style={styles.mediaBadge}>
+        <Ionicons color={colors.white} name="images" size={13} />
+        <Text style={styles.mediaBadgeText}>{item.photoCount}</Text>
+      </View> : null}
+      {item.coverMediaKind === 'video' ? <View style={styles.mediaBadge}>
+        <Ionicons color={colors.white} name="videocam" size={13} />
+        <Text style={styles.mediaBadgeText}>Video</Text>
+      </View> : null}
+    </View>
+    <View pointerEvents="none" style={styles.burstLayer}>
+      <Animated.View style={burstStyle}>
+        <Ionicons color={colors.white} name={icon} size={92} style={styles.burstIcon} />
+      </Animated.View>
+    </View>
+  </>;
+}
+
 const styles = StyleSheet.create({
   card: { width: '100%', backgroundColor: colors.surface, paddingBottom: 2 },
+  videoCover: { aspectRatio: 4 / 3 },
   header: {
     minHeight: 54, paddingHorizontal: spacing.lg, paddingVertical: spacing.xs,
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,

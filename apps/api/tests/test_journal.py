@@ -28,7 +28,7 @@ def trip_body(
         "participants": [" Admin ", "Guest"],
         "target_species": ["Carp"],
         "equipment": " Feeder rod ",
-        "bait": " Corn ",
+        "baits": [" Corn ", "Maggot", "corn"],
         "water_temperature": 19.5,
         "air_temperature_c": 23.4,
         "wind_speed_kph": 8.2,
@@ -777,3 +777,136 @@ async def test_delete_still_conflicts_when_predicate_matches_nothing():
 
     assert outcome == "conflict"
     assert keys == []
+
+
+async def test_multiple_baits_round_trip_and_legacy_single_bait_is_understood(context):
+    client, _ = context
+    headers = await auth_headers(client)
+    trip_id = uuid4()
+
+    created = await client.post("/api/v1/trips", headers=headers, json=trip_body(trip_id))
+    assert created.status_code == 201, created.text
+    # Blank entries are dropped and repeats collapse case-insensitively, in first-seen order.
+    assert created.json()["baits"] == ["Corn", "Maggot"]
+    # The retired singular spelling still renders for a client that has not been updated.
+    assert created.json()["bait"] == "Corn, Maggot"
+
+    legacy_id = uuid4()
+    legacy = trip_body(legacy_id)
+    legacy.pop("baits")
+    legacy["bait"] = "Worm, Sweet corn"
+    written = await client.post("/api/v1/trips", headers=headers, json=legacy)
+    assert written.status_code == 201, written.text
+    assert written.json()["baits"] == ["Worm", "Sweet corn"]
+
+    blank = trip_body(uuid4())
+    blank["baits"] = ["  ", ""]
+    assert (
+        await client.post("/api/v1/trips", headers=headers, json=blank)
+    ).status_code == 422
+    too_many = trip_body(uuid4())
+    too_many["baits"] = [f"Bait {index}" for index in range(9)]
+    assert (
+        await client.post("/api/v1/trips", headers=headers, json=too_many)
+    ).status_code == 422
+
+
+async def test_tagged_members_are_snapshot_from_the_directory_not_the_request(context):
+    client, services = context
+    headers = await auth_headers(client)
+    companion_id, companion_headers = await create_active_user(services)
+
+    directory = await client.get("/api/v1/members", headers=companion_headers)
+    assert directory.status_code == 200
+    # The caller never appears in their own companion list; every other active member does.
+    assert directory.json()["items"] == [{"id": ADMIN_ID, "name": "Admin"}]
+    assert (await client.get("/api/v1/members", headers=headers)).json()["items"] == [
+        {"id": companion_id, "name": "Other Angler"}
+    ]
+    assert (
+        await client.get("/api/v1/members?q=other", headers=headers)
+    ).json()["items"] == [{"id": companion_id, "name": "Other Angler"}]
+    # A typed wildcard is searched for literally rather than matching every member.
+    assert (await client.get("/api/v1/members?q=%25", headers=headers)).json()["items"] == []
+    assert (await client.get("/api/v1/members?limit=0", headers=headers)).status_code == 422
+    assert (await client.get("/api/v1/members")).status_code == 401
+
+    trip_id = uuid4()
+    body = trip_body(trip_id)
+    # An id repeated, and one that belongs to nobody, are both requested.
+    body["participant_ids"] = [companion_id, companion_id, str(uuid4())]
+    created = await client.post("/api/v1/trips", headers=headers, json=body)
+    assert created.status_code == 201, created.text
+    # The name is read from `users`, and the unknown id is dropped instead of stored.
+    assert created.json()["participant_members"] == [
+        {"id": companion_id, "name": "Other Angler"}
+    ]
+    assert created.json()["participant_ids"] == [companion_id]
+    # Guests without an account still travel as free text alongside the tagged members.
+    assert created.json()["participants"] == ["Admin", "Guest"]
+
+    feed = await client.get("/api/v1/trips", headers=companion_headers)
+    assert feed.json()["items"][0]["participant_members"] == [
+        {"id": companion_id, "name": "Other Angler"}
+    ]
+
+    over_limit = trip_body(uuid4())
+    over_limit["participant_ids"] = [str(uuid4()) for _ in range(11)]
+    assert (
+        await client.post("/api/v1/trips", headers=headers, json=over_limit)
+    ).status_code == 422
+
+
+async def test_trip_media_accepts_video_and_prefers_a_still_for_the_cover(context):
+    client, services = context
+    headers = await auth_headers(client)
+    trip_id, video_id, photo_id = uuid4(), uuid4(), uuid4()
+    assert (
+        await client.post("/api/v1/trips", headers=headers, json=trip_body(trip_id))
+    ).status_code == 201
+
+    uploaded = await client.put(
+        f"/api/v1/trips/{trip_id}/photos/{video_id}",
+        headers=headers,
+        files={"file": ("clip.mp4", b"video-bytes", "video/mp4")},
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    assert uploaded.json()["content_type"] == "video/mp4"
+    # A clip is media like any other: it counts towards the trip's cap and, while it is
+    # the only item, it is also the cover.
+    only_video = (await client.get("/api/v1/trips", headers=headers)).json()["items"][0]
+    assert only_video["photo_count"] == 1
+    assert only_video["cover_photo_id"] == str(video_id)
+
+    assert (
+        await client.put(
+            f"/api/v1/trips/{trip_id}/photos/{photo_id}",
+            headers=headers,
+            files={"file": ("still.jpg", b"photo-bytes", "image/jpeg")},
+        )
+    ).status_code == 200
+    # A feed card draws a cover without starting a player, so a still wins once one exists.
+    mixed = (await client.get("/api/v1/trips", headers=headers)).json()["items"][0]
+    assert mixed["photo_count"] == 2
+    assert mixed["cover_photo_id"] == str(photo_id)
+
+    stored = await client.get(f"/api/v1/photos/{video_id}/content", headers=headers)
+    assert stored.status_code == 200
+    assert stored.headers["content-type"] == "video/mp4"
+
+    assert (
+        await client.put(
+            f"/api/v1/trips/{trip_id}/photos/{uuid4()}",
+            headers=headers,
+            files={"file": ("clip.avi", b"unsupported", "video/x-msvideo")},
+        )
+    ).status_code == 415
+
+    services.settings.max_video_bytes = 4
+    assert (
+        await client.put(
+            f"/api/v1/trips/{trip_id}/photos/{uuid4()}",
+            headers=headers,
+            files={"file": ("clip.mov", b"too-many-bytes", "video/quicktime")},
+        )
+    ).status_code == 413

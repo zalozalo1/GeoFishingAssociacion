@@ -1,6 +1,12 @@
 import type { Author, FeedScope, FinishedTripInput, Reaction, Trip, TripFeedItem } from '@/types/models';
+import { mediaKindOf } from '@/types/models';
 
 import { ApiError } from './api-error';
+
+/** Mirrors the server's write limits so a bad form is caught before the round trip. */
+export const MAX_BAITS = 8;
+export const MAX_BAIT_LENGTH = 100;
+export const MAX_PARTICIPANT_MEMBERS = 10;
 
 export interface AuthorDto {
   id: string;
@@ -16,9 +22,13 @@ export interface TripDto {
   latitude: number;
   longitude: number;
   participants: string[];
+  participant_ids: string[];
+  participant_members: AuthorDto[];
   target_species: string[];
   equipment: string;
-  bait: string;
+  baits: string[];
+  /** The comma-joined mirror of `baits`, kept by the API for pre-multi-bait clients. */
+  bait?: string;
   water_temperature: number | null;
   air_temperature_c: number | null;
   wind_speed_kph: number | null;
@@ -36,6 +46,7 @@ export interface TripDto {
   updated_at: string;
   photo_count: number;
   cover_photo_id: string | null;
+  cover_content_type: string | null;
   reaction_count: number;
   comment_count: number;
   viewer_reaction: Reaction | null;
@@ -47,9 +58,10 @@ export interface TripWriteDto {
   latitude: number;
   longitude: number;
   participants: string[];
+  participant_ids: string[];
   target_species: string[];
   equipment: string;
-  bait: string;
+  baits: string[];
   water_temperature: number | null;
   air_temperature_c: number | null;
   wind_speed_kph: number | null;
@@ -81,9 +93,10 @@ const tripWriteFields = {
   latitude: true,
   longitude: true,
   participants: true,
+  participant_ids: true,
   target_species: true,
   equipment: true,
-  bait: true,
+  baits: true,
   water_temperature: true,
   air_temperature_c: true,
   wind_speed_kph: true,
@@ -124,6 +137,19 @@ export function assertRecoveredTripCreate(recovered: TripDto, attempted: TripWri
 
 const textList = (value: string): string[] => value.split(',').map((item) => item.trim()).filter(Boolean);
 
+/** Mirrors the server's own normalization so a retry compares equal to what it stored. */
+const uniqueTrimmed = (values: string[]): string[] => {
+  const seen = new Set<string>();
+  return values.map((value) => value.trim()).filter((value) => {
+    const key = value.toLocaleLowerCase();
+    if (!value || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+};
+
+const normalizedBaits = (values: string[]): string[] => uniqueTrimmed(values);
+
 function validateInput(input: FinishedTripInput): void {
   const startedAt = Date.parse(input.startedAt);
   const endedAt = Date.parse(input.endedAt);
@@ -132,7 +158,15 @@ function validateInput(input: FinishedTripInput): void {
   if (endedAt > Date.now()) throw new Error('End time cannot be in the future');
   if (!input.spotName.trim() || input.spotName.trim().length > 200) throw new Error('Spot name must be 1-200 characters');
   if (!input.equipment.trim() || input.equipment.trim().length > 500) throw new Error('Setup must be 1-500 characters');
-  if (!input.bait.trim() || input.bait.trim().length > 200) throw new Error('Bait must be 1-200 characters');
+  const baits = normalizedBaits(input.baits);
+  if (!baits.length) throw new Error('Choose at least one bait');
+  if (baits.length > MAX_BAITS) throw new Error(`Choose at most ${MAX_BAITS} baits`);
+  if (baits.some((bait) => bait.length > MAX_BAIT_LENGTH)) {
+    throw new Error(`Each bait must be at most ${MAX_BAIT_LENGTH} characters`);
+  }
+  if (input.participantIds.length > MAX_PARTICIPANT_MEMBERS) {
+    throw new Error(`Tag at most ${MAX_PARTICIPANT_MEMBERS} members`);
+  }
   if (!Number.isFinite(input.latitude) || input.latitude < -90 || input.latitude > 90
     || !Number.isFinite(input.longitude) || input.longitude < -180 || input.longitude > 180) {
     throw new Error('GPS coordinates are outside valid ranges');
@@ -147,10 +181,11 @@ export function serializeTripInput(input: FinishedTripInput): TripWriteDto {
     fishing_mode: input.fishingMode,
     latitude: input.latitude,
     longitude: input.longitude,
-    participants: textList(input.participants),
-    target_species: textList(input.targetSpecies),
+    participants: uniqueTrimmed(textList(input.participants)),
+    participant_ids: [...new Set(input.participantIds)],
+    target_species: uniqueTrimmed(textList(input.targetSpecies)),
     equipment: input.equipment.trim(),
-    bait: input.bait.trim(),
+    baits: normalizedBaits(input.baits),
     water_temperature: input.waterTemperature ?? null,
     air_temperature_c: input.airTemperatureC ?? null,
     wind_speed_kph: input.windSpeedKph ?? null,
@@ -179,9 +214,10 @@ export function mapTripDto(dto: TripDto): Trip {
     spotName: dto.spot_name,
     fishingMode: dto.fishing_mode,
     participants: dto.participants.join(', '),
+    participantMembers: (dto.participant_members ?? []).map(mapAuthorDto),
     targetSpecies: dto.target_species.join(', '),
     equipment: dto.equipment,
-    bait: dto.bait,
+    baits: dto.baits ?? (dto.bait ? textList(dto.bait) : []),
     waterTemperature: dto.water_temperature,
     airTemperatureC: dto.air_temperature_c,
     windSpeedKph: dto.wind_speed_kph,
@@ -207,7 +243,12 @@ export function mapTripDto(dto: TripDto): Trip {
 }
 
 export function mapTripFeedDto(dto: TripDto): TripFeedItem {
-  return { ...mapTripDto(dto), coverPhotoId: dto.cover_photo_id, photoCount: dto.photo_count };
+  return {
+    ...mapTripDto(dto),
+    coverPhotoId: dto.cover_photo_id,
+    coverMediaKind: mediaKindOf(dto.cover_content_type ?? ''),
+    photoCount: dto.photo_count,
+  };
 }
 
 export function buildTripPagePath(cursor: string | null, limit: number, scope: FeedScope = 'community'): string {

@@ -11,8 +11,9 @@
       "bundleIdentifier": "ge.geofishing.association",
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "GeoFishing uses your location to save the fishing spot for a completed trip.",
-        "NSPhotoLibraryUsageDescription": "GeoFishing lets you add photos to completed fishing trips.",
-        "NSCameraUsageDescription": "GeoFishing lets you take a setup photo for a completed fishing trip."
+        "NSPhotoLibraryUsageDescription": "GeoFishing lets you add photos and videos to completed fishing trips.",
+        "NSCameraUsageDescription": "GeoFishing lets you take a setup photo or record a short clip for a completed fishing trip.",
+        "NSMicrophoneUsageDescription": "GeoFishing records sound with the short videos you add to a fishing trip."
       }
     },
     "android": {
@@ -43,8 +44,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow GeoFishing to add photos to completed fishing trips.",
-          "cameraPermission": "Allow GeoFishing to take a setup photo for a completed fishing trip."
+          "photosPermission": "Allow GeoFishing to add photos and videos to completed fishing trips.",
+          "cameraPermission": "Allow GeoFishing to take a photo or record a short clip for a completed fishing trip."
         }
       ],
       [
@@ -55,6 +56,7 @@
           "imageWidth": 180
         }
       ],
+      "expo-video",
       "@react-native-community/datetimepicker"
     ],
     "experiments": {

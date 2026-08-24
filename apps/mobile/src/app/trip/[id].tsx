@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 
 import { AuthenticatedImage } from '@/components/authenticated-image';
+import { AuthenticatedVideo } from '@/components/authenticated-video';
 import { CommentsSheet } from '@/components/comments-sheet';
 import { LocationPickerMap } from '@/components/LocationPickerMap';
 import {
@@ -41,7 +42,8 @@ import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme'
 import { useSetReactionMutation } from '@/hooks/use-social';
 import { useDeleteTripMutation, useTripDetailsQuery } from '@/hooks/use-trips';
 import { useAuthStore } from '@/stores/auth-store';
-import type { PhotoRecord, Reaction } from '@/types/models';
+import type { Author, PhotoRecord, Reaction } from '@/types/models';
+import { mediaKindOf } from '@/types/models';
 import { clockTime, durationLabel, longDate, plural, shortDate } from '@/utils/format';
 
 /** iOS will not present a second modal while the first is still dismissing. */
@@ -84,7 +86,7 @@ export default function Detail() {
 
   const confirmDelete = () => Alert.alert(
     `Delete ${trip.spotName}?`,
-    `This removes the trip, ${plural(details.photos.length, 'photo')} and every comment on it.`,
+    `This removes the trip, ${plural(details.photos.length, 'media item')} and every comment on it.`,
     [{ text: 'Keep trip', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => {
       try {
         await deleteMutation.mutateAsync({ id: trip.id, version: trip.version, photoCount: trip.photoCount });
@@ -166,7 +168,7 @@ export default function Detail() {
       </Card> : null}
 
       <View style={styles.metrics}>
-        <Metric icon="images-outline" label="photos" value={details.photos.length} />
+        <Metric icon="images-outline" label="media" value={details.photos.length} />
         <Metric icon="chatbubble-outline" label="comments" value={trip.commentCount} />
         <Metric icon="heart-outline" label="reactions" value={trip.reactionCount} />
       </View>
@@ -174,9 +176,16 @@ export default function Detail() {
       <SectionHeader style={styles.section} title="Trip setup" />
       <Card style={styles.block}>
         <InfoRow icon="options-outline" label="Rod and setup" value={trip.equipment} />
-        <InfoRow icon="bug-outline" label="Bait" value={trip.bait} />
+        {trip.baits.length ? <InfoRow
+          icon="bug-outline"
+          label={trip.baits.length === 1 ? 'Bait' : 'Baits'}
+          value={trip.baits.join(', ')}
+        /> : null}
         {trip.targetSpecies ? <InfoRow icon="locate-outline" label="Target species" value={trip.targetSpecies} /> : null}
-        {trip.participants ? <InfoRow icon="people-outline" label="Fishing with" value={trip.participants} /> : null}
+        {trip.participantMembers.length || trip.participants ? <CompanionsRow
+          guests={trip.participants}
+          members={trip.participantMembers}
+        /> : null}
       </Card>
 
       {hasConditions || trip.weatherDescription ? <>
@@ -313,6 +322,14 @@ export default function Detail() {
  * rather than filled, so a portrait shot keeps its head and feet instead of being cropped
  * to a landscape band. Ratios are remembered, so reopening a trip settles immediately.
  */
+/**
+ * The trip's media, one item per page.
+ *
+ * Videos share the strip with the photos rather than living in their own section: a trip is
+ * one story, and splitting it by file format would make the reader hunt for the second half.
+ * Only the page in view can hold a player -- `AuthenticatedVideo` creates one on the tap --
+ * so paging past a clip costs nothing.
+ */
 function Gallery({ photos, ownerId, spotName, width }: {
   photos: PhotoRecord[];
   ownerId: string;
@@ -323,6 +340,7 @@ function Gallery({ photos, ownerId, spotName, width }: {
   const [ratios, setRatios] = useState<Record<string, number>>(() => {
     const known: Record<string, number> = {};
     for (const photo of photos) {
+      if (mediaKindOf(photo.contentType) === 'video') continue;
       const cached = recallPhotoAspectRatio(photoKey(ownerId, photo));
       if (cached != null) known[photo.id] = cached;
     }
@@ -357,15 +375,21 @@ function Gallery({ photos, ownerId, spotName, width }: {
       pagingEnabled
       showsHorizontalScrollIndicator={false}
       snapToInterval={width}
-      renderItem={({ item, index: position }) => <AuthenticatedImage
-        accessibilityLabel={`Photo ${position + 1} of ${photos.length} from the trip at ${spotName}`}
-        contentFit="contain"
-        onLoad={remember(item)}
-        ownerId={ownerId}
-        photoId={item.id}
-        style={{ width, height }}
-        version={item.version}
-      />}
+      renderItem={({ item, index: position }) => (mediaKindOf(item.contentType) === 'video'
+        ? <AuthenticatedVideo
+          accessibilityLabel={`Video ${position + 1} of ${photos.length} from the trip at ${spotName}`}
+          photoId={item.id}
+          style={{ width, height }}
+        />
+        : <AuthenticatedImage
+          accessibilityLabel={`Photo ${position + 1} of ${photos.length} from the trip at ${spotName}`}
+          contentFit="contain"
+          onLoad={remember(item)}
+          ownerId={ownerId}
+          photoId={item.id}
+          style={{ width, height }}
+          version={item.version}
+        />)}
     />
     {photos.length > 1 ? <>
       <View style={styles.galleryCounter}>
@@ -390,6 +414,23 @@ function Metric({ icon, value, label }: { icon: keyof typeof Ionicons.glyphMap; 
     <Ionicons color={colors.primaryDark} name={icon} size={17} />
     <Text style={styles.metricValue}>{value}</Text>
     <Text style={styles.metricLabel}>{label}</Text>
+  </View>;
+}
+
+/** Tagged members read as their profiles; guests stay as the plain names they were saved as. */
+function CompanionsRow({ members, guests }: { members: Author[]; guests: string }) {
+  return <View style={styles.infoRow}>
+    <Ionicons color={colors.primary} name="people-outline" size={18} style={styles.infoIcon} />
+    <View style={styles.infoCopy}>
+      <Text style={styles.infoLabel}>Fishing with</Text>
+      {members.length ? <View style={styles.companions}>
+        {members.map((member) => <View key={member.id} style={styles.companion}>
+          <Avatar name={member.name} size={22} />
+          <Text numberOfLines={1} style={styles.companionName}>{member.name}</Text>
+        </View>)}
+      </View> : null}
+      {guests ? <Text style={styles.infoValue}>{guests}</Text> : null}
+    </View>
   </View>;
 }
 
@@ -464,6 +505,13 @@ const styles = StyleSheet.create({
   infoCopy: { flex: 1, gap: 2 },
   infoLabel: { ...type.overline, color: colors.muted },
   infoValue: { ...type.body, color: colors.ink },
+  companions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: 2 },
+  companion: {
+    flexDirection: 'row', alignItems: 'center', gap: spacing.sm, maxWidth: '100%',
+    paddingLeft: 4, paddingRight: spacing.md, paddingVertical: 4,
+    borderRadius: radii.pill, backgroundColor: colors.primaryFaint,
+  },
+  companionName: { flexShrink: 1, ...type.caption, fontWeight: '700', color: colors.primaryDark },
   conditions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.lg },
   condition: {
     flexGrow: 1, flexBasis: '30%', minHeight: 96, borderRadius: radii.md, backgroundColor: colors.primaryFaint,

@@ -20,6 +20,9 @@ services:
       APP_REFRESH_ROTATION_GRACE_SECONDS: ${APP_REFRESH_ROTATION_GRACE_SECONDS:-10}
       APP_ALLOWED_ORIGINS: '${APP_ALLOWED_ORIGINS:?Set APP_ALLOWED_ORIGINS in .env.docker.production}'
       APP_MAX_PHOTO_BYTES: ${APP_MAX_PHOTO_BYTES:-10485760}
+      # A trip video is uploaded and served whole, so this is also the peak memory one
+      # media request costs. The mobile app caps recording at 60 seconds to stay inside it.
+      APP_MAX_VIDEO_BYTES: ${APP_MAX_VIDEO_BYTES:-26214400}
       APP_R2_ENDPOINT_URL: ${APP_R2_ENDPOINT_URL:-}
       APP_R2_ACCESS_KEY_ID: ${APP_R2_ACCESS_KEY_ID:-}
       APP_R2_SECRET_ACCESS_KEY: ${APP_R2_SECRET_ACCESS_KEY:-}

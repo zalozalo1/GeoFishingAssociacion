@@ -132,7 +132,7 @@ export default function Home() {
           onPress={() => router.push(`/trip/${recent.id}`)}
           style={({ pressed }) => [styles.recent, shadow.sm, pressed && styles.pressedCard]}
         >
-          {recent.coverPhotoId
+          {recent.coverPhotoId && recent.coverMediaKind === 'image'
             ? <AuthenticatedImage
               accessibilityLabel=""
               ownerId={recent.userId}
@@ -141,14 +141,18 @@ export default function Home() {
               version={recent.updatedAt}
             />
             : <View style={[styles.recentPhoto, styles.recentPhotoEmpty]}>
-              <Ionicons color={colors.primary} name="fish-outline" size={26} />
+              <Ionicons
+                color={colors.primary}
+                name={recent.coverPhotoId ? 'videocam-outline' : 'fish-outline'}
+                size={26}
+              />
             </View>}
           <View style={styles.recentCopy}>
             <Text numberOfLines={1} style={styles.recentTitle}>{recent.spotName}</Text>
             <Text style={styles.recentMeta}>{relativeTime(recent.startedAt)}</Text>
             <View style={styles.recentChips}>
               <Chip icon={recent.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{recent.fishingMode}</Chip>
-              {recent.photoCount ? <Chip icon="images-outline" tone="brand">{plural(recent.photoCount, 'photo')}</Chip> : null}
+              {recent.photoCount ? <Chip icon="images-outline" tone="brand">{plural(recent.photoCount, 'item')}</Chip> : null}
             </View>
           </View>
           <Ionicons color={colors.faint} name="chevron-forward" size={20} />

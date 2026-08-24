@@ -194,6 +194,7 @@ Authenticated member routes:
 - `GET /api/v1/trips?limit=&cursor=&author=` (the shared feed; `author=me` or a member id
   narrows it, which is how the mobile profile screen lists one member's trips)
 - `GET /api/v1/trips/points`
+- `GET /api/v1/members?q=&limit=` (the companion directory the trip form tags people from)
 - `GET /api/v1/trips/{trip_id}`
 - `POST /api/v1/trips`
 - `PUT /api/v1/trips/{trip_id}`
@@ -221,6 +222,24 @@ compact, bounded projection for the map, capped at 200 rows across all members.
 An identical trip-create retry is idempotent for the same owner/resource; reusing its UUID with
 different data returns `409` instead of pretending the changed form was saved.
 
+A trip carries `baits` as a list rather than one bait, because a day is rarely fished on one:
+migration 0011 adds `baits_json` and backfills it from the retired single-bait column, which stays
+NOT NULL and keeps receiving the comma-joined spelling so a rollback still reads every trip. The
+response mirrors that spelling back as a computed `bait` field, and a write that still sends the
+singular key is understood rather than rejected, so an installed client keeps working across the
+deploy.
+
+Companions come in two kinds. `participant_ids` names members from `GET /api/v1/members`; the write
+path resolves each id against `users` and stores an `{id, name}` snapshot in
+`participant_members_json`, so the name is always the directory's and never the client's, and a
+feed page renders companions without a per-trip lookup -- resolving ids on read would add a
+fan-out query to every journal read and can exceed D1's per-statement parameter limit. An id that
+is not an active member is dropped rather than rejected, so an account suspended after a trip was
+written cannot block an unrelated edit; the response echoes exactly what was stored. `participants`
+keeps its meaning: free-text names for guests who have no account. The directory endpoint returns
+only id and name, excludes the caller, is bounded by `limit`, and is served by
+`idx_users_active_name` so a keystroke costs an indexed range read rather than a table scan.
+
 Reactions are one row per `(trip_id, user_id)`, so `PUT` replaces rather than accumulates and a
 retry cannot inflate a count; `DELETE` clears, and clearing an absent reaction succeeds because
 the requested end state already holds. The allowed reaction set is a SQL `CHECK`, so adding one
@@ -235,13 +254,22 @@ Trip deletion also sends the last visible `photo_count`. Its transactional predi
 the trip version and that aggregate, so a photo added by another device makes a stale destructive
 request fail rather than silently cascading over unseen media.
 
-The multipart photo upload accepts a required `file`, optional `captured_at`, and optional
+A trip's media is photos and videos together. `PUT /api/v1/trips/{trip_id}/photos/{photo_id}`
+takes `image/jpeg`, `image/png`, `image/webp`, `image/heic`, `video/mp4`, and `video/quicktime`;
+the `photos` table already carries `content_type`, so a clip needs no second table and shares the
+eight-item cap. A clip gets its own ceiling, `APP_MAX_VIDEO_BYTES`, because it is uploaded and
+served in one piece: that ceiling is also the peak memory a single media request costs the Worker,
+so raising it without measuring is unsafe. `cover_photo_id` prefers a still over a clip, and
+`cover_content_type` reports which was chosen, so a feed card can badge a video-covered trip
+instead of trying to decode video bytes as an image.
+
+The multipart media upload accepts a required `file`, optional `captured_at`, and optional
 `catch_id`. Clients cannot select object keys. A photo UUID is immutable after its first successful
 upload: repeating it for the same trip returns the existing representation without another R2
 write, while an identifier already owned by another trip or user is rejected. Content reads
 re-check that the photo still belongs to a live trip whose author is active, and remain
 `Cache-Control: private` because they are served per-viewer against a bearer token. Replacing a photo therefore uses a new UUID, which also gives image caches a
-new URL. A trip can have at most eight completed photos; the database enforces the final slot
+new URL. A trip can have at most eight completed media items; the database enforces the final slot
 atomically, and confirmed over-limit or concurrent-loser attempts remove their private R2 object.
 An ambiguous database failure preserves its attempt object because an orphan is safer than a
 committed photo row whose content was deleted. Authenticated immutable content uses a one-year
@@ -249,8 +277,10 @@ private cache lifetime to avoid unnecessary R2 reads.
 
 Request bodies are bounded before FastAPI parses JSON or multipart data. Ordinary bodies have a
 64 KiB total limit. The exact once-decoded photo PUT route receives
-`APP_MAX_PHOTO_BYTES + 32 KiB`; the fixed addition is only multipart boundary, header, filename,
-and small form-field allowance, while the endpoint still independently enforces the file-byte cap.
+`max(APP_MAX_PHOTO_BYTES, APP_MAX_VIDEO_BYTES) + 32 KiB`, because the guard runs before the
+multipart framing is parsed and cannot yet know which kind is arriving; the fixed addition is only
+multipart boundary, header, filename, and small form-field allowance, while the endpoint still
+independently enforces the per-kind file-byte cap once the content type is known.
 Malformed or repeated `Content-Length` fails with 400, and a declared or streamed over-limit body
 fails with generic JSON 413. The streaming counter stops requesting chunks as soon as the total
 crosses its limit. Limit responses are non-cacheable, include `nosniff`, and retain allowed-origin

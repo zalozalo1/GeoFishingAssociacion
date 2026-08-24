@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { buildNominatimUrl, buildPhotonUrl, mapNominatimResults, mapPhotonResults } from './geocoding';
+import {
+  buildNominatimUrl,
+  buildPhotonUrl,
+  classifyPlace,
+  mapNominatimResults,
+  mapPhotonResults,
+  sortByFishability,
+  WATER_OSM_TAGS,
+} from './geocoding';
 
 test('a nearby coordinate biases Photon ranking and is left out when it is unknown', () => {
   assert.equal(
@@ -90,4 +98,50 @@ test('a place that is a single point reports no bounds so the map falls back to 
   assert.ok(place);
   assert.equal(place.name, 'Some jetty');
   assert.equal(place.bounds, null);
+});
+
+test('a water-only search asks the geocoder for every fishable tag as an alternative', () => {
+  const url = new URL(buildPhotonUrl('rioni', { waterOnly: true, limit: 5 }));
+  assert.deepEqual(url.searchParams.getAll('osm_tag'), [...WATER_OSM_TAGS]);
+  assert.equal(url.searchParams.get('q'), 'rioni');
+  // `waterway` is taken whole because every feature under that key is a watercourse.
+  assert.ok(WATER_OSM_TAGS.includes('waterway'));
+  // An ordinary search stays unfiltered, so a spot named after a village is still findable.
+  assert.deepEqual(new URL(buildPhotonUrl('rioni')).searchParams.getAll('osm_tag'), []);
+});
+
+test('the OSM key and value decide whether a match is somewhere you can fish', () => {
+  assert.equal(classifyPlace('natural', 'water'), 'water');
+  assert.equal(classifyPlace('waterway', 'river'), 'water');
+  assert.equal(classifyPlace('landuse', 'reservoir'), 'water');
+  assert.equal(classifyPlace('place', 'sea'), 'water');
+  assert.equal(classifyPlace('place', 'city'), 'place');
+  assert.equal(classifyPlace('natural', 'peak'), 'place');
+  assert.equal(classifyPlace(undefined, undefined), 'place');
+});
+
+test('fishable matches lead the list without disturbing the geocoder ranking within a kind', () => {
+  const place = (name: string, kind: 'water' | 'place') => ({
+    id: name, name, description: '', latitude: 0, longitude: 0, bounds: null, kind,
+  });
+  assert.deepEqual(
+    sortByFishability([place('Town', 'place'), place('Lake', 'water'), place('Street', 'place'), place('River', 'water')])
+      .map((entry) => entry.name),
+    ['Lake', 'River', 'Town', 'Street'],
+  );
+});
+
+test('a Photon feature is classified from the osm key and value it reports', () => {
+  const [place] = mapPhotonResults({
+    features: [{
+      geometry: { coordinates: [44.75, 41.7] },
+      properties: { name: 'Turtle Lake', osm_key: 'natural', osm_value: 'water' },
+    }],
+  });
+  assert.equal(place?.kind, 'water');
+  const [town] = mapNominatimResults([{
+    lat: '41.7', lon: '44.75', name: 'Tbilisi', display_name: 'Tbilisi, Georgia',
+    category: 'place', type: 'city',
+  }]);
+  assert.equal(town?.kind, 'place');
 });

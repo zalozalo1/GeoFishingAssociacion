@@ -15,6 +15,7 @@ from geofishing_api.schemas.common import MessageResponse
 from geofishing_api.schemas.journal import (
     DeleteTripResponse,
     JournalOverviewResponse,
+    MemberListResponse,
     TripCreateRequest,
     TripDetailResponse,
     TripListResponse,
@@ -31,6 +32,7 @@ __all__ = [
     "JournalOverviewResponse",
     "LoginRequest",
     "LogoutRequest",
+    "MemberListResponse",
     "MessageResponse",
     "PhotoResponse",
     "RefreshRequest",

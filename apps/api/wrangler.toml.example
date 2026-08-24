@@ -47,6 +47,10 @@ APP_JWT_AUDIENCE = "geofishing-clients"
 # Keep this short: it only coalesces concurrent/lost refresh responses.
 APP_REFRESH_ROTATION_GRACE_SECONDS = "10"
 APP_ALLOWED_ORIGINS = "[\"https://admin.example.com\"]"
+# A trip video is uploaded and served whole, so this is also the peak memory one media
+# request costs the Worker. The mobile app caps recording at 60 seconds to stay inside it.
+APP_MAX_PHOTO_BYTES = "10485760"
+APP_MAX_VIDEO_BYTES = "26214400"
 # Set APP_JWT_SECRET as a Worker secret, never here.
 
 # Transactional email. Cloudflare refuses outbound port 25, so only the submission

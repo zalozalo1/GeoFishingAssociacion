@@ -28,10 +28,13 @@ export interface Trip {
   author: Author;
   spotName: string;
   fishingMode: FishingMode;
+  /** Companions written as free text, for guests who have no member account. */
   participants: string;
+  /** Companions tagged from the member directory, with the name each had when saved. */
+  participantMembers: Author[];
   targetSpecies: string;
   equipment: string;
-  bait: string;
+  baits: string[];
   waterTemperature: number | null;
   airTemperatureC: number | null;
   windSpeedKph: number | null;
@@ -57,6 +60,8 @@ export interface Trip {
 
 export interface TripFeedItem extends Trip {
   coverPhotoId: string | null;
+  /** The cover's media type. A clip cover is badged rather than played in the feed. */
+  coverMediaKind: MediaKind;
 }
 
 /** Which slice of the shared journal a feed screen is showing. */
@@ -74,6 +79,13 @@ export interface TripPoint {
 
 export interface DeleteTripResult {
   tripId: string;
+}
+
+/** How a stored media item is rendered: a still frame, or a clip that needs a player. */
+export type MediaKind = 'image' | 'video';
+
+export function mediaKindOf(contentType: string): MediaKind {
+  return contentType.toLowerCase().startsWith('video/') ? 'video' : 'image';
 }
 
 export interface PhotoRecord {
@@ -125,9 +137,10 @@ export interface TripInput {
   spotName: string;
   fishingMode: FishingMode;
   participants: string;
+  participantIds: string[];
   targetSpecies: string;
   equipment: string;
-  bait: string;
+  baits: string[];
   waterTemperature?: number | null;
   airTemperatureC?: number | null;
   windSpeedKph?: number | null;

@@ -268,12 +268,15 @@ async def test_worker_body_guard_accepts_exact_ordinary_boundary(worker_module):
     assert asgi_calls == []
 
 
-async def test_worker_body_guard_uses_photo_cap_for_encoded_upload_route(worker_module):
+async def test_worker_body_guard_uses_media_cap_for_encoded_upload_route(worker_module):
+    # The upload route carries either a still or a clip, and the guard runs before the
+    # multipart framing is parsed, so it admits the larger of the two configured ceilings.
     module, asgi_calls = worker_module
     max_photo_bytes = 1_000
+    max_video_bytes = 4_000
     url = f"https://api.example.com/api/v1/tr%69ps/{TRIP_ID}/ph%6ftos/{PHOTO_ID}"
     decoded_path = f"/api/v1/trips/{TRIP_ID}/photos/{PHOTO_ID}"
-    limit = module.body_limit_for_request("PUT", decoded_path, max_photo_bytes)
+    limit = module.body_limit_for_request("PUT", decoded_path, max_video_bytes)
     dispatched = []
 
     class Stub:
@@ -287,7 +290,9 @@ async def test_worker_body_guard_uses_photo_cap_for_encoded_upload_route(worker_
 
     entrypoint = module.Default()
     entrypoint.env = SimpleNamespace(
-        APP_MAX_PHOTO_BYTES=str(max_photo_bytes), PHOTO_IO=Namespace()
+        APP_MAX_PHOTO_BYTES=str(max_photo_bytes),
+        APP_MAX_VIDEO_BYTES=str(max_video_bytes),
+        PHOTO_IO=Namespace(),
     )
     exact = SimpleNamespace(
         method="PUT", url=url, headers={"content-length": str(limit)}

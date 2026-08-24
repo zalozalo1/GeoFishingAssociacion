@@ -1,5 +1,6 @@
 import json
 from typing import Any
+from uuid import UUID
 
 from geofishing_api.db.base import Database
 from geofishing_api.enums import UserStatus
@@ -7,6 +8,12 @@ from geofishing_api.schemas.journal import TripCreateRequest, TripUpdateRequest
 from geofishing_api.time import isoformat, utc_now
 
 MAX_PHOTOS_PER_TRIP = 8
+MAX_MEMBER_PAGE = 25
+
+
+def _escape_like(value: str) -> str:
+    """Neutralize LIKE wildcards so a typed `%` searches for that character."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 # The journal is readable by every active member, so a trip is visible on its own merits
 # rather than on who is asking. Authorship still gates writes; suspending an account also
@@ -19,7 +26,8 @@ VISIBLE_TRIP = "t.deleted_at IS NULL AND u.status='active'"
 TRIP_SELECT = """
 SELECT
     t.id,t.user_id,u.name AS author_name,t.spot_name,t.fishing_mode,t.latitude,t.longitude,
-    t.participants_json,t.target_species_json,t.equipment,t.initial_bait,
+    t.participants_json,t.participant_members_json,t.target_species_json,t.equipment,
+    t.baits_json,t.initial_bait,
     t.water_temperature,t.air_temperature_c,t.wind_speed_kph,t.air_pressure_hpa,
     t.weather_summary,t.weather_description,t.weather_source,t.weather_observed_at,
     t.catch_rating,t.catch_review,t.notes,t.started_at,t.finished_at,t.version,t.updated_at,
@@ -27,11 +35,23 @@ SELECT
         WHERE p.trip_id=t.id AND p.user_id=t.user_id AND p.deleted_at IS NULL
           AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL
           AND p.byte_size IS NOT NULL) AS photo_count,
+    -- A still frame is what a feed card can draw without starting a player, so a trip that
+    -- holds both kinds covers itself with a photo. Video-only trips still return their clip,
+    -- and `cover_content_type` is what lets the card badge it instead of trying to decode
+    -- video bytes as an image. Both subqueries seek the same partial index in the same
+    -- order, so the second costs a repeat of a lookup the first just made.
     (SELECT p.id FROM photos p
         WHERE p.trip_id=t.id AND p.user_id=t.user_id AND p.deleted_at IS NULL
           AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL
           AND p.byte_size IS NOT NULL
-        ORDER BY p.captured_at DESC,p.id DESC LIMIT 1) AS cover_photo_id,
+        ORDER BY (p.content_type LIKE 'video/%') ASC,p.captured_at DESC,p.id DESC
+        LIMIT 1) AS cover_photo_id,
+    (SELECT p.content_type FROM photos p
+        WHERE p.trip_id=t.id AND p.user_id=t.user_id AND p.deleted_at IS NULL
+          AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL
+          AND p.byte_size IS NOT NULL
+        ORDER BY (p.content_type LIKE 'video/%') ASC,p.captured_at DESC,p.id DESC
+        LIMIT 1) AS cover_content_type,
     (SELECT COUNT(*) FROM trip_reactions r JOIN users ru ON ru.id=r.user_id
         WHERE r.trip_id=t.id AND ru.status='active') AS reaction_count,
     (SELECT COUNT(*) FROM trip_comments cm JOIN users cu ON cu.id=cm.user_id
@@ -42,8 +62,26 @@ FROM trips t JOIN users u ON u.id=t.user_id
 """
 
 
+def trip_baits(row: dict) -> list[str]:
+    """Read a trip's bait list, falling back to the retired single-bait column.
+
+    Migration 0011 backfills `baits_json`, so the fallback only covers a row written by an
+    older deployment between the migration and this code reaching production.
+    """
+    stored = json.loads(row["baits_json"] or "[]")
+    if stored:
+        return stored
+    legacy = (row["initial_bait"] or "").strip()
+    return [legacy] if legacy else []
+
+
+def trip_participant_members(row: dict) -> list[dict]:
+    return json.loads(row["participant_members_json"] or "[]")
+
+
 def journal_trip(row: dict) -> dict:
     """Translate the canonical SQL representation into the public REST representation."""
+    members = trip_participant_members(row)
     return {
         "id": row["id"],
         "user_id": row["user_id"],
@@ -53,9 +91,11 @@ def journal_trip(row: dict) -> dict:
         "latitude": row["latitude"],
         "longitude": row["longitude"],
         "participants": json.loads(row["participants_json"]),
+        "participant_ids": [member["id"] for member in members],
+        "participant_members": members,
         "target_species": json.loads(row["target_species_json"]),
         "equipment": row["equipment"],
-        "bait": row["initial_bait"],
+        "baits": trip_baits(row),
         "water_temperature": row["water_temperature"],
         "air_temperature_c": row["air_temperature_c"],
         "wind_speed_kph": row["wind_speed_kph"],
@@ -73,6 +113,7 @@ def journal_trip(row: dict) -> dict:
         "updated_at": row["updated_at"],
         "photo_count": int(row.get("photo_count", 0) or 0),
         "cover_photo_id": row.get("cover_photo_id"),
+        "cover_content_type": row.get("cover_content_type"),
         "reaction_count": int(row.get("reaction_count", 0) or 0),
         "comment_count": int(row.get("comment_count", 0) or 0),
         "viewer_reaction": row.get("viewer_reaction"),
@@ -276,23 +317,72 @@ class JournalRepository:
     def __init__(self, db: Database) -> None:
         self.db = db
 
+    async def resolve_members(self, member_ids: list[UUID]) -> list[dict]:
+        """Snapshot the tagged companions as `[{"id","name"}]`, in the order given.
+
+        The list is capped by the request schema, so this is one bounded lookup on the write
+        path and none at all on any read. An id that is not an active member is dropped
+        rather than rejected: an account suspended after the trip was written must not block
+        an unrelated edit, and the response echoes exactly what was stored.
+        """
+        if not member_ids:
+            return []
+        unique = [str(member_id) for member_id in member_ids]
+        placeholders = ",".join("?" for _ in unique)
+        rows = await self.db.fetch_all(
+            f"SELECT id,name FROM users WHERE status='active' AND id IN ({placeholders})",
+            tuple(unique),
+        )
+        names = {row["id"]: row["name"] for row in rows}
+        return [
+            {"id": member_id, "name": names[member_id]}
+            for member_id in unique
+            if member_id in names
+        ]
+
+    async def search_members(self, viewer_id: str, query: str, limit: int) -> list[dict]:
+        """Page the active member directory for the companion picker.
+
+        Bounded by `limit` and served by `idx_users_active_name`, so a keystroke costs one
+        indexed range read rather than a table scan.
+        """
+        params: list[Any] = [viewer_id]
+        name_clause = ""
+        normalized = query.strip()
+        if normalized:
+            name_clause = " AND name LIKE ? ESCAPE '\\'"
+            params.append(f"%{_escape_like(normalized)}%")
+        params.append(limit)
+        rows = await self.db.fetch_all(
+            "SELECT id,name FROM users "
+            f"WHERE status='active' AND id<>?{name_clause} "
+            "ORDER BY name,id LIMIT ?",
+            tuple(params),
+        )
+        return [{"id": row["id"], "name": row["name"]} for row in rows]
+
     # `initial_bait` and `current_bait` were a live-session pair: the second advanced as
-    # `bait_change` events were logged during a trip. Trips are written whole now, so one
-    # bait is the whole truth. Both columns are NOT NULL, so the single value is written to
-    # each and `journal_trip` reads `initial_bait` back as `bait`; retiring the duplicate
-    # column needs its own migration.
+    # `bait_change` events were logged during a trip. Trips are written whole now, and a
+    # trip can carry several baits, so `baits_json` is the truth. Both legacy columns are
+    # NOT NULL and keep receiving the comma-joined spelling the old single-value contract
+    # meant; retiring them needs its own migration.
     @staticmethod
-    def _write_values(body: TripCreateRequest | TripUpdateRequest) -> tuple:
+    def _write_values(
+        body: TripCreateRequest | TripUpdateRequest, members: list[dict]
+    ) -> tuple:
+        joined_baits = ", ".join(body.baits)
         return (
             body.spot_name,
             body.fishing_mode,
             body.latitude,
             body.longitude,
             json.dumps(body.participants, separators=(",", ":")),
+            json.dumps(members, separators=(",", ":")),
             json.dumps(body.target_species, separators=(",", ":")),
             body.equipment,
-            body.bait,
-            body.bait,
+            json.dumps(body.baits, separators=(",", ":")),
+            joined_baits,
+            joined_baits,
             body.water_temperature,
             body.air_temperature_c,
             body.wind_speed_kph,
@@ -311,16 +401,19 @@ class JournalRepository:
     @staticmethod
     def _stored_write_values(trip: dict) -> tuple:
         """Return the canonical write fields in the same order as `_write_values`."""
+        joined_baits = ", ".join(trip["baits"])
         return (
             trip["spot_name"],
             trip["fishing_mode"],
             trip["latitude"],
             trip["longitude"],
             json.dumps(trip["participants"], separators=(",", ":")),
+            json.dumps(trip["participant_members"], separators=(",", ":")),
             json.dumps(trip["target_species"], separators=(",", ":")),
             trip["equipment"],
-            trip["bait"],
-            trip["bait"],
+            json.dumps(trip["baits"], separators=(",", ":")),
+            joined_baits,
+            joined_baits,
             trip["water_temperature"],
             trip["air_temperature_c"],
             trip["wind_speed_kph"],
@@ -475,15 +568,16 @@ class JournalRepository:
 
     async def create_trip(self, body: TripCreateRequest, user_id: str) -> tuple[str, dict | None]:
         now = isoformat(utc_now())
-        values = self._write_values(body)
+        values = self._write_values(body, await self.resolve_members(body.participant_ids))
         result = await self.db.execute(
             "INSERT OR IGNORE INTO trips("
             "id,user_id,spot_name,fishing_mode,latitude,longitude,participants_json,"
-            "target_species_json,equipment,initial_bait,current_bait,water_temperature,"
+            "participant_members_json,target_species_json,equipment,baits_json,initial_bait,"
+            "current_bait,water_temperature,"
             "air_temperature_c,wind_speed_kph,air_pressure_hpa,weather_summary,"
             "weather_description,weather_source,weather_observed_at,catch_rating,catch_review,"
             "notes,started_at,finished_at,version,deleted_at,updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (str(body.id), user_id, *values, 1, None, now),
         )
         owner = await self.db.fetch_one("SELECT user_id,deleted_at FROM trips WHERE id=?", (str(body.id),))
@@ -502,17 +596,19 @@ class JournalRepository:
         self, trip_id: str, body: TripUpdateRequest, user_id: str
     ) -> tuple[str, dict | None]:
         now = isoformat(utc_now())
+        members = await self.resolve_members(body.participant_ids)
         results = await self.db.batch(
             [
                 (
                     "UPDATE trips SET spot_name=?,fishing_mode=?,latitude=?,longitude=?,"
-                    "participants_json=?,target_species_json=?,equipment=?,initial_bait=?,"
+                    "participants_json=?,participant_members_json=?,target_species_json=?,"
+                    "equipment=?,baits_json=?,initial_bait=?,"
                     "current_bait=?,water_temperature=?,air_temperature_c=?,wind_speed_kph=?,"
                     "air_pressure_hpa=?,weather_summary=?,weather_description=?,weather_source=?,"
                     "weather_observed_at=?,catch_rating=?,catch_review=?,notes=?,started_at=?,"
                     "finished_at=?,version=version+1,updated_at=? "
                     "WHERE id=? AND user_id=? AND deleted_at IS NULL AND version=?",
-                    (*self._write_values(body), now, trip_id, user_id, body.version),
+                    (*self._write_values(body, members), now, trip_id, user_id, body.version),
                 ),
                 (
                     TRIP_SELECT + " WHERE t.id=? AND t.user_id=? AND t.deleted_at IS NULL",

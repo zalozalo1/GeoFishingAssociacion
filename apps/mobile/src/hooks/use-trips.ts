@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 
-import type { PhotoDraft } from '@/services/media';
+import type { MediaDraft } from '@/services/media';
 import { ApiError } from '@/services/api';
 import { isSessionCancelled } from '@/services/session-coordinator';
 import {
@@ -11,7 +11,7 @@ import {
   getTripPage,
   getTripPoints,
   updateTrip,
-  uploadTripPhoto,
+  uploadTripMedia,
 } from '@/services/trips-api';
 import type { FeedScope, FinishedTripInput, Trip } from '@/types/models';
 
@@ -94,22 +94,22 @@ export function useDeleteTripMutation() {
   });
 }
 
-export interface PhotoUploadFailure {
-  draft: PhotoDraft;
+export interface MediaUploadFailure {
+  draft: MediaDraft;
   message: string;
   status: number | null;
   retryable: boolean;
 }
 
-export function useUploadTripPhotosMutation() {
+export function useUploadTripMediaMutation() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async ({ tripId, drafts }: { tripId: string; drafts: PhotoDraft[] }) => {
+    mutationFn: async ({ tripId, drafts }: { tripId: string; drafts: MediaDraft[] }) => {
       const uploadedIds: string[] = [];
-      const failures: PhotoUploadFailure[] = [];
+      const failures: MediaUploadFailure[] = [];
       for (let index = 0; index < drafts.length; index += 2) {
         const batch = drafts.slice(index, index + 2);
-        const results = await Promise.allSettled(batch.map((draft) => uploadTripPhoto(tripId, draft)));
+        const results = await Promise.allSettled(batch.map((draft) => uploadTripMedia(tripId, draft)));
         results.forEach((result, resultIndex) => {
           const draft = batch[resultIndex];
           if (!draft) return;

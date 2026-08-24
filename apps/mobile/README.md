@@ -15,7 +15,9 @@ protected screens from a cached active user alone: `GET /api/v1/auth/me` must ve
 Generated from Expo SDK 57 and pinned to React Native 0.86.2, React 19.2.3, and TypeScript 6.0.x.
 Server state uses TanStack Query 5. Photos render through `expo-image` with authenticated requests and
 memory/disk caching. New photos are resized to a maximum 1920-pixel edge and encoded as JPEG before
-upload; each trip accepts at most eight selected photos.
+upload. Videos play through `expo-video`, which sends the same bearer token with its own request;
+adding it means the native project must be rebuilt, so a JS-only reload will not pick it up. Each
+trip accepts at most eight media items -- photos and videos share the cap.
 
 ## Run locally
 
@@ -52,9 +54,21 @@ Trip writes use client-generated UUIDs and optimistic version checks:
 
 Photos use an idempotent client-generated photo UUID and authenticated multipart upload to
 `PUT /api/v1/trips/{trip_id}/photos/{photo_id}`. The `file` field is required and `captured_at` is
-included. If only some uploads fail, the trip remains saved and failed photo drafts remain selected so
-the member can retry with the same IDs. Photo content renders from
+included. If only some uploads fail, the trip remains saved and failed drafts remain selected so
+the member can retry with the same IDs. Media content renders from
 `GET /api/v1/photos/{photo_id}/content`.
+
+## Trip media
+
+One endpoint carries both kinds; the declared content type tells them apart. Videos are capped at
+60 seconds of recording and at `APP_MAX_VIDEO_BYTES`, and both limits are checked against the picked
+asset before any bytes leave the phone, so an oversized library clip fails immediately instead of
+after a long upload. A rejected item in a multi-selection is reported by name and the rest of the
+selection is kept.
+
+Playback is always opt-in. A `VideoView` holds a decoder, a surface, and a network reader, so no
+feed, grid, or card ever mounts one: a video-covered trip shows a badged still and plays only on
+its own page, where the member taps to start it.
 
 ## Maps and weather suggestions
 
@@ -65,6 +79,21 @@ from third-party CDNs and then receives precise trip markers. Top-level navigati
 protect those locations if a CDN script is compromised. Before a public native-store release,
 bundle and pin the renderer or move to native MapLibre; at minimum complete an explicit map-provider,
 privacy, attribution, and supply-chain review and disclose the third-party location processing.
+
+## Fishing spots and companions
+
+The trip form's fishing spot field searches OpenStreetMap through the same Photon geocoder as the
+map, filtered with `osm_tag` to water features -- rivers, streams, canals, lakes, reservoirs, bays,
+seas, beaches, springs, wetlands and marinas -- so searching "Rioni" offers the river rather than
+the district. A thin result set widens to an ordinary search, and Nominatim covers a Photon outage.
+Nothing is required: whatever the member types stands on its own, because a favourite bend often
+has a name only they use. Choosing a match sets the spot name and drops the map pin together, so
+the two cannot disagree. Both geocoders are public and shared, so lookups are debounced at 350 ms,
+need at least two characters, and abort in flight.
+
+"Fishing with" tags real members from `GET /api/v1/members` rather than taking typed names, and the
+search is debounced and cached per term by TanStack Query. Guests without an account are still
+recorded as free text in the same field.
 
 Current and historical weather suggestions come from Open-Meteo. Suggestions are optional and must be
 accepted explicitly; a failure never blocks manual condition entry. Review Open-Meteo licensing and

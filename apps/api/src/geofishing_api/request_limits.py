@@ -5,6 +5,7 @@ from typing import Any
 ORDINARY_BODY_BYTES = 64 * 1024
 MULTIPART_OVERHEAD_BYTES = 32 * 1024
 DEFAULT_MAX_PHOTO_BYTES = 10 * 1024 * 1024
+DEFAULT_MAX_VIDEO_BYTES = 25 * 1024 * 1024
 
 _BODY_LIMIT_DETAILS = {
     400: "Invalid Content-Length",
@@ -144,11 +145,20 @@ def asgi_content_length_values(scope: dict[str, Any]) -> list[bytes]:
 
 
 def max_photo_bytes_from_scope(scope: dict[str, Any], fallback: int) -> int:
+    """Resolve the upload ceiling this deployment allows for one media item.
+
+    The guard runs before the multipart body is parsed, so it cannot yet know whether the
+    part is a still or a clip. `max_media_bytes` is the larger of the two ceilings; the
+    upload endpoint applies the per-kind limit once the content type is known.
+    """
     services = scope.get("geofishing.services")
     if services is None:
         app = scope.get("app")
         services = getattr(getattr(app, "state", None), "services", None)
-    configured = getattr(getattr(services, "settings", None), "max_photo_bytes", fallback)
+    settings = getattr(services, "settings", None)
+    configured = getattr(
+        settings, "max_media_bytes", getattr(settings, "max_photo_bytes", fallback)
+    )
     try:
         value = int(configured)
     except (TypeError, ValueError):

@@ -283,7 +283,10 @@ async def test_fastapi_json_parser_preserves_streamed_413(context):
 
 async def test_fastapi_multipart_parser_preserves_streamed_413(context):
     _, services = context
+    # The guard admits the larger of the two media ceilings, so both must be lowered
+    # for this request to trip it.
     services.settings.max_photo_bytes = 1_024
+    services.settings.max_video_bytes = 1_024
     admin = await services.users.by_email("admin@example.com")
     access_token, _ = services.security.create_access_token(admin["id"], admin["role"])
     app = create_app(local_runtime=False)

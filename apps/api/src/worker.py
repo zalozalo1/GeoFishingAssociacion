@@ -15,6 +15,7 @@ from geofishing_api.emails import build_email_sender
 from geofishing_api.main import create_app
 from geofishing_api.request_limits import (
     DEFAULT_MAX_PHOTO_BYTES,
+    DEFAULT_MAX_VIDEO_BYTES,
     InvalidContentLength,
     body_bearing_api_request,
     body_limit_error_json,
@@ -189,11 +190,14 @@ def pre_asgi_body_guard(request: Any, env: Any) -> Response | None:
         return None
     if content_length is None:
         return body_limit_response(411, request, env)
-    max_photo_bytes = int(
-        env_value(env, "APP_MAX_PHOTO_BYTES", DEFAULT_MAX_PHOTO_BYTES)
+    # The media route carries either a still or a clip and the framing is not parsed yet,
+    # so the guard admits the larger ceiling; the endpoint applies the per-kind limit.
+    max_media_bytes = max(
+        int(env_value(env, "APP_MAX_PHOTO_BYTES", DEFAULT_MAX_PHOTO_BYTES)),
+        int(env_value(env, "APP_MAX_VIDEO_BYTES", DEFAULT_MAX_VIDEO_BYTES)),
     )
     if content_length > body_limit_for_request(
-        method, normalized_path, max_photo_bytes
+        method, normalized_path, max_media_bytes
     ):
         return body_limit_response(413, request, env)
     return None
@@ -239,7 +243,12 @@ class ServiceInjectionMiddleware:
                 env_value(env, "APP_REFRESH_ROTATION_GRACE_SECONDS", 10)
             ),
             allowed_origins=origins,
-            max_photo_bytes=int(env_value(env, "APP_MAX_PHOTO_BYTES", 10 * 1024 * 1024)),
+            max_photo_bytes=int(
+                env_value(env, "APP_MAX_PHOTO_BYTES", DEFAULT_MAX_PHOTO_BYTES)
+            ),
+            max_video_bytes=int(
+                env_value(env, "APP_MAX_VIDEO_BYTES", DEFAULT_MAX_VIDEO_BYTES)
+            ),
             **smtp_settings(env),
         )
         scope["geofishing.services"] = build_services(
