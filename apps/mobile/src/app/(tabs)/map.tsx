@@ -15,7 +15,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { TripMap } from '@/components/TripMap';
-import { Chip, ErrorState, InlineError, LoadingState } from '@/components/ui';
+import { ErrorState, InlineError, LoadingState } from '@/components/ui';
 import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme';
 import { useTripPointsQuery } from '@/hooks/use-trips';
 import { useAuthStore } from '@/stores/auth-store';
@@ -125,7 +125,7 @@ function SpotCard({ trip, width, selected, onOpen }: {
 }) {
   return <Pressable
     accessibilityHint="Opens this trip"
-    accessibilityLabel={`${trip.spotName} by ${trip.isOwn ? 'you' : trip.author.name}, ${plural(trip.catchCount ?? 0, 'catch', 'catches')}`}
+    accessibilityLabel={`${trip.spotName} by ${trip.isOwn ? 'you' : trip.author.name}`}
     accessibilityRole="button"
     accessibilityState={{ selected }}
     onPress={onOpen}
@@ -140,7 +140,6 @@ function SpotCard({ trip, width, selected, onOpen }: {
         {trip.isOwn ? 'You' : trip.author.name} · {shortDate(trip.startedAt)}
       </Text>
     </View>
-    <Chip icon="fish-outline" tone="brand">{trip.catchCount}</Chip>
     <Ionicons color={colors.faint} name="chevron-forward" size={18} />
   </Pressable>;
 }

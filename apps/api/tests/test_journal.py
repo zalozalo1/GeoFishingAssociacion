@@ -1,5 +1,4 @@
 import asyncio
-import json
 from datetime import datetime
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -18,6 +17,7 @@ def trip_body(
     *,
     spot_name: str = "Tbilisi Sea",
     started_at: str = "2026-08-20T08:00:00Z",
+    finished_at: str = "2026-08-20T12:00:00Z",
 ) -> dict:
     return {
         "id": str(trip_id),
@@ -28,8 +28,7 @@ def trip_body(
         "participants": [" Admin ", "Guest"],
         "target_species": ["Carp"],
         "equipment": " Feeder rod ",
-        "initial_bait": " Corn ",
-        "current_bait": "Worm",
+        "bait": " Corn ",
         "water_temperature": 19.5,
         "air_temperature_c": 23.4,
         "wind_speed_kph": 8.2,
@@ -42,7 +41,7 @@ def trip_body(
         "catch_review": "  Productive session  ",
         "notes": "  Near the reeds  ",
         "started_at": started_at,
-        "finished_at": None,
+        "finished_at": finished_at,
     }
 
 
@@ -89,11 +88,7 @@ async def test_trip_crud_overview_cursor_points_and_ownership(context):
     assert (await client.get("/api/v1/trips")).status_code == 401
     empty = await client.get("/api/v1/journal/overview", headers=headers)
     assert empty.status_code == 200
-    assert empty.json() == {
-        "total_trips": 0,
-        "total_catches": 0,
-        "recent_trip": None,
-    }
+    assert empty.json() == {"total_trips": 0, "recent_trip": None}
 
     trip_ids = [uuid4(), uuid4(), uuid4()]
     created = []
@@ -119,7 +114,7 @@ async def test_trip_crud_overview_cursor_points_and_ownership(context):
     assert oldest["catch_review"] == "Productive session"
     assert oldest["notes"] == "Near the reeds"
     assert oldest["version"] == 1
-    assert oldest["catch_count"] == oldest["bite_count"] == oldest["photo_count"] == 0
+    assert oldest["photo_count"] == 0
     assert oldest["cover_photo_id"] is None
     assert datetime.fromisoformat(oldest["updated_at"].replace("Z", "+00:00")).tzinfo
 
@@ -171,14 +166,12 @@ async def test_trip_crud_overview_cursor_points_and_ownership(context):
         "latitude",
         "longitude",
         "started_at",
-        "catch_count",
         "is_own",
     }
     assert points[0]["is_own"] is True
 
     overview = (await client.get("/api/v1/journal/overview", headers=headers)).json()
     assert overview["total_trips"] == 3
-    assert overview["total_catches"] == 0
     assert overview["recent_trip"]["id"] == str(trip_ids[2])
 
     batch_spy = AsyncMock(wraps=services.db.batch)
@@ -206,7 +199,7 @@ async def test_trip_crud_overview_cursor_points_and_ownership(context):
     detail = await client.get(f"/api/v1/trips/{trip_ids[0]}", headers=headers)
     assert detail.status_code == 200
     assert detail.json()["trip"]["spot_name"] == "Updated"
-    assert detail.json()["catches"] == detail.json()["events"] == detail.json()["photos"] == []
+    assert detail.json()["photos"] == []
 
     other_id, other_headers = await create_active_user(services)
     # The journal is shared: another member reads the whole feed, including this trip.
@@ -279,21 +272,65 @@ async def test_trip_crud_overview_cursor_points_and_ownership(context):
         f"/api/v1/trips/{trip_ids[0]}?version=2&photo_count=0", headers=headers
     )
     assert deleted.status_code == 200, deleted.text
-    assert deleted.json() == {
-        "trip_id": str(trip_ids[0]),
-        "catch_count": 0,
-        "event_count": 0,
-        "photo_count": 0,
-    }
+    assert deleted.json() == {"trip_id": str(trip_ids[0])}
     # Summary, storage keys, delete, and the same authorship probe.
     assert len(batch_spy.await_args.args[0]) == 4
     assert await services.db.fetch_one("SELECT 1 FROM trips WHERE id=?", (str(trip_ids[0]),)) is None
 
 
-async def test_nested_detail_immutable_photo_and_cascade_cleanup(context):
+async def test_a_written_trip_must_have_an_end_but_legacy_rows_stay_readable(context):
+    """A trip is logged after it is fished, so `finished_at` is part of writing one.
+
+    The optional end time was the live-session marker for "still on the water". Rows the
+    retired flow wrote can still hold NULL, so reads stay permissive while writes do not.
+    """
     client, services = context
     headers = await auth_headers(client)
-    trip_id, second_trip_id, catch_id, photo_id = uuid4(), uuid4(), uuid4(), uuid4()
+
+    open_ended = trip_body(uuid4())
+    open_ended["finished_at"] = None
+    assert (
+        await client.post("/api/v1/trips", headers=headers, json=open_ended)
+    ).status_code == 422
+    del open_ended["finished_at"]
+    assert (
+        await client.post("/api/v1/trips", headers=headers, json=open_ended)
+    ).status_code == 422
+
+    legacy_id = uuid4()
+    assert (
+        await client.post("/api/v1/trips", headers=headers, json=trip_body(legacy_id))
+    ).status_code == 201
+    await services.db.execute(
+        "UPDATE trips SET finished_at=NULL WHERE id=?", (str(legacy_id),)
+    )
+
+    detail = await client.get(f"/api/v1/trips/{legacy_id}", headers=headers)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["trip"]["finished_at"] is None
+    feed = await client.get("/api/v1/trips", headers=headers)
+    assert feed.status_code == 200
+    assert feed.json()["items"][0]["finished_at"] is None
+
+    # Saving such a trip must close it. Echoing the NULL straight back is refused, which is
+    # why the mobile mapper falls back to `started_at` when the stored end time is missing.
+    legacy_trip = detail.json()["trip"]
+    unchanged = update_body(legacy_trip, version=1, spot_name="Still open")
+    assert (
+        await client.put(f"/api/v1/trips/{legacy_id}", headers=headers, json=unchanged)
+    ).status_code == 422
+
+    closed = update_body(legacy_trip, version=1, spot_name="Now closed")
+    closed["finished_at"] = legacy_trip["started_at"]
+    repaired = await client.put(f"/api/v1/trips/{legacy_id}", headers=headers, json=closed)
+    assert repaired.status_code == 200, repaired.text
+    assert repaired.json()["finished_at"] == legacy_trip["started_at"]
+
+
+async def test_detail_immutable_photo_and_cascade_cleanup(context):
+    client, services = context
+    headers = await auth_headers(client)
+    trip_id, second_trip_id, photo_id = uuid4(), uuid4(), uuid4()
     created = await client.post("/api/v1/trips", headers=headers, json=trip_body(trip_id))
     assert created.status_code == 201
     await client.post(
@@ -303,55 +340,9 @@ async def test_nested_detail_immutable_photo_and_cascade_cleanup(context):
     )
 
     recorded_at = "2026-08-20T09:00:00.000Z"
-    await services.db.execute(
-        "INSERT INTO catches(id,trip_id,user_id,species,weight_kg,length_cm,bait,equipment,"
-        "latitude,longitude,caught_at,version,deleted_at,updated_at) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (
-            str(catch_id),
-            str(trip_id),
-            ADMIN_ID,
-            "Carp",
-            2.4,
-            51.0,
-            "Corn",
-            "Feeder rod",
-            41.742,
-            44.847,
-            recorded_at,
-            1,
-            None,
-            recorded_at,
-        ),
-    )
-    event_ids = [uuid4(), uuid4()]
-    for event_id, event_type, details in (
-        (event_ids[0], "bite", {"strength": "strong"}),
-        (event_ids[1], "note", {"text": "Moved closer to the reeds"}),
-    ):
-        await services.db.execute(
-            "INSERT INTO trip_events(id,trip_id,user_id,event_type,latitude,longitude,"
-            "payload_json,occurred_at,version,deleted_at,updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                str(event_id),
-                str(trip_id),
-                ADMIN_ID,
-                event_type,
-                None,
-                None,
-                json.dumps(details),
-                recorded_at,
-                1,
-                None,
-                recorded_at,
-            ),
-        )
-
     missing_parent = await client.put(
-        f"/api/v1/trips/{trip_id}/photos/{uuid4()}",
+        f"/api/v1/trips/{uuid4()}/photos/{uuid4()}",
         headers=headers,
-        data={"catch_id": str(uuid4())},
         files={"file": ("catch.jpg", b"photo", "image/jpeg")},
     )
     assert missing_parent.status_code == 404
@@ -367,14 +358,13 @@ async def test_nested_detail_immutable_photo_and_cascade_cleanup(context):
     uploaded = await client.put(
         f"/api/v1/trips/{trip_id}/photos/{photo_id}",
         headers=headers,
-        data={"catch_id": str(catch_id), "captured_at": recorded_at},
+        data={"captured_at": recorded_at},
         files={"file": ("catch.jpg", b"original-photo", "image/jpeg")},
     )
     assert uploaded.status_code == 200, uploaded.text
     uploaded_json = uploaded.json()
     assert uploaded_json["id"] == str(photo_id)
     assert uploaded_json["trip_id"] == str(trip_id)
-    assert uploaded_json["catch_id"] == str(catch_id)
     assert uploaded_json["content_type"] == "image/jpeg"
     assert uploaded_json["byte_size"] == len(b"original-photo")
     assert uploaded_json["version"] == 1
@@ -421,12 +411,8 @@ async def test_nested_detail_immutable_photo_and_cascade_cleanup(context):
     detail = await client.get(f"/api/v1/trips/{trip_id}", headers=headers)
     assert detail.status_code == 200, detail.text
     detail_json = detail.json()
-    assert detail_json["trip"]["catch_count"] == 1
-    assert detail_json["trip"]["bite_count"] == 1
     assert detail_json["trip"]["photo_count"] == 1
     assert detail_json["trip"]["cover_photo_id"] == str(photo_id)
-    assert detail_json["catches"][0]["species"] == "Carp"
-    assert {event["event_type"] for event in detail_json["events"]} == {"bite", "note"}
     assert detail_json["photos"] == [uploaded_json]
 
     stored_row = await services.db.fetch_one(
@@ -446,25 +432,11 @@ async def test_nested_detail_immutable_photo_and_cascade_cleanup(context):
         f"/api/v1/trips/{trip_id}?version=1&photo_count=1", headers=headers
     )
     assert deleted.status_code == 200, deleted.text
-    assert deleted.json() == {
-        "trip_id": str(trip_id),
-        "catch_count": 1,
-        "event_count": 2,
-        "photo_count": 1,
-    }
+    assert deleted.json() == {"trip_id": str(trip_id)}
     storage_delete_many.assert_awaited_once_with([storage_key])
     assert await services.photos.get(storage_key) is None
-    for table in ("trips", "catches", "trip_events", "photos"):
-        row = await services.db.fetch_one(f"SELECT 1 FROM {table} WHERE id=?", (str(trip_id),))
-        if table == "catches":
-            row = await services.db.fetch_one("SELECT 1 FROM catches WHERE id=?", (str(catch_id),))
-        elif table == "trip_events":
-            row = await services.db.fetch_one(
-                "SELECT 1 FROM trip_events WHERE trip_id=?", (str(trip_id),)
-            )
-        elif table == "photos":
-            row = await services.db.fetch_one("SELECT 1 FROM photos WHERE id=?", (str(photo_id),))
-        assert row is None
+    assert await services.db.fetch_one("SELECT 1 FROM trips WHERE id=?", (str(trip_id),)) is None
+    assert await services.db.fetch_one("SELECT 1 FROM photos WHERE id=?", (str(photo_id),)) is None
 
 
 async def test_photo_content_requires_a_live_parent_trip(context):
@@ -513,7 +485,7 @@ async def test_delete_is_authoritative_when_object_cleanup_fails(context):
         f"/api/v1/trips/{trip_id}?version=1&photo_count=1", headers=headers
     )
     assert response.status_code == 200
-    assert response.json()["photo_count"] == 1
+    assert response.json() == {"trip_id": str(trip_id)}
     assert await services.db.fetch_one("SELECT 1 FROM trips WHERE id=?", (str(trip_id),)) is None
     assert await services.db.fetch_one("SELECT 1 FROM photos WHERE id=?", (str(photo_id),)) is None
 
@@ -772,9 +744,7 @@ class _CascadeDeleteDb:
         from geofishing_api.db.base import QueryResult
 
         return [
-            QueryResult(rows=[{
-                "version": 1, "catch_count": 0, "event_count": 0, "photo_count": 2,
-            }]),
+            QueryResult(rows=[{"version": 1, "photo_count": 2}]),
             QueryResult(rows=[{"storage_key": "users/u/photos/a"}]),
             # 1 trip row + however many dependents cascaded.
             QueryResult(rows_affected=1 + self.cascaded),
@@ -785,8 +755,8 @@ class _CascadeDeleteDb:
 async def test_delete_accepts_cascaded_change_counts(cascaded):
     """D1 counts ON DELETE CASCADE rows in meta.changes.
 
-    Requiring exactly one changed row made every trip holding a photo, catch, or
-    event report 409 after the delete had already committed, which also skipped
+    Requiring exactly one changed row made every trip holding a photo, comment or
+    reaction report 409 after the delete had already committed, which also skipped
     R2 cleanup. Any positive count means the guarded predicate matched.
     """
     from geofishing_api.repositories import JournalRepository

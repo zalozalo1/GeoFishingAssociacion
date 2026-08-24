@@ -106,15 +106,15 @@ The V1 mobile contract is direct REST rather than an operation envelope:
 
 Reading and writing are separate authorizations, and this is the core of the shared journal:
 
-- **Reads are member-wide.** A trip, its catches, events, photos, comments, and reactions are
-  visible to every active member. Visibility is a property of the record, not of who is asking.
+- **Reads are member-wide.** A trip, its photos, comments, and reactions are visible to every
+  active member. Visibility is a property of the record, not of who is asking.
 - **Writes stay authorship-scoped.** Every trip mutation still carries `user_id` at the database
   boundary. A member who can read a trip and tries to edit or delete it gets `403`, not `404`:
   collapsing both into "not found" would tell them a trip visible on their own feed does not
   exist. A trip that genuinely does not exist still returns `404`.
-- **Nested rows follow the author, not the caller.** `details()` scopes catches, events, and
-  photos with `c.user_id = t.user_id`. Scoping them to the caller was correct while a trip was
-  only readable by its writer; under public reads it would serve every visitor an empty trip.
+- **Nested rows follow the author, not the caller.** `details()` scopes photos with
+  `p.user_id = t.user_id`. Scoping them to the caller was correct while a trip was only readable
+  by its writer; under public reads it would serve every visitor an empty trip.
 - **Suspension is the moderation lever.** Every shared surface joins `users` and requires
   `status='active'`, so suspending a member withdraws their trips, comments, reactions, and photos
   from the feed, the map, and the counts without deleting anything.

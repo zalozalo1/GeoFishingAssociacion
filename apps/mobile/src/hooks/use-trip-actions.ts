@@ -17,7 +17,7 @@ export function useTripCardActions() {
 
   const confirmDelete = useCallback((item: TripFeedItem) => Alert.alert(
     `Delete ${item.spotName}?`,
-    `This removes the trip, ${item.catchCount ?? 0} catches, ${item.photoCount} photos and every comment on it.`,
+    `This removes the trip, ${item.photoCount} photos and every comment on it.`,
     [{ text: 'Keep trip', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => {
       try { await deleteMutation.mutateAsync({ id: item.id, version: item.version, photoCount: item.photoCount }); }
       catch (error) { Alert.alert('Could not delete trip', error instanceof Error ? error.message : 'Try again'); }

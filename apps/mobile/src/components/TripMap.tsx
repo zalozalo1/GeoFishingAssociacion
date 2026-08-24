@@ -94,7 +94,7 @@ function TripMapCanvas({
       id: trip.id,
       latitude: trip.latitude,
       longitude: trip.longitude,
-      label: `${trip.spotName}, ${trip.catchCount ?? 0} catches, ${new Date(trip.startedAt).toLocaleDateString()}`,
+      label: `${trip.spotName}, ${new Date(trip.startedAt).toLocaleDateString()}`,
       color: trip.id === selectedTripId ? colors.accent : colors.primary,
       selected: trip.id === selectedTripId,
     }));

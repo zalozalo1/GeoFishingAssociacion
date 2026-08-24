@@ -31,8 +31,7 @@ export interface Trip {
   participants: string;
   targetSpecies: string;
   equipment: string;
-  initialBait: string;
-  currentBait: string;
+  bait: string;
   waterTemperature: number | null;
   airTemperatureC: number | null;
   windSpeedKph: number | null;
@@ -50,8 +49,6 @@ export interface Trip {
   endedAt: string;
   updatedAt: string;
   version: number;
-  catchCount: number;
-  biteCount: number;
   photoCount: number;
   reactionCount: number;
   commentCount: number;
@@ -72,50 +69,16 @@ export interface TripPoint {
   latitude: number;
   longitude: number;
   startedAt: string;
-  catchCount: number;
   isOwn: boolean;
 }
 
 export interface DeleteTripResult {
   tripId: string;
-  catchCount: number;
-  eventCount: number;
-  photoCount: number;
-}
-
-export interface CatchRecord {
-  id: string;
-  tripId: string;
-  species: string;
-  weight: number | null;
-  length: number | null;
-  bait: string;
-  equipment: string;
-  latitude: number;
-  longitude: number;
-  occurredAt: string;
-  updatedAt: string;
-  version: number;
-}
-
-export type TripEventType = 'bite' | 'bait_change' | 'note';
-
-export interface TripEvent {
-  id: string;
-  tripId: string;
-  type: TripEventType;
-  value: string;
-  latitude: number | null;
-  longitude: number | null;
-  occurredAt: string;
-  updatedAt: string;
-  version: number;
 }
 
 export interface PhotoRecord {
   id: string;
   tripId: string;
-  catchId: string | null;
   contentType: string;
   byteSize: number;
   capturedAt: string;
@@ -154,8 +117,6 @@ export interface CommentThread {
 
 export interface TripDetails {
   trip: Trip;
-  catches: CatchRecord[];
-  events: TripEvent[];
   photos: PhotoRecord[];
   reactionSummary: ReactionCount[];
 }
@@ -167,7 +128,6 @@ export interface TripInput {
   targetSpecies: string;
   equipment: string;
   bait: string;
-  currentBait: string;
   waterTemperature?: number | null;
   airTemperatureC?: number | null;
   windSpeedKph?: number | null;

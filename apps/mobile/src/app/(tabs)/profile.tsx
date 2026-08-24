@@ -119,8 +119,6 @@ export default function Profile() {
 
         <View style={[styles.statsCard, shadow.sm]}>
           <Stat label="trips shared" value={overview.data?.totalTrips} />
-          <View style={styles.statDivider} />
-          <Stat label="catches logged" value={overview.data?.totalCatches} />
         </View>
 
         <Button
@@ -220,9 +218,9 @@ function GridTile({ item, size, onOpen }: { item: TripFeedItem; size: number; on
         <Ionicons color={colors.primary} name="fish-outline" size={22} />
         <Text numberOfLines={2} style={styles.tileName}>{item.spotName}</Text>
       </View>}
-    {item.catchCount ? <View style={styles.tileBadge}>
-      <Ionicons color={colors.white} name="fish" size={11} />
-      <Text style={styles.tileBadgeText}>{item.catchCount}</Text>
+    {item.photoCount > 1 ? <View style={styles.tileBadge}>
+      <Ionicons color={colors.white} name="images" size={11} />
+      <Text style={styles.tileBadgeText}>{item.photoCount}</Text>
     </View> : null}
   </Pressable>;
 }

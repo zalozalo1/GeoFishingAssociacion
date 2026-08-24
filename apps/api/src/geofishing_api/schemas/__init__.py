@@ -13,9 +13,7 @@ from geofishing_api.schemas.auth import (
 )
 from geofishing_api.schemas.common import MessageResponse
 from geofishing_api.schemas.journal import (
-    CatchResponse,
     DeleteTripResponse,
-    EventResponse,
     JournalOverviewResponse,
     TripCreateRequest,
     TripDetailResponse,
@@ -29,9 +27,7 @@ from geofishing_api.schemas.photos import PhotoResponse
 
 __all__ = [
     "AdminStats",
-    "CatchResponse",
     "DeleteTripResponse",
-    "EventResponse",
     "JournalOverviewResponse",
     "LoginRequest",
     "LogoutRequest",

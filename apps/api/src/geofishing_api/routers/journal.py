@@ -186,11 +186,9 @@ async def put_photo(
     services: ServicesDep,
     file: UploadFile = File(...),
     captured_at: datetime | None = Form(default=None),
-    catch_id: UUID | None = Form(default=None),
 ) -> PhotoResponse:
     trip_id_text = str(trip_id)
     photo_id_text = str(photo_id)
-    catch_id_text = str(catch_id) if catch_id else None
     if not await services.journal.get_trip(trip_id_text, user["id"]):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Trip not found")
 
@@ -211,7 +209,6 @@ async def put_photo(
                 {
                     "id": existing["id"],
                     "trip_id": existing["trip_id"],
-                    "catch_id": existing["catch_id"],
                     "content_type": existing["content_type"],
                     "byte_size": existing["byte_size"],
                     "captured_at": existing["captured_at"],
@@ -226,10 +223,6 @@ async def put_photo(
 
     if captured_at is not None and captured_at.utcoffset() is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "captured_at needs a timezone")
-    if not await services.journal.photo_parent_exists(
-        trip_id_text, catch_id_text, user["id"]
-    ):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Photo parent not found")
     if not await services.journal.photo_capacity_available(trip_id_text, user["id"]):
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -263,7 +256,6 @@ async def put_photo(
     outcome, photo = await services.journal.save_photo(
         photo_id=photo_id_text,
         trip_id=trip_id_text,
-        catch_id=catch_id_text,
         user_id=user["id"],
         storage_key=storage_key,
         content_type=content_type,

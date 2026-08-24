@@ -18,8 +18,7 @@ export interface TripDto {
   participants: string[];
   target_species: string[];
   equipment: string;
-  initial_bait: string;
-  current_bait: string;
+  bait: string;
   water_temperature: number | null;
   air_temperature_c: number | null;
   wind_speed_kph: number | null;
@@ -35,8 +34,6 @@ export interface TripDto {
   finished_at: string | null;
   version: number;
   updated_at: string;
-  catch_count: number;
-  bite_count: number;
   photo_count: number;
   cover_photo_id: string | null;
   reaction_count: number;
@@ -52,8 +49,7 @@ export interface TripWriteDto {
   participants: string[];
   target_species: string[];
   equipment: string;
-  initial_bait: string;
-  current_bait: string;
+  bait: string;
   water_temperature: number | null;
   air_temperature_c: number | null;
   wind_speed_kph: number | null;
@@ -87,8 +83,7 @@ const tripWriteFields = {
   participants: true,
   target_species: true,
   equipment: true,
-  initial_bait: true,
-  current_bait: true,
+  bait: true,
   water_temperature: true,
   air_temperature_c: true,
   wind_speed_kph: true,
@@ -138,7 +133,6 @@ function validateInput(input: FinishedTripInput): void {
   if (!input.spotName.trim() || input.spotName.trim().length > 200) throw new Error('Spot name must be 1-200 characters');
   if (!input.equipment.trim() || input.equipment.trim().length > 500) throw new Error('Setup must be 1-500 characters');
   if (!input.bait.trim() || input.bait.trim().length > 200) throw new Error('Bait must be 1-200 characters');
-  if (!input.currentBait.trim() || input.currentBait.trim().length > 200) throw new Error('Current bait must be 1-200 characters');
   if (!Number.isFinite(input.latitude) || input.latitude < -90 || input.latitude > 90
     || !Number.isFinite(input.longitude) || input.longitude < -180 || input.longitude > 180) {
     throw new Error('GPS coordinates are outside valid ranges');
@@ -156,8 +150,7 @@ export function serializeTripInput(input: FinishedTripInput): TripWriteDto {
     participants: textList(input.participants),
     target_species: textList(input.targetSpecies),
     equipment: input.equipment.trim(),
-    initial_bait: input.bait.trim(),
-    current_bait: input.currentBait.trim(),
+    bait: input.bait.trim(),
     water_temperature: input.waterTemperature ?? null,
     air_temperature_c: input.airTemperatureC ?? null,
     wind_speed_kph: input.windSpeedKph ?? null,
@@ -188,8 +181,7 @@ export function mapTripDto(dto: TripDto): Trip {
     participants: dto.participants.join(', '),
     targetSpecies: dto.target_species.join(', '),
     equipment: dto.equipment,
-    initialBait: dto.initial_bait,
-    currentBait: dto.current_bait,
+    bait: dto.bait,
     waterTemperature: dto.water_temperature,
     airTemperatureC: dto.air_temperature_c,
     windSpeedKph: dto.wind_speed_kph,
@@ -207,8 +199,6 @@ export function mapTripDto(dto: TripDto): Trip {
     endedAt: dto.finished_at ?? dto.started_at,
     updatedAt: dto.updated_at,
     version: dto.version,
-    catchCount: dto.catch_count,
-    biteCount: dto.bite_count,
     photoCount: dto.photo_count,
     reactionCount: dto.reaction_count,
     commentCount: dto.comment_count,

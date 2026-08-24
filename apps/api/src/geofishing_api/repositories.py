@@ -19,15 +19,10 @@ VISIBLE_TRIP = "t.deleted_at IS NULL AND u.status='active'"
 TRIP_SELECT = """
 SELECT
     t.id,t.user_id,u.name AS author_name,t.spot_name,t.fishing_mode,t.latitude,t.longitude,
-    t.participants_json,t.target_species_json,t.equipment,t.initial_bait,t.current_bait,
+    t.participants_json,t.target_species_json,t.equipment,t.initial_bait,
     t.water_temperature,t.air_temperature_c,t.wind_speed_kph,t.air_pressure_hpa,
     t.weather_summary,t.weather_description,t.weather_source,t.weather_observed_at,
     t.catch_rating,t.catch_review,t.notes,t.started_at,t.finished_at,t.version,t.updated_at,
-    (SELECT COUNT(*) FROM catches c
-        WHERE c.trip_id=t.id AND c.user_id=t.user_id AND c.deleted_at IS NULL) AS catch_count,
-    (SELECT COUNT(*) FROM trip_events e
-        WHERE e.trip_id=t.id AND e.user_id=t.user_id AND e.deleted_at IS NULL
-          AND e.event_type='bite') AS bite_count,
     (SELECT COUNT(*) FROM photos p
         WHERE p.trip_id=t.id AND p.user_id=t.user_id AND p.deleted_at IS NULL
           AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL
@@ -60,8 +55,7 @@ def journal_trip(row: dict) -> dict:
         "participants": json.loads(row["participants_json"]),
         "target_species": json.loads(row["target_species_json"]),
         "equipment": row["equipment"],
-        "initial_bait": row["initial_bait"],
-        "current_bait": row["current_bait"],
+        "bait": row["initial_bait"],
         "water_temperature": row["water_temperature"],
         "air_temperature_c": row["air_temperature_c"],
         "wind_speed_kph": row["wind_speed_kph"],
@@ -77,8 +71,6 @@ def journal_trip(row: dict) -> dict:
         "finished_at": row["finished_at"],
         "version": int(row["version"]),
         "updated_at": row["updated_at"],
-        "catch_count": int(row.get("catch_count", 0) or 0),
-        "bite_count": int(row.get("bite_count", 0) or 0),
         "photo_count": int(row.get("photo_count", 0) or 0),
         "cover_photo_id": row.get("cover_photo_id"),
         "reaction_count": int(row.get("reaction_count", 0) or 0),
@@ -91,7 +83,6 @@ def journal_photo(row: dict) -> dict:
     return {
         "id": row["id"],
         "trip_id": row["trip_id"],
-        "catch_id": row["catch_id"],
         "content_type": row["content_type"],
         "byte_size": int(row["byte_size"]),
         "captured_at": row["captured_at"],
@@ -156,7 +147,6 @@ class UserRepository:
         rows = await self.db.fetch_all("SELECT status, COUNT(*) AS value FROM users GROUP BY status")
         users = {row["status"]: int(row["value"]) for row in rows}
         trips = await self.db.fetch_one("SELECT COUNT(*) AS value FROM trips WHERE deleted_at IS NULL")
-        catches = await self.db.fetch_one("SELECT COUNT(*) AS value FROM catches WHERE deleted_at IS NULL")
         return {
             "total_users": sum(users.values()),
             "pending_users": users.get("pending", 0),
@@ -164,7 +154,6 @@ class UserRepository:
             "suspended_users": users.get("suspended", 0),
             "rejected_users": users.get("rejected", 0),
             "total_trips": int(trips["value"]),
-            "total_catches": int(catches["value"]),
         }
 
 
@@ -287,6 +276,11 @@ class JournalRepository:
     def __init__(self, db: Database) -> None:
         self.db = db
 
+    # `initial_bait` and `current_bait` were a live-session pair: the second advanced as
+    # `bait_change` events were logged during a trip. Trips are written whole now, so one
+    # bait is the whole truth. Both columns are NOT NULL, so the single value is written to
+    # each and `journal_trip` reads `initial_bait` back as `bait`; retiring the duplicate
+    # column needs its own migration.
     @staticmethod
     def _write_values(body: TripCreateRequest | TripUpdateRequest) -> tuple:
         return (
@@ -297,8 +291,8 @@ class JournalRepository:
             json.dumps(body.participants, separators=(",", ":")),
             json.dumps(body.target_species, separators=(",", ":")),
             body.equipment,
-            body.initial_bait,
-            body.current_bait,
+            body.bait,
+            body.bait,
             body.water_temperature,
             body.air_temperature_c,
             body.wind_speed_kph,
@@ -325,8 +319,8 @@ class JournalRepository:
             json.dumps(trip["participants"], separators=(",", ":")),
             json.dumps(trip["target_species"], separators=(",", ":")),
             trip["equipment"],
-            trip["initial_bait"],
-            trip["current_bait"],
+            trip["bait"],
+            trip["bait"],
             trip["water_temperature"],
             trip["air_temperature_c"],
             trip["wind_speed_kph"],
@@ -346,13 +340,9 @@ class JournalRepository:
         results = await self.db.batch(
             [
                 (
-                    "SELECT "
-                    "(SELECT COUNT(*) FROM trips WHERE user_id=? AND deleted_at IS NULL) "
-                    "AS total_trips,"
-                    "(SELECT COUNT(*) FROM catches c JOIN trips t ON t.id=c.trip_id "
-                    " WHERE c.user_id=? AND c.deleted_at IS NULL AND t.user_id=? "
-                    " AND t.deleted_at IS NULL) AS total_catches",
-                    (user_id, user_id, user_id),
+                    "SELECT COUNT(*) AS total_trips FROM trips "
+                    "WHERE user_id=? AND deleted_at IS NULL",
+                    (user_id,),
                 ),
                 (
                     TRIP_SELECT
@@ -365,7 +355,6 @@ class JournalRepository:
         counts = results[0].rows[0]
         return {
             "total_trips": int(counts["total_trips"]),
-            "total_catches": int(counts["total_catches"]),
             "recent_trip": journal_trip(results[1].rows[0]) if results[1].rows else None,
         }
 
@@ -404,9 +393,7 @@ class JournalRepository:
         # number, because the response is materialized in one Worker invocation.
         rows = await self.db.fetch_all(
             "SELECT t.id,t.user_id,u.name AS author_name,t.spot_name,t.latitude,t.longitude,"
-            "t.started_at,"
-            "(SELECT COUNT(*) FROM catches c WHERE c.trip_id=t.id AND c.user_id=t.user_id "
-            " AND c.deleted_at IS NULL) AS catch_count "
+            "t.started_at "
             "FROM trips t JOIN users u ON u.id=t.user_id "
             f"WHERE {VISIBLE_TRIP} "
             "ORDER BY t.started_at DESC,t.id DESC LIMIT 200",
@@ -420,7 +407,6 @@ class JournalRepository:
                 "latitude": row["latitude"],
                 "longitude": row["longitude"],
                 "started_at": row["started_at"],
-                "catch_count": int(row["catch_count"]),
                 "is_own": row["user_id"] == viewer_id,
             }
             for row in rows
@@ -446,10 +432,10 @@ class JournalRepository:
     async def details(self, trip_id: str, viewer_id: str) -> dict | None:
         """Load one trip for any active member.
 
-        The nested rows are scoped to the trip's *author* (`c.user_id=t.user_id`), not to
+        The nested rows are scoped to the trip's *author* (`p.user_id=t.user_id`), not to
         the caller. Scoping them to the caller was correct while a trip was only ever
         readable by the member who wrote it; under public reads it would hand every
-        visitor an empty trip with no catches, events, or photos.
+        visitor an empty trip with no photos.
         """
         results = await self.db.batch(
             [
@@ -458,25 +444,7 @@ class JournalRepository:
                     (viewer_id, trip_id),
                 ),
                 (
-                    "SELECT c.id,c.trip_id,c.species,c.weight_kg,c.length_cm,c.bait,c.equipment,"
-                    "c.latitude,c.longitude,c.caught_at,c.version,c.updated_at "
-                    "FROM catches c JOIN trips t ON t.id=c.trip_id "
-                    "WHERE c.trip_id=? AND c.user_id=t.user_id AND c.deleted_at IS NULL "
-                    "AND t.deleted_at IS NULL "
-                    "ORDER BY c.caught_at DESC,c.id DESC",
-                    (trip_id,),
-                ),
-                (
-                    "SELECT e.id,e.trip_id,e.event_type,e.latitude,e.longitude,e.payload_json,"
-                    "e.occurred_at,e.version,e.updated_at "
-                    "FROM trip_events e JOIN trips t ON t.id=e.trip_id "
-                    "WHERE e.trip_id=? AND e.user_id=t.user_id AND e.deleted_at IS NULL "
-                    "AND t.deleted_at IS NULL "
-                    "ORDER BY e.occurred_at DESC,e.id DESC",
-                    (trip_id,),
-                ),
-                (
-                    "SELECT p.id,p.trip_id,p.catch_id,p.content_type,p.byte_size,p.captured_at,"
+                    "SELECT p.id,p.trip_id,p.content_type,p.byte_size,p.captured_at,"
                     "p.version,p.updated_at "
                     "FROM photos p JOIN trips t ON t.id=p.trip_id "
                     "WHERE p.trip_id=? AND p.user_id=t.user_id AND p.deleted_at IS NULL "
@@ -496,29 +464,12 @@ class JournalRepository:
         )
         if not results[0].rows:
             return None
-        catches = [dict(row) for row in results[1].rows]
-        events = [
-            {
-                "id": row["id"],
-                "trip_id": row["trip_id"],
-                "event_type": row["event_type"],
-                "latitude": row["latitude"],
-                "longitude": row["longitude"],
-                "details": json.loads(row["payload_json"]),
-                "occurred_at": row["occurred_at"],
-                "version": int(row["version"]),
-                "updated_at": row["updated_at"],
-            }
-            for row in results[2].rows
-        ]
         return {
             "trip": journal_trip(results[0].rows[0]),
-            "catches": catches,
-            "events": events,
-            "photos": [journal_photo(row) for row in results[3].rows],
+            "photos": [journal_photo(row) for row in results[1].rows],
             "reaction_summary": [
                 {"reaction": row["reaction"], "count": int(row["value"])}
-                for row in results[4].rows
+                for row in results[2].rows
             ],
         }
 
@@ -595,12 +546,6 @@ class JournalRepository:
             [
                 (
                     "SELECT t.version,"
-                    "(SELECT COUNT(*) FROM catches c WHERE c.trip_id=t.id "
-                    "AND c.user_id=t.user_id AND c.deleted_at IS NULL) "
-                    "AS catch_count,"
-                    "(SELECT COUNT(*) FROM trip_events e WHERE e.trip_id=t.id "
-                    "AND e.user_id=t.user_id AND e.deleted_at IS NULL) "
-                    "AS event_count,"
                     "(SELECT COUNT(*) FROM photos p WHERE p.trip_id=t.id "
                     "AND p.user_id=t.user_id AND p.deleted_at IS NULL "
                     "AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL "
@@ -637,8 +582,8 @@ class JournalRepository:
             return outcome, None, []
         summary = results[0].rows[0]
         # `rows_affected` counts cascaded rows as well as the trip itself: D1 reports
-        # SQLite's total change count, so a trip with dependent photos/catches/events
-        # reports 1 + len(dependents). Requiring exactly 1 rejected every trip that had
+        # SQLite's total change count, so a trip with dependent photos, comments or
+        # reactions reports 1 + len(dependents). Requiring exactly 1 rejected every trip that had
         # any dependent row, returning 409 to the client *after* the delete had already
         # committed -- which also skipped R2 cleanup and orphaned the objects. The SQL
         # predicate already enforces the version and photo-count guard, so any positive
@@ -652,31 +597,9 @@ class JournalRepository:
                 "version": int(summary["version"]),
                 "photo_count": int(summary["photo_count"]),
             }, []
-        response = {
-            "trip_id": trip_id,
-            "catch_count": int(summary["catch_count"]),
-            "event_count": int(summary["event_count"]),
-            "photo_count": int(summary["photo_count"]),
-        }
+        response = {"trip_id": trip_id}
         keys = [row["storage_key"] for row in results[1].rows if row.get("storage_key")]
         return "deleted", response, keys
-
-    async def photo_parent_exists(
-        self, trip_id: str, catch_id: str | None, user_id: str
-    ) -> bool:
-        trip = await self.db.fetch_one(
-            "SELECT 1 FROM trips WHERE id=? AND user_id=? AND deleted_at IS NULL",
-            (trip_id, user_id),
-        )
-        if not trip:
-            return False
-        if catch_id is None:
-            return True
-        catch = await self.db.fetch_one(
-            "SELECT 1 FROM catches WHERE id=? AND trip_id=? AND user_id=? AND deleted_at IS NULL",
-            (catch_id, trip_id, user_id),
-        )
-        return catch is not None
 
     async def photo_by_id(self, photo_id: str) -> dict | None:
         return await self.db.fetch_one("SELECT * FROM photos WHERE id=?", (photo_id,))
@@ -695,7 +618,6 @@ class JournalRepository:
         *,
         photo_id: str,
         trip_id: str,
-        catch_id: str | None,
         user_id: str,
         storage_key: str,
         content_type: str,
@@ -704,13 +626,13 @@ class JournalRepository:
     ) -> tuple[str, dict | None]:
         now = isoformat(utc_now())
         await self.db.execute(
-            "INSERT INTO photos(id,user_id,trip_id,catch_id,storage_key,content_type,byte_size,"
+            "INSERT INTO photos(id,user_id,trip_id,storage_key,content_type,byte_size,"
             "captured_at,version,deleted_at,updated_at) "
-            "SELECT ?,?,?,?,?,?,?,?,1,NULL,? "
+            "SELECT ?,?,?,?,?,?,?,1,NULL,? "
             "WHERE (SELECT COUNT(*) FROM photos WHERE trip_id=? AND user_id=? "
             "AND deleted_at IS NULL AND storage_key IS NOT NULL "
             "AND content_type IS NOT NULL AND byte_size IS NOT NULL) < ? "
-            "ON CONFLICT(id) DO UPDATE SET catch_id=excluded.catch_id,"
+            "ON CONFLICT(id) DO UPDATE SET "
             "storage_key=excluded.storage_key,content_type=excluded.content_type,"
             "byte_size=excluded.byte_size,captured_at=excluded.captured_at,"
             "updated_at=excluded.updated_at "
@@ -720,7 +642,6 @@ class JournalRepository:
                 photo_id,
                 user_id,
                 trip_id,
-                catch_id,
                 storage_key,
                 content_type,
                 byte_size,

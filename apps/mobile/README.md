@@ -1,7 +1,7 @@
 # GeoFishingAssociacion mobile
 
 Backend-first Expo/React Native fishing journal for iOS and Android. The server is authoritative for
-trips, journal totals, map points, catches, events, and photos. TanStack Query keeps a short-lived,
+trips, journal totals, map points, photos, reactions, and comments. TanStack Query keeps a short-lived,
 in-memory UI cache only; it is not persisted and it is cleared whenever the authenticated account
 changes. Authentication tokens and a minimal non-authoritative account shell remain in
 `expo-secure-store`; journal records never do.

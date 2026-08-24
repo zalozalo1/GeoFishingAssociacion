@@ -10,7 +10,6 @@ class AdminStats(APIModel):
     suspended_users: int
     rejected_users: int
     total_trips: int
-    total_catches: int
 
 
 class UserListResponse(APIModel):

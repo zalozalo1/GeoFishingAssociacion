@@ -84,7 +84,7 @@ export default function Detail() {
 
   const confirmDelete = () => Alert.alert(
     `Delete ${trip.spotName}?`,
-    `This removes the trip, ${plural(details.catches.length, 'catch', 'catches')}, ${plural(details.photos.length, 'photo')} and every comment on it.`,
+    `This removes the trip, ${plural(details.photos.length, 'photo')} and every comment on it.`,
     [{ text: 'Keep trip', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => {
       try {
         await deleteMutation.mutateAsync({ id: trip.id, version: trip.version, photoCount: trip.photoCount });
@@ -166,20 +166,15 @@ export default function Detail() {
       </Card> : null}
 
       <View style={styles.metrics}>
-        <Metric icon="fish-outline" label="catches" value={details.catches.length} />
-        <Metric icon="flash-outline" label="bites" value={trip.biteCount ?? 0} />
         <Metric icon="images-outline" label="photos" value={details.photos.length} />
         <Metric icon="chatbubble-outline" label="comments" value={trip.commentCount} />
+        <Metric icon="heart-outline" label="reactions" value={trip.reactionCount} />
       </View>
 
       <SectionHeader style={styles.section} title="Trip setup" />
       <Card style={styles.block}>
         <InfoRow icon="options-outline" label="Rod and setup" value={trip.equipment} />
-        <InfoRow
-          icon="bug-outline"
-          label="Bait"
-          value={trip.initialBait === trip.currentBait ? trip.initialBait : `${trip.initialBait} → ${trip.currentBait}`}
-        />
+        <InfoRow icon="bug-outline" label="Bait" value={trip.bait} />
         {trip.targetSpecies ? <InfoRow icon="locate-outline" label="Target species" value={trip.targetSpecies} /> : null}
         {trip.participants ? <InfoRow icon="people-outline" label="Fishing with" value={trip.participants} /> : null}
       </Card>
@@ -229,40 +224,6 @@ export default function Detail() {
           onLocationChange={() => {}}
         />
       </View>
-
-      <SectionHeader
-        hint={details.catches.length ? plural(details.catches.length, 'catch', 'catches') : undefined}
-        style={styles.section}
-        title="Catches"
-      />
-      {details.catches.length ? <View style={styles.catches}>
-        {details.catches.map((item) => <Card key={item.id} style={styles.catchCard}>
-          <View style={styles.catchIcon}><Ionicons color={colors.primaryDark} name="fish" size={20} /></View>
-          <View style={styles.catchCopy}>
-            <Text style={styles.catchTitle}>{item.species}</Text>
-            <Text style={styles.catchMeta}>
-              {item.weight ?? '—'} kg · {item.length ?? '—'} cm · {item.bait}
-            </Text>
-          </View>
-          <Text style={styles.catchTime}>{clockTime(item.occurredAt)}</Text>
-        </Card>)}
-      </View> : <Text style={styles.empty}>No catches recorded on this trip.</Text>}
-
-      {details.events.length ? <>
-        <SectionHeader style={styles.section} title="Timeline" />
-        <View style={styles.timeline}>
-          {details.events.map((event, index) => <View key={event.id} style={styles.event}>
-            <View style={styles.eventRail}>
-              <View style={styles.eventDot} />
-              {index < details.events.length - 1 ? <View style={styles.eventLine} /> : null}
-            </View>
-            <View style={styles.eventCopy}>
-              <Text style={styles.eventTitle}>{event.type.replace('_', ' ')}</Text>
-              <Text style={styles.eventMeta}>{event.value || clockTime(event.occurredAt)}</Text>
-            </View>
-          </View>)}
-        </View>
-      </> : null}
 
       <SectionHeader style={styles.section} title="Comments" />
       <Pressable
@@ -317,7 +278,7 @@ export default function Detail() {
         <SheetAction
           icon="trash-outline"
           label="Delete trip"
-          description="Removes the trip, its catches, photos and comments"
+          description="Removes the trip, its photos and comments"
           tone="danger"
           onPress={() => { setMenuOpen(false); confirmDelete(); }}
         />
@@ -511,25 +472,6 @@ const styles = StyleSheet.create({
   conditionValue: { ...type.bodyStrong, fontWeight: '700', color: colors.ink, textAlign: 'center' },
   conditionLabel: { ...type.caption, fontSize: 10, color: colors.muted },
   map: { marginHorizontal: spacing.lg, borderRadius: radii.lg, overflow: 'hidden' },
-  catches: { paddingHorizontal: spacing.lg, gap: spacing.sm },
-  catchCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md },
-  catchIcon: {
-    width: 42, height: 42, borderRadius: radii.sm, backgroundColor: colors.primaryFaint,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  catchCopy: { flex: 1, gap: 2 },
-  catchTitle: { ...type.bodyStrong, fontWeight: '700', color: colors.ink },
-  catchMeta: { ...type.caption, color: colors.muted },
-  catchTime: { ...type.caption, color: colors.faint },
-  empty: { ...type.callout, color: colors.muted, paddingHorizontal: spacing.lg },
-  timeline: { paddingHorizontal: spacing.lg },
-  event: { flexDirection: 'row', gap: spacing.md },
-  eventRail: { width: 12, alignItems: 'center' },
-  eventDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.primary, marginTop: 5 },
-  eventLine: { flex: 1, width: 2, backgroundColor: colors.border, marginVertical: 3 },
-  eventCopy: { flex: 1, paddingBottom: spacing.lg, gap: 2 },
-  eventTitle: { ...type.bodyStrong, fontWeight: '700', color: colors.ink, textTransform: 'capitalize' },
-  eventMeta: { ...type.caption, color: colors.muted },
   commentsLink: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginHorizontal: spacing.lg,
     minHeight: 68, paddingHorizontal: spacing.md, borderRadius: radii.lg,

@@ -26,6 +26,11 @@ The important pre-cutover risks were:
 - the large trip form combines location, weather, media, and review concerns, making future live
   catch entry difficult to add safely.
 
+The read surfaces left over from the abandoned live-session model have since been removed. Per-fish
+catches and per-event timelines had no writer anywhere in the product, so every count they fed was
+structurally zero; a trip now reports its outcome through the 1-5 star rating and the catch review.
+The `catches` and `trip_events` tables are retained but no longer read.
+
 ## Selected mobile practices
 
 The backend-first implementation follows these rules:
@@ -80,8 +85,9 @@ profiled in release mode; development-mode timings are not meaningful performanc
   development build. Before public store distribution, review CDN/tile privacy, attribution,
   caching, and supply-chain exposure; precise journal coordinates must not be entrusted to mutable
   third-party page code merely because top-level navigation is blocked.
-- Split the trip form into focused, memoized sections as catch/event authoring is designed. Do not
-  advertise live catch logging until those server and UI flows exist.
+- Split the trip form into focused, memoized sections if catch/event authoring is ever designed.
+  Its read surface has been removed rather than left showing permanent zeroes, so reintroducing it
+  means adding write endpoints, UI, and the matching read contract together.
 - Add device-level end-to-end coverage for authentication recovery, pagination, conflict recovery,
   and partial photo upload before store release.
 

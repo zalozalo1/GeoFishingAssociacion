@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import Field, field_validator, model_validator
 
-from geofishing_api.enums import EventType, Reaction
+from geofishing_api.enums import Reaction
 from geofishing_api.schemas.common import APIModel
 from geofishing_api.schemas.photos import PhotoResponse
 
@@ -17,8 +17,7 @@ class TripFields(APIModel):
     participants: list[str] = Field(default_factory=list, max_length=50)
     target_species: list[str] = Field(default_factory=list, max_length=100)
     equipment: str = Field(min_length=1, max_length=500)
-    initial_bait: str = Field(min_length=1, max_length=200)
-    current_bait: str = Field(min_length=1, max_length=200)
+    bait: str = Field(min_length=1, max_length=200)
     water_temperature: float | None = Field(default=None, ge=-5, le=60)
     air_temperature_c: float | None = Field(default=None, ge=-100, le=70)
     wind_speed_kph: float | None = Field(default=None, ge=0, le=500)
@@ -31,11 +30,12 @@ class TripFields(APIModel):
     catch_review: str | None = Field(default=None, max_length=2000)
     notes: str | None = Field(default=None, max_length=5000)
     started_at: datetime
-    finished_at: datetime | None = None
+    # A trip is logged after it has been fished, so an end time is part of writing one. The
+    # optional `finished_at` was the live-session marker for "still on the water"; the write
+    # models require it, and only `TripResponse` stays permissive, for rows written then.
+    finished_at: datetime
 
-    @field_validator(
-        "spot_name", "equipment", "initial_bait", "current_bait", mode="after"
-    )
+    @field_validator("spot_name", "equipment", "bait", mode="after")
     @classmethod
     def normalize_required_text(cls, value: str) -> str:
         normalized = value.strip()
@@ -104,13 +104,14 @@ class AuthorResponse(APIModel):
 
 
 class TripResponse(TripFields):
+    # Trips written by the retired live-session flow can still carry no end time. Reads stay
+    # permissive so historic rows remain readable; writing one back fills the gap.
+    finished_at: datetime | None = None
     id: UUID
     user_id: UUID
     author: AuthorResponse
     version: int
     updated_at: datetime
-    catch_count: int
-    bite_count: int
     photo_count: int
     cover_photo_id: UUID | None
     reaction_count: int
@@ -130,39 +131,11 @@ class TripPointResponse(APIModel):
     latitude: float
     longitude: float
     started_at: datetime
-    catch_count: int
     is_own: bool
 
 
 class TripPointListResponse(APIModel):
     items: list[TripPointResponse]
-
-
-class CatchResponse(APIModel):
-    id: UUID
-    trip_id: UUID
-    species: str
-    weight_kg: float | None
-    length_cm: float | None
-    bait: str
-    equipment: str
-    latitude: float
-    longitude: float
-    caught_at: datetime
-    version: int
-    updated_at: datetime
-
-
-class EventResponse(APIModel):
-    id: UUID
-    trip_id: UUID
-    event_type: EventType
-    latitude: float | None
-    longitude: float | None
-    details: dict
-    occurred_at: datetime
-    version: int
-    updated_at: datetime
 
 
 class ReactionCountResponse(APIModel):
@@ -172,20 +145,14 @@ class ReactionCountResponse(APIModel):
 
 class TripDetailResponse(APIModel):
     trip: TripResponse
-    catches: list[CatchResponse]
-    events: list[EventResponse]
     photos: list[PhotoResponse]
     reaction_summary: list[ReactionCountResponse]
 
 
 class JournalOverviewResponse(APIModel):
     total_trips: int
-    total_catches: int
     recent_trip: TripResponse | None
 
 
 class DeleteTripResponse(APIModel):
     trip_id: UUID
-    catch_count: int
-    event_count: int
-    photo_count: int

@@ -209,7 +209,7 @@ Authenticated member routes:
 - `DELETE /api/v1/trips/{trip_id}/reaction`
 
 The journal is shared. Reads are member-wide: any active member can list the feed, open a trip,
-read its catches, events, photos, comments, and reactions, and fetch its photo content. Writes
+read its photos, comments, and reactions, and fetch its photo content. Writes
 remain scoped to the author at the database boundary, so a member who can see a trip but does not
 own it receives `403` when editing or deleting it -- `404` is reserved for a trip that really is
 absent. Every shared surface additionally requires the author's account to be `active`, so

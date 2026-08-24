@@ -111,10 +111,6 @@ export function TripPostCard({
         version={item.updatedAt}
       >
         <View style={styles.mediaOverlay}>
-          {item.catchCount ? <View style={styles.mediaBadge}>
-            <Ionicons color={colors.white} name="fish" size={14} />
-            <Text style={styles.mediaBadgeText}>{item.catchCount}</Text>
-          </View> : null}
           {item.photoCount > 1 ? <View style={styles.mediaBadge}>
             <Ionicons color={colors.white} name="images" size={13} />
             <Text style={styles.mediaBadgeText}>{item.photoCount}</Text>
@@ -157,8 +153,7 @@ export function TripPostCard({
 
       <View style={styles.chips}>
         <Chip icon={item.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{item.fishingMode}</Chip>
-        <Chip icon="fish-outline" tone="brand">{plural(item.catchCount ?? 0, 'catch', 'catches')}</Chip>
-        {item.biteCount ? <Chip icon="flash-outline">{plural(item.biteCount, 'bite')}</Chip> : null}
+        {item.catchRating ? <Chip icon="star-outline" tone="brand">{item.catchRating}/5</Chip> : null}
         {item.airPressureHpa ? <Chip icon="speedometer-outline">{Math.round(item.airPressureHpa)} hPa</Chip> : null}
       </View>
     </Pressable>
@@ -194,7 +189,7 @@ export function TripPostCard({
         <SheetAction
           icon="trash-outline"
           label="Delete trip"
-          description="Removes the trip, its catches, photos and comments"
+          description="Removes the trip, its photos and comments"
           tone="danger"
           onPress={() => { setMenuOpen(false); onDelete(); }}
         />

@@ -20,12 +20,6 @@ class EntityType(StrEnum):
     PHOTO = "photo"
 
 
-class EventType(StrEnum):
-    BITE = "bite"
-    BAIT_CHANGE = "bait_change"
-    NOTE = "note"
-
-
 class Reaction(StrEnum):
     """The fixed reaction set. Adding a member requires the matching CHECK migration."""
 

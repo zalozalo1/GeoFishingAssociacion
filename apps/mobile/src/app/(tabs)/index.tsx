@@ -108,10 +108,9 @@ export default function Home() {
 
       <SectionHeader hint="Saved to your account" title="Your season" style={styles.sectionSpaced} />
       {overview.isPending ? <View style={styles.stats}>
-        {[0, 1, 2].map((tile) => <Skeleton height={108} key={tile} radius={radii.lg} style={styles.statSkeleton} />)}
+        {[0, 1].map((tile) => <Skeleton height={108} key={tile} radius={radii.lg} style={styles.statSkeleton} />)}
       </View> : <View style={styles.stats}>
         <StatTile icon="map-outline" label="trips saved" value={overview.data.totalTrips} />
-        <StatTile icon="fish-outline" label="catches logged" tone="coral" value={overview.data.totalCatches} />
         <StatTile
           icon="time-outline"
           label={recent ? 'days since your last trip' : 'no trips yet'}
@@ -148,8 +147,8 @@ export default function Home() {
             <Text numberOfLines={1} style={styles.recentTitle}>{recent.spotName}</Text>
             <Text style={styles.recentMeta}>{relativeTime(recent.startedAt)}</Text>
             <View style={styles.recentChips}>
-              <Chip icon="fish-outline" tone="brand">{plural(recent.catchCount ?? 0, 'catch', 'catches')}</Chip>
               <Chip icon={recent.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{recent.fishingMode}</Chip>
+              {recent.photoCount ? <Chip icon="images-outline" tone="brand">{plural(recent.photoCount, 'photo')}</Chip> : null}
             </View>
           </View>
           <Ionicons color={colors.faint} name="chevron-forward" size={20} />

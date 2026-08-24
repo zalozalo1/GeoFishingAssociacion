@@ -114,7 +114,7 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
   const [participants, setParticipants] = useState(trip?.participants ?? '');
   const [targetSpecies, setTargetSpecies] = useState(trip?.targetSpecies ?? '');
   const [equipment, setEquipment] = useState(trip?.equipment ?? '');
-  const [bait, setBait] = useState(trip?.initialBait ?? '');
+  const [bait, setBait] = useState(trip?.bait ?? '');
   const [waterTemperature, setWaterTemperature] = useState(trip?.waterTemperature == null ? '' : String(trip.waterTemperature));
   const [airTemperature, setAirTemperature] = useState(trip?.airTemperatureC == null ? '' : String(trip.airTemperatureC));
   const [windSpeed, setWindSpeed] = useState(trip?.windSpeedKph == null ? '' : String(trip.windSpeedKph));
@@ -247,7 +247,6 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
     try {
       const common = {
         spotName: spot, fishingMode, participants, targetSpecies, equipment, bait,
-        currentBait: trip && bait === trip.initialBait ? trip.currentBait : bait,
         waterTemperature: waterTemperatureValue,
         airTemperatureC: airTemperatureValue,
         windSpeedKph: windSpeedValue,
