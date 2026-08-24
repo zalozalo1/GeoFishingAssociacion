@@ -101,8 +101,13 @@ async def context(tmp_path: Path):
     })
     app = create_app(local_runtime=False)
     app.state.services = services
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        yield client, services
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            yield client, services
+    finally:
+        # The adapter holds its connection open now, so a test that does not close it
+        # leaks a worker thread and keeps a handle on the temporary database file.
+        await db.close()
 
 
 async def login(client: AsyncClient, email: str, password: str) -> dict:

@@ -134,7 +134,13 @@ export function CommentsSheet({
       : 'This cannot be undone.',
     [{ text: 'Keep', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => {
       try {
-        await deleteMutation.mutateAsync({ id: comment.id, tripId: comment.tripId, parentId: comment.parentId });
+        await deleteMutation.mutateAsync({
+          id: comment.id,
+          tripId: comment.tripId,
+          parentId: comment.parentId,
+          // The comment plus the replies the server cascades away with it.
+          removedCount: 1 + comment.replyCount,
+        });
       } catch (error) {
         Alert.alert('Could not delete the comment', error instanceof Error ? error.message : 'Try again');
       }

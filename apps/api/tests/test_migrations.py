@@ -361,3 +361,83 @@ def test_bait_and_member_migration_backfills_the_existing_single_bait():
         ).fetchone() is not None
     finally:
         connection.close()
+
+
+def test_retiring_the_sync_schema_keeps_every_photo_and_indexes_the_comment_count():
+    migrations = Path(__file__).parents[1] / "migrations"
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    try:
+        connection.execute("PRAGMA foreign_keys = ON")
+        for migration in sorted(migrations.glob("*.sql")):
+            if migration.name == "0013_retire_sync_schema_and_cleanup.sql":
+                break
+            connection.executescript(migration.read_text(encoding="utf-8"))
+            connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute(
+            "INSERT INTO users(id,name,email,password_hash,status,role,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (
+                "user-1", "Angler", "angler@example.com", "hash", "active", "user",
+                "2026-08-01T08:00:00.000Z", "2026-08-01T08:00:00.000Z",
+            ),
+        )
+        connection.execute(
+            "INSERT INTO trips(id,user_id,spot_name,fishing_mode,latitude,longitude,equipment,"
+            "initial_bait,current_bait,notes,started_at,finished_at,version,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "trip-1", "user-1", "Lake", "shore", 41.7, 44.8, "Rod", "Worm", "Worm",
+                "notes", "2026-08-01T08:00:00.000Z", "2026-08-01T12:00:00.000Z", 2,
+                "2026-08-01T12:00:00.000Z",
+            ),
+        )
+        connection.execute(
+            "INSERT INTO photos(id,user_id,trip_id,storage_key,content_type,byte_size,"
+            "captured_at,version,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            (
+                "photo-1", "user-1", "trip-1", "users/user-1/photos/a", "image/jpeg", 1234,
+                "2026-08-01T09:00:00.000Z", 1, "2026-08-01T09:00:00.000Z",
+            ),
+        )
+
+        connection.executescript(
+            (migrations / "0013_retire_sync_schema_and_cleanup.sql").read_text(encoding="utf-8")
+        )
+        connection.execute("PRAGMA foreign_keys = ON")
+
+        # Rebuilding `photos` to shed `catch_id` must not lose a single stored object.
+        row = connection.execute("SELECT * FROM photos WHERE id='photo-1'").fetchone()
+        assert dict(row) == {
+            "id": "photo-1", "user_id": "user-1", "trip_id": "trip-1",
+            "storage_key": "users/user-1/photos/a", "content_type": "image/jpeg",
+            "byte_size": 1234, "captured_at": "2026-08-01T09:00:00.000Z", "version": 1,
+            "deleted_at": None, "updated_at": "2026-08-01T09:00:00.000Z",
+        }
+        # The rebuild keeps the cascade that withdraws a member's media with their account.
+        connection.execute("DELETE FROM users WHERE id='user-1'")
+        assert connection.execute("SELECT COUNT(*) FROM photos").fetchone()[0] == 0
+
+        # The four live-session tables are gone, and with them their write-time indexes.
+        leftovers = connection.execute(
+            "SELECT name FROM sqlite_master WHERE name IN "
+            "('trip_events','catches','sync_operations','sync_changes')"
+        ).fetchall()
+        assert leftovers == []
+
+        # Counting a trip's comments had no index it could use: both existing ones are
+        # partial, so the count in TRIP_SELECT scanned the whole table per feed row.
+        plan = connection.execute(
+            "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM trip_comments cm "
+            "JOIN users cu ON cu.id=cm.user_id WHERE cm.trip_id='trip-1' "
+            "AND cu.status='active'"
+        ).fetchall()
+        assert any("idx_trip_comments_trip" in str(dict(step)) for step in plan)
+
+        expiry_plan = connection.execute(
+            "EXPLAIN QUERY PLAN SELECT jti FROM refresh_tokens WHERE expires_at<'x' "
+            "ORDER BY expires_at LIMIT 10"
+        ).fetchall()
+        assert any("idx_refresh_tokens_expires" in str(dict(step)) for step in expiry_plan)
+    finally:
+        connection.close()

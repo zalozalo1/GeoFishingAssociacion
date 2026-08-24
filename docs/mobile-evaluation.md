@@ -29,7 +29,9 @@ The important pre-cutover risks were:
 The read surfaces left over from the abandoned live-session model have since been removed. Per-fish
 catches and per-event timelines had no writer anywhere in the product, so every count they fed was
 structurally zero; a trip now reports its outcome through the 1-5 star rating and the catch review.
-The `catches` and `trip_events` tables are retained but no longer read.
+Migration 0013 drops the `catches` and `trip_events` tables, along with `sync_operations` and
+`sync_changes`: nothing had read or written them since that model was removed, so every fresh
+database was still creating four tables and five indexes that only cost writes.
 
 ## Selected mobile practices
 

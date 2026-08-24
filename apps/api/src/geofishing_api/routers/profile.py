@@ -5,18 +5,16 @@ session. This router only owns the writes, so a change here cannot alter how a s
 is established.
 """
 
-import logging
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 
 from geofishing_api.dependencies import CurrentUser, ServicesDep
+from geofishing_api.maintenance import delete_or_defer
 from geofishing_api.routers.auth import user_response
 from geofishing_api.schemas import UpdateProfileRequest, UserResponse
 from geofishing_api.time import isoformat, utc_now
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/me", tags=["Profile"])
 
@@ -119,10 +117,10 @@ async def delete_profile_media(
 
 
 async def delete_orphan(services, storage_key: str | None, reason: str) -> None:
-    """Drop an object nothing points at any more, never failing the request over it."""
-    if not storage_key:
-        return
-    try:
-        await services.photos.delete(storage_key)
-    except Exception:
-        logger.exception("Best-effort cleanup failed for %s %s", reason, storage_key)
+    """Drop an object nothing points at any more, never failing the request over it.
+
+    A profile image slot is mutable, so every replacement strands the bytes it replaced.
+    Failing to remove them is recorded rather than only logged: the sweep retries the key
+    until the object is actually gone.
+    """
+    await delete_or_defer(services, [storage_key] if storage_key else [], reason)

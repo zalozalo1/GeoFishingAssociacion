@@ -6,6 +6,7 @@ import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-nat
 import {
   OpenFreeMapView,
   type MapCoordinate,
+  type MapViewportReport,
   type OpenFreeMapHandle,
   type OpenFreeMapMarker,
 } from '@/components/OpenFreeMapView';
@@ -28,6 +29,8 @@ interface TripMapProps {
   height?: number;
   /** Fills the parent instead of sitting in a fixed frame, for a map-led screen. */
   fill?: boolean;
+  /** Reports the window the camera settled on, for a screen that loads spots by region. */
+  onViewportChange?: (viewport: MapViewportReport) => void;
 }
 
 function hasValidCoordinates(trip: TripPoint): boolean {
@@ -36,7 +39,9 @@ function hasValidCoordinates(trip: TripPoint): boolean {
     && trip.longitude >= -180 && trip.longitude <= 180;
 }
 
-export function TripMap({ trips, selectedTripId, onSelectTrip, height = 370, fill = false }: TripMapProps) {
+export function TripMap({
+  trips, selectedTripId, onSelectTrip, height = 370, fill = false, onViewportChange,
+}: TripMapProps) {
   const [expanded, setExpanded] = useState(false);
   const [place, setPlace] = useState<PlaceResult | null>(null);
   const locatedTrips = useMemo(() => trips.filter(hasValidCoordinates), [trips]);
@@ -50,6 +55,7 @@ export function TripMap({ trips, selectedTripId, onSelectTrip, height = 370, fil
     locatedTrips={locatedTrips}
     onSelectPlace={setPlace}
     onSelectTrip={onSelectTrip}
+    onViewportChange={onViewportChange}
     place={place}
     selectedTripId={selectedTripId}
   />;
@@ -64,6 +70,7 @@ export function TripMap({ trips, selectedTripId, onSelectTrip, height = 370, fil
       locatedTrips={locatedTrips}
       onSelectPlace={setPlace}
       onSelectTrip={onSelectTrip}
+      onViewportChange={onViewportChange}
       place={place}
       selectedTripId={selectedTripId}
     />}
@@ -72,7 +79,8 @@ export function TripMap({ trips, selectedTripId, onSelectTrip, height = 370, fil
 }
 
 function TripMapCanvas({
-  compact, compactHeight, locatedTrips, place, selectedTripId, onSelectPlace, onSelectTrip, bottomInset = 26,
+  compact, compactHeight, locatedTrips, place, selectedTripId, onSelectPlace, onSelectTrip,
+  onViewportChange, bottomInset = 26,
 }: {
   compact: boolean;
   compactHeight: number;
@@ -82,12 +90,11 @@ function TripMapCanvas({
   selectedTripId: string | null;
   onSelectPlace: (place: PlaceResult | null) => void;
   onSelectTrip: (trip: TripPoint) => void;
+  onViewportChange?: (viewport: MapViewportReport) => void;
 }) {
   const mapRef = useRef<OpenFreeMapHandle>(null);
   // Leaving the tab shuts the position watcher down instead of holding the GPS open in the background.
   const userLocation = useUserLocation(useIsFocused());
-  /** Set once the user searches or locates themselves, so a trips refetch stops yanking the camera back. */
-  const manualFocusRef = useRef(false);
 
   const markers = useMemo<OpenFreeMapMarker[]>(() => {
     const tripMarkers = locatedTrips.map((trip) => ({
@@ -128,32 +135,21 @@ function TripMapCanvas({
     focusCoordinates([{ latitude: target.latitude, longitude: target.longitude }], 14);
   }, [focusCoordinates]);
 
-  const showEverything = useCallback(() => {
-    manualFocusRef.current = false;
-    fitAll();
-  }, [fitAll]);
-
   const recenter = useCallback(() => {
     const selected = locatedTrips.find((trip) => trip.id === selectedTripId);
     if (selected) focusCoordinates([{ latitude: selected.latitude, longitude: selected.longitude }]);
-    else showEverything();
-  }, [focusCoordinates, locatedTrips, selectedTripId, showEverything]);
+    else fitAll();
+  }, [fitAll, focusCoordinates, locatedTrips, selectedTripId]);
 
   const selectMarker = useCallback((id: string) => {
     const trip = locatedTrips.find((item) => item.id === id);
     if (trip) onSelectTrip(trip);
   }, [locatedTrips, onSelectTrip]);
 
-  const selectPlace = useCallback((next: PlaceResult | null) => {
-    manualFocusRef.current = Boolean(next);
-    onSelectPlace(next);
-  }, [onSelectPlace]);
-
   const goToMyLocation = useCallback(() => {
     void (async () => {
       const outcome = await userLocation.enable();
       if (outcome.kind === 'located') {
-        manualFocusRef.current = true;
         focusCoordinates([outcome.fix], USER_LOCATION_ZOOM);
         return;
       }
@@ -165,10 +161,12 @@ function TripMapCanvas({
     })();
   }, [focusCoordinates, userLocation]);
 
+  // Only a searched place moves the camera on its own. Refitting whenever the spot list
+  // changes would fight a map that loads by region: each fit moves the camera, which loads
+  // another region, which fits again. Framing everything is a button now, not a reflex.
   useEffect(() => {
     if (place) focusPlace(place);
-    else if (!manualFocusRef.current) fitAll();
-  }, [fitAll, focusPlace, place]);
+  }, [focusPlace, place]);
 
   // Choosing a spot -- from a marker, the list, or the carousel -- brings the camera to it
   // once. Re-running on every trips refetch would fight the member for the viewport.
@@ -178,7 +176,6 @@ function TripMapCanvas({
     focusedSelectionRef.current = selectedTripId;
     const selected = locatedTrips.find((trip) => trip.id === selectedTripId);
     if (!selected) return;
-    manualFocusRef.current = true;
     focusCoordinates([{ latitude: selected.latitude, longitude: selected.longitude }], 13);
   }, [focusCoordinates, locatedTrips, selectedTripId]);
 
@@ -191,12 +188,13 @@ function TripMapCanvas({
       accessibilityLabel={`Map with ${locatedTrips.length} saved fishing ${locatedTrips.length === 1 ? 'spot' : 'spots'}`}
       markers={markers}
       onMarkerPress={selectMarker}
+      onViewportChange={onViewportChange}
       userLocation={userLocation.fix}
     />
     <MapSearchBar
       bias={userLocation.fix ?? locatedTrips[0] ?? null}
       maxResultsHeight={compact ? Math.max(120, compactHeight - 130) : 320}
-      onSelectPlace={selectPlace}
+      onSelectPlace={onSelectPlace}
     />
     <Pressable
       accessibilityHint="Centers the map on your current position"
@@ -217,7 +215,7 @@ function TripMapCanvas({
         accessibilityLabel="Fit all fishing spots"
         accessibilityRole="button"
         hitSlop={8}
-        onPress={showEverything}
+        onPress={fitAll}
         style={({ pressed }) => [styles.control, pressed && styles.pressed]}
       >
         <Ionicons color={colors.primaryDark} name="scan" size={21} />

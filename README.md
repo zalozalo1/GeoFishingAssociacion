@@ -138,7 +138,12 @@ Journal reads are member-wide: the feed, the map, trip details, and photos are v
 active member, while every trip mutation remains scoped to its author at the database boundary.
 Suspending a member withdraws their trips, comments, and reactions from the shared surfaces
 without deleting anything. The journal endpoints use capped cursor pagination and indexed,
-bounded queries suitable for an initial D1/R2 free-tier workload. Workers Free's 10 ms CPU budget cannot safely run the existing
+bounded queries suitable for an initial D1/R2 free-tier workload; the map loads one viewport at a
+time rather than the whole club at once, and the mobile client corrects its cached feed in place
+after a write instead of refetching every page it has scrolled through. Expired refresh tokens,
+abandoned signups, and storage objects whose deletion failed are swept on a bounded interval by
+the auth requests that create them, because neither deployment target has a scheduler covering
+the other. Workers Free's 10 ms CPU budget cannot safely run the existing
 Argon2id profile, so login and registration are fail-closed behind a private SQLite-backed Durable
 Object with its separate CPU allowance; the hash is never weakened. Multipart photo upload and
 authenticated photo content routes similarly fail closed behind UUID-sharded photo-I/O Durable

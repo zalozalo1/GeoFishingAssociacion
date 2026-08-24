@@ -3,7 +3,6 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
-  type InfiniteData,
   type QueryClient,
 } from '@tanstack/react-query';
 
@@ -18,17 +17,16 @@ import {
   type CommentPage,
   type CommentThreadPage,
 } from '@/services/social-api';
-import type { Reaction, TripDetails, TripFeedItem } from '@/types/models';
+import { withCommentCountMoved } from '@/services/trip-cache';
+import type { Reaction, TripDetails } from '@/types/models';
 
-import { tripKeys } from './use-trips';
+import { tripKeys, type TripPageData } from './use-trips';
 
 export const socialKeys = {
   comments: (tripId: string) => ['social', 'comments', tripId] as const,
   replies: (commentId: string) => ['social', 'replies', commentId] as const,
   reactions: (tripId: string) => ['social', 'reactions', tripId] as const,
 };
-
-type TripPageData = InfiniteData<{ items: TripFeedItem[]; nextCursor: string | null }>;
 
 /**
  * Rewrite one trip's reaction fields everywhere it is already cached.
@@ -69,6 +67,28 @@ function patchCachedReaction(client: QueryClient, tripId: string, next: Reaction
         viewerReaction: next,
         reactionCount: applyDelta(data.trip.viewerReaction, data.trip.reactionCount),
       },
+    } : data
+  ));
+}
+
+/**
+ * Move one trip's comment total wherever it is already cached.
+ *
+ * Posting a comment used to invalidate the whole feed prefix, which makes a mounted
+ * infinite query refetch every page it holds: a member ten pages into the feed paid ten
+ * round trips because one number on one card went up by one. The number is the only thing
+ * a comment changes about a trip, and the client knows exactly how much it changed by, so
+ * it is written rather than asked for -- the same trade the reaction patch above makes.
+ */
+function patchCachedCommentCount(client: QueryClient, tripId: string, delta: number): void {
+  client.setQueriesData<TripPageData>(
+    { queryKey: tripKeys.pagesRoot },
+    (data) => (data ? withCommentCountMoved(data, tripId, delta) : data),
+  );
+  client.setQueryData<TripDetails>(tripKeys.detail(tripId), (data) => (
+    data ? {
+      ...data,
+      trip: { ...data.trip, commentCount: Math.max(0, data.trip.commentCount + delta) },
     } : data
   ));
 }
@@ -149,12 +169,13 @@ export function useCreateCommentMutation() {
       parentId?: string | null;
     }) => createComment(tripId, { id, body, parentId }),
     onSuccess: (comment, { tripId }) => {
+      // The thread itself is refetched -- only the server can place the new comment in it.
       void client.invalidateQueries({ queryKey: socialKeys.comments(tripId) });
       if (comment.parentId) {
         void client.invalidateQueries({ queryKey: socialKeys.replies(comment.parentId) });
       }
-      void client.invalidateQueries({ queryKey: tripKeys.pagesRoot });
-      void client.invalidateQueries({ queryKey: tripKeys.detail(tripId) });
+      // A trip's total counts roots and replies alike, so any comment moves it by one.
+      patchCachedCommentCount(client, tripId, 1);
     },
   });
 }
@@ -162,15 +183,25 @@ export function useCreateCommentMutation() {
 export function useDeleteCommentMutation() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id }: { id: string; tripId: string; parentId: string | null }) => deleteComment(id),
-    onSuccess: (_result, { tripId, parentId, id }) => {
+    mutationFn: ({ id }: {
+      id: string;
+      tripId: string;
+      parentId: string | null;
+      /**
+       * How many comments this delete takes with it: the comment itself, plus the replies
+       * written under it, which the server removes by cascade. The caller reads it from
+       * the thread it is showing, so the total on the card moves by the right amount
+       * without the feed having to be refetched to find out.
+       */
+      removedCount: number;
+    }) => deleteComment(id),
+    onSuccess: (_result, { tripId, parentId, id, removedCount }) => {
       void client.invalidateQueries({ queryKey: socialKeys.comments(tripId) });
       // Deleting a top-level comment cascades to its replies on the server, so drop the
       // thread cache rather than refetching a list that no longer exists.
       client.removeQueries({ queryKey: socialKeys.replies(id) });
       if (parentId) void client.invalidateQueries({ queryKey: socialKeys.replies(parentId) });
-      void client.invalidateQueries({ queryKey: tripKeys.pagesRoot });
-      void client.invalidateQueries({ queryKey: tripKeys.detail(tripId) });
+      patchCachedCommentCount(client, tripId, -removedCount);
     },
   });
 }

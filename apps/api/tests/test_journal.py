@@ -18,13 +18,15 @@ def trip_body(
     spot_name: str = "Tbilisi Sea",
     started_at: str = "2026-08-20T08:00:00Z",
     finished_at: str = "2026-08-20T12:00:00Z",
+    latitude: float = 41.742,
+    longitude: float = 44.847,
 ) -> dict:
     return {
         "id": str(trip_id),
         "spot_name": spot_name,
         "fishing_mode": "shore",
-        "latitude": 41.742,
-        "longitude": 44.847,
+        "latitude": latitude,
+        "longitude": longitude,
         "participants": [" Admin ", "Guest"],
         "target_species": ["Carp"],
         "equipment": " Feeder rod ",
@@ -916,3 +918,71 @@ async def test_trip_media_accepts_video_and_prefers_a_still_for_the_cover(contex
             files={"file": ("clip.mov", b"too-many-bytes", "video/quicktime")},
         )
     ).status_code == 413
+
+
+async def test_trip_points_are_loaded_one_map_viewport_at_a_time(context):
+    client, _ = context
+    headers = await auth_headers(client)
+
+    for spot_name, latitude, longitude in (
+        ("Tbilisi Sea", 41.742, 44.847),
+        ("Black Sea", 41.640, 41.640),
+        ("Pacific East", 10.0, 179.5),
+        ("Pacific West", 10.0, -179.5),
+    ):
+        response = await client.post(
+            "/api/v1/trips",
+            headers=headers,
+            json=trip_body(
+                uuid4(), spot_name=spot_name, latitude=latitude, longitude=longitude
+            ),
+        )
+        assert response.status_code == 201, response.text
+
+    async def points(**params) -> dict:
+        response = await client.get("/api/v1/trips/points", headers=headers, params=params)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    # No viewport still answers with the whole club, so a client that has not reported one
+    # keeps working across the deploy.
+    assert len((await points())["items"]) == 4
+
+    # A window returns only what is inside it, which is the whole point: panning the map
+    # fetches the next region instead of every client holding every spot.
+    tbilisi = await points(north=42.0, south=41.5, east=45.0, west=44.5)
+    assert [item["spot_name"] for item in tbilisi["items"]] == ["Tbilisi Sea"]
+    assert tbilisi["truncated"] is False
+
+    # A viewport dragged across the antimeridian is a real window, not an empty one.
+    antimeridian = await points(north=15.0, south=5.0, east=-179.0, west=179.0)
+    assert {item["spot_name"] for item in antimeridian["items"]} == {
+        "Pacific East",
+        "Pacific West",
+    }
+    # The same edges read the ordinary way would be the rest of the planet instead.
+    assert len((await points(north=15.0, south=5.0, east=179.0, west=-179.0))["items"]) == 0
+
+    # Reaching the cap is reported rather than hidden, so the client can ask for a closer
+    # look instead of drawing a busy region as if it were complete.
+    busy = await points(north=90.0, south=-90.0, east=180.0, west=-180.0, limit=2)
+    assert len(busy["items"]) == 2
+    assert busy["truncated"] is True
+
+    # A half-specified box is refused: widening the missing edge would answer a small
+    # window with a global scan.
+    partial = await client.get(
+        "/api/v1/trips/points", headers=headers, params={"north": 42.0, "south": 41.5}
+    )
+    assert partial.status_code == 400
+    inverted = await client.get(
+        "/api/v1/trips/points",
+        headers=headers,
+        params={"north": 41.0, "south": 42.0, "east": 45.0, "west": 44.0},
+    )
+    assert inverted.status_code == 400
+    assert (
+        await client.get(
+            "/api/v1/trips/points", headers=headers, params={"limit": 201}
+        )
+    ).status_code == 422

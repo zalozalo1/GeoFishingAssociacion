@@ -154,7 +154,14 @@ export interface CommentThread {
 }
 
 export interface TripDetails {
-  trip: Trip;
+  /**
+   * The trip in the same shape a feed card holds it.
+   *
+   * The detail response already carries the cover and the counts, so re-reading one trip
+   * is how a card is corrected after a write that only the server can resolve -- a photo
+   * upload, where a still outranks a clip -- without refetching the pages around it.
+   */
+  trip: TripFeedItem;
   photos: PhotoRecord[];
   reactionSummary: ReactionCount[];
 }

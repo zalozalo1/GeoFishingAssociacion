@@ -10,6 +10,7 @@ from geofishing_api import verification
 from geofishing_api.dependencies import CurrentUser, ServicesDep
 from geofishing_api.emails import send_best_effort, verification_email
 from geofishing_api.enums import UserRole, UserStatus
+from geofishing_api.maintenance import sweep_if_due
 from geofishing_api.schemas import (
     LoginRequest,
     LogoutRequest,
@@ -165,6 +166,10 @@ def token_pair(services: Any, user: dict, refresh_token: str) -> TokenPair:
 
 @router.post("/register", response_model=RegistrationResponse, status_code=status.HTTP_201_CREATED)
 async def register(body: RegisterRequest, services: ServicesDep) -> RegistrationResponse:
+    # Registration is what fills `pending_registrations`, so it is also what pays to keep
+    # it small. The sweep runs at most once per interval per runtime instance and never
+    # raises, so it cannot change what this endpoint answers.
+    await sweep_if_due(services)
     email = str(body.email).strip().lower()
     if await services.users.by_email(email):
         raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists")
@@ -241,6 +246,9 @@ async def resend_verification(
 
 @router.post("/login", response_model=TokenPair)
 async def login(body: LoginRequest, services: ServicesDep) -> TokenPair:
+    # Before any branch, so the housekeeping cost is identical on every path through this
+    # endpoint and cannot become a signal about whether an address is known.
+    await sweep_if_due(services)
     email = str(body.email).strip().lower()
     user = await services.users.by_email(email)
     # Someone who registered but never entered their code has no account yet, so the
@@ -286,6 +294,10 @@ async def login(body: LoginRequest, services: ServicesDep) -> TokenPair:
 
 @router.post("/refresh", response_model=TokenPair)
 async def refresh(body: RefreshRequest, services: ServicesDep) -> TokenPair:
+    # Rotation is what grows `refresh_tokens`, and it is the request an active member makes
+    # most predictably, which makes it the steadiest place to hang the sweep. It runs first
+    # because this endpoint returns from several branches.
+    await sweep_if_due(services)
     try:
         payload = services.security.decode(body.refresh_token, "refresh")
     except TokenError as exc:

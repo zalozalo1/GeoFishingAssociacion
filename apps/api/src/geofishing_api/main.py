@@ -15,7 +15,15 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def local_lifespan(app: FastAPI):
     await configure_local_services(app)
-    yield
+    try:
+        yield
+    finally:
+        # The local adapter keeps one connection open for the life of the process, so
+        # shutdown is the only place that closes it. The Worker's D1 binding has nothing
+        # to release, which is why this is asked for rather than assumed.
+        close = getattr(app.state.services.db, "close", None)
+        if close is not None:
+            await close()
 
 
 def create_app(*, local_runtime: bool = True) -> FastAPI:

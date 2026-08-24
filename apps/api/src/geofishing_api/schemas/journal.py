@@ -220,7 +220,15 @@ class TripPointResponse(APIModel):
 
 
 class TripPointListResponse(APIModel):
+    """One map viewport's worth of spots.
+
+    `truncated` says the requested window holds more spots than the cap returned. The rows
+    that came back are still the most recent ones, so a client can draw them and invite the
+    member to zoom in rather than treat a busy region as a complete answer.
+    """
+
     items: list[TripPointResponse]
+    truncated: bool = False
 
 
 class ReactionCountResponse(APIModel):

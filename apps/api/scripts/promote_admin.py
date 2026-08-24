@@ -17,6 +17,7 @@ async def promote(email: str) -> None:
         "email_verified_at=COALESCE(email_verified_at, ?), updated_at=? WHERE email=?",
         (now, now, email.strip().lower()),
     )
+    await db.close()
     if result.rows_affected != 1:
         raise SystemExit("No matching local user; register the account first")
     print(f"Promoted {email.strip().lower()} to an active local administrator")

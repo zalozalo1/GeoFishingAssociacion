@@ -4,20 +4,20 @@ import type {
   FinishedTripInput,
   PhotoRecord,
   ReactionCount,
-  Trip,
   TripDetails,
   TripFeedItem,
   TripPoint,
 } from '@/types/models';
 
 import { ApiError, apiFetch, uploadApiForm } from './api';
+import type { MapViewport } from './map-viewport';
 import type { MediaDraft } from './media';
 import {
   assertRecoveredTripCreate,
   buildDeleteTripPath,
   buildTripPagePath,
+  buildTripPointsPath,
   mapAuthorDto,
-  mapTripDto,
   mapTripFeedDto,
   mapTripPageDto,
   serializeTripInput,
@@ -63,6 +63,21 @@ export interface TripPage {
   nextCursor: string | null;
 }
 
+/** One window's worth of map spots, and how completely it answered that window. */
+export interface TripPointPage {
+  items: TripPoint[];
+  /**
+   * The window holds more spots than the cap returned. What came back is still the most
+   * recent, so the map draws it and invites a closer look rather than claiming completeness.
+   */
+  truncated: boolean;
+  /** The window these spots answer, echoed so a caller can prune what it already holds. */
+  bounds: MapViewport | null;
+}
+
+/** How many spots one viewport request may return; mirrors the server's own cap. */
+export const TRIP_POINT_PAGE_SIZE = 200;
+
 function mapPhoto(dto: PhotoDto): PhotoRecord {
   return {
     id: dto.id,
@@ -94,17 +109,26 @@ export async function getTripPage(
   return mapTripPageDto(await apiFetch<TripPageDto>(buildTripPagePath(cursor, limit, scope), { signal }));
 }
 
-export async function getTripPoints(signal?: AbortSignal): Promise<TripPoint[]> {
-  const dto = await apiFetch<{ items: TripPointDto[] }>('/api/v1/trips/points', { signal });
-  return dto.items.map((item) => ({
-    id: item.id,
-    author: mapAuthorDto(item.author),
-    spotName: item.spot_name,
-    latitude: item.latitude,
-    longitude: item.longitude,
-    startedAt: item.started_at,
-    isOwn: item.is_own,
-  }));
+export async function getTripPoints(
+  bounds: MapViewport | null,
+  signal?: AbortSignal,
+): Promise<TripPointPage> {
+  const dto = await apiFetch<{ items: TripPointDto[]; truncated?: boolean }>(
+    buildTripPointsPath(bounds, TRIP_POINT_PAGE_SIZE), { signal },
+  );
+  return {
+    items: dto.items.map((item) => ({
+      id: item.id,
+      author: mapAuthorDto(item.author),
+      spotName: item.spot_name,
+      latitude: item.latitude,
+      longitude: item.longitude,
+      startedAt: item.started_at,
+      isOwn: item.is_own,
+    })),
+    truncated: dto.truncated ?? false,
+    bounds,
+  };
 }
 
 async function getTripDetailsDto(id: string, signal?: AbortSignal): Promise<TripDetailsDto> {
@@ -115,7 +139,10 @@ async function getTripDetailsDto(id: string, signal?: AbortSignal): Promise<Trip
 
 function mapTripDetailsDto(dto: TripDetailsDto): TripDetails {
   return {
-    trip: mapTripDto(dto.trip),
+    // Read as a feed item rather than a bare trip: the response carries the cover and the
+    // counts a feed card draws, and re-reading one trip is how a card is corrected after a
+    // write without refetching the pages around it.
+    trip: mapTripFeedDto(dto.trip),
     photos: dto.photos.map(mapPhoto),
     reactionSummary: dto.reaction_summary,
   };
@@ -125,10 +152,10 @@ export async function getTripDetails(id: string, signal?: AbortSignal): Promise<
   return mapTripDetailsDto(await getTripDetailsDto(id, signal));
 }
 
-export async function createTrip(id: string, input: FinishedTripInput): Promise<Trip> {
+export async function createTrip(id: string, input: FinishedTripInput): Promise<TripFeedItem> {
   const attempted = serializeTripInput(input);
   try {
-    return mapTripDto(await apiFetch<TripDto>('/api/v1/trips', {
+    return mapTripFeedDto(await apiFetch<TripDto>('/api/v1/trips', {
       method: 'POST', body: JSON.stringify({ id, ...attempted }),
     }));
   } catch (error) {
@@ -141,12 +168,14 @@ export async function createTrip(id: string, input: FinishedTripInput): Promise<
       if (lookupError instanceof ApiError && (lookupError.status === 401 || lookupError.status === 403)) throw lookupError;
       throw error;
     }
-    return mapTripDto(assertRecoveredTripCreate(recovered, attempted));
+    return mapTripFeedDto(assertRecoveredTripCreate(recovered, attempted));
   }
 }
 
-export async function updateTrip(id: string, version: number, input: FinishedTripInput): Promise<Trip> {
-  return mapTripDto(await apiFetch<TripDto>(`/api/v1/trips/${encodeURIComponent(id)}`, {
+export async function updateTrip(
+  id: string, version: number, input: FinishedTripInput,
+): Promise<TripFeedItem> {
+  return mapTripFeedDto(await apiFetch<TripDto>(`/api/v1/trips/${encodeURIComponent(id)}`, {
     method: 'PUT', body: JSON.stringify({ version, ...serializeTripInput(input) }),
   }));
 }

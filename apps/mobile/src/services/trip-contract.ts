@@ -2,6 +2,7 @@ import type { Author, FeedScope, FinishedTripInput, Reaction, Trip, TripFeedItem
 import { mediaKindOf } from '@/types/models';
 
 import { ApiError } from './api-error';
+import type { MapViewport } from './map-viewport';
 import { mapProfileImageDto } from './profile-contract';
 
 /** Mirrors the server's write limits so a bad form is caught before the round trip. */
@@ -261,6 +262,26 @@ export function buildTripPagePath(cursor: string | null, limit: number, scope: F
   // member, so the "Mine" view is the same query rather than a second endpoint.
   if (scope === 'mine') params.set('author', 'me');
   return `/api/v1/trips?${params.toString()}`;
+}
+
+/**
+ * The map's request for one window's worth of spots.
+ *
+ * A `null` window asks for the whole club, still capped by the server. That is what a
+ * caller with no camera yet gets, not the ordinary case: the map reports what it is
+ * showing so panning fetches the next region instead of holding every spot at once.
+ */
+export function buildTripPointsPath(bounds: MapViewport | null, limit: number): string {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (bounds) {
+    // All four edges or none: the API refuses a half-specified box rather than widening
+    // the missing edge to the whole world.
+    params.set('north', String(bounds.north));
+    params.set('south', String(bounds.south));
+    params.set('east', String(bounds.east));
+    params.set('west', String(bounds.west));
+  }
+  return `/api/v1/trips/points?${params.toString()}`;
 }
 
 export function buildDeleteTripPath(id: string, version: number, photoCount: number): string {

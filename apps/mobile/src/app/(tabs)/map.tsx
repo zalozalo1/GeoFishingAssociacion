@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -14,23 +15,84 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import type { MapViewportReport } from '@/components/OpenFreeMapView';
 import { TripMap } from '@/components/TripMap';
-import { ErrorState, InlineError, LoadingState } from '@/components/ui';
+import { InlineError } from '@/components/ui';
 import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme';
-import { useTripPointsQuery } from '@/hooks/use-trips';
+import { tripKeys, useTripPointsQuery } from '@/hooks/use-trips';
+import {
+  normalizeViewport,
+  viewportContains,
+  viewportKey,
+  type MapViewport,
+} from '@/services/map-viewport';
 import { useAuthStore } from '@/stores/auth-store';
 import type { TripPoint } from '@/types/models';
 import { plural, shortDate } from '@/utils/format';
 
+/**
+ * The club's spots, drawn where they were fished.
+ *
+ * The map loads by region rather than all at once: it reports the window the camera has
+ * settled on and asks for the spots inside it, so opening the screen costs one screenful
+ * instead of the whole archive. Everything already loaded is kept, so panning back over
+ * ground the member has already covered draws instantly and asks for nothing.
+ */
 export default function MapScreen() {
   const user = useAuthStore((state) => state.user);
-  const tripsQuery = useTripPointsQuery(Boolean(user));
-  const trips = useMemo(() => tripsQuery.data ?? [], [tripsQuery.data]);
+  const client = useQueryClient();
+  const [viewport, setViewport] = useState<MapViewport | null>(null);
+  const tripsQuery = useTripPointsQuery(viewport, Boolean(user) && viewport !== null);
+  const page = tripsQuery.data;
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const carouselRef = useRef<FlatList<TripPoint>>(null);
   const { width } = useWindowDimensions();
   const cardWidth = Math.min(width - spacing.lg * 2, 420);
   const snapInterval = cardWidth + spacing.sm;
+
+  // Every spot the map has been shown so far, keyed by id. This is what makes panning
+  // continuous: a region that was loaded once never has to be asked for again.
+  const loadedRef = useRef(new Map<string, TripPoint>());
+  const [loaded, setLoaded] = useState<TripPoint[]>([]);
+
+  const handleViewportChange = useCallback((report: MapViewportReport) => {
+    const next = normalizeViewport(report);
+    if (!next) return;
+    // The normalized window is snapped to a grid, so a small pan usually resolves to the
+    // window already loaded: this changes nothing, and no request is made.
+    setViewport((current) => (
+      current && viewportKey(current) === viewportKey(next) ? current : next
+    ));
+  }, []);
+
+  useEffect(() => {
+    if (!page) return;
+    const cache = loadedRef.current;
+    page.items.forEach((point) => cache.set(point.id, point));
+    const bounds = page.bounds;
+    // A window the server answered in full is the authority on what is inside it, so a
+    // spot cached there that did not come back has been deleted, or its author suspended.
+    // A truncated answer proves nothing about what it left out, so it prunes nothing.
+    if (bounds && !page.truncated) {
+      const returned = new Set(page.items.map((point) => point.id));
+      cache.forEach((point, id) => {
+        if (!returned.has(id) && viewportContains(bounds, point)) cache.delete(id);
+      });
+    }
+    setLoaded([...cache.values()].sort((first, second) => (
+      second.startedAt.localeCompare(first.startedAt)
+    )));
+  }, [page]);
+
+  const trips = useMemo(() => (
+    viewport ? loaded.filter((trip) => viewportContains(viewport, trip)) : loaded
+  ), [loaded, viewport]);
+
+  const refresh = useCallback(() => {
+    // Every window the map holds is under this one prefix, so the region on screen
+    // refetches now and the rest are refetched if the member pans back to them.
+    void client.invalidateQueries({ queryKey: tripKeys.points });
+  }, [client]);
 
   const activeSelectedTripId = trips.some((trip) => trip.id === selectedTripId) ? selectedTripId : null;
 
@@ -49,18 +111,14 @@ export default function MapScreen() {
   }, [selectedTripId, snapInterval, trips]);
 
   if (!user) return null;
-  if (tripsQuery.isPending) return <SafeAreaView edges={['top']} style={styles.safe}>
-    <LoadingState label="Loading fishing spots" />
-  </SafeAreaView>;
-  if (tripsQuery.isError && !tripsQuery.data) return <SafeAreaView edges={['top']} style={styles.safe}>
-    <ErrorState title="Map unavailable" body={tripsQuery.error.message} onRetry={() => void tripsQuery.refetch()} />
-  </SafeAreaView>;
 
   return <SafeAreaView edges={['top']} style={styles.safe}>
     <View style={styles.header}>
       <View style={styles.headerCopy}>
         <Text style={styles.title}>Spot map</Text>
-        <Text style={styles.subtitle}>{plural(trips.length, 'saved spot')} across the club</Text>
+        <Text style={styles.subtitle}>
+          {plural(trips.length, 'spot')} in view{page?.truncated ? ' · zoom in for more' : ''}
+        </Text>
       </View>
       {/* A full-bleed map has nothing to pull down, so refreshing gets its own control. */}
       <Pressable
@@ -69,7 +127,7 @@ export default function MapScreen() {
         accessibilityState={{ busy: tripsQuery.isRefetching }}
         disabled={tripsQuery.isRefetching}
         hitSlop={8}
-        onPress={() => void tripsQuery.refetch()}
+        onPress={refresh}
         style={({ pressed }) => [styles.refresh, pressed && styles.pressed]}
       >
         {tripsQuery.isRefetching
@@ -86,9 +144,17 @@ export default function MapScreen() {
       <TripMap
         fill
         onSelectTrip={selectTrip}
+        onViewportChange={handleViewportChange}
         selectedTripId={activeSelectedTripId}
         trips={trips}
       />
+
+      {/* The map never blanks while the next region arrives: the spots already drawn stay
+          put, and this says the rest is on its way. */}
+      {tripsQuery.isFetching ? <View pointerEvents="none" style={styles.loadingPill}>
+        <ActivityIndicator color={colors.primaryDark} size="small" />
+        <Text style={styles.loadingPillText}>Loading spots</Text>
+      </View> : null}
 
       {trips.length ? <View pointerEvents="box-none" style={styles.carouselLayer}>
         <FlatList
@@ -110,7 +176,11 @@ export default function MapScreen() {
           />}
         />
       </View> : <View pointerEvents="none" style={styles.mapEmpty}>
-        <Text style={styles.mapEmptyText}>Fishing spots shared by the club will collect here</Text>
+        <Text style={styles.mapEmptyText}>
+          {tripsQuery.isFetching
+            ? 'Looking for fishing spots here'
+            : 'No club spots in this part of the map yet — pan or zoom out to find more'}
+        </Text>
       </View>}
     </View>
   </SafeAreaView>;
@@ -160,6 +230,13 @@ const styles = StyleSheet.create({
   },
   inlineError: { paddingHorizontal: spacing.lg },
   body: { flex: 1, overflow: 'hidden', backgroundColor: colors.backgroundAlt },
+  loadingPill: {
+    position: 'absolute', top: spacing.md, alignSelf: 'center', zIndex: 6,
+    flexDirection: 'row', alignItems: 'center', gap: spacing.xs,
+    paddingHorizontal: spacing.md, paddingVertical: spacing.xs,
+    borderRadius: radii.pill, backgroundColor: colors.glass, ...shadow.md,
+  },
+  loadingPillText: { ...type.caption, color: colors.inkSoft },
   carouselLayer: { position: 'absolute', left: 0, right: 0, bottom: spacing.lg },
   carousel: { gap: spacing.sm, alignItems: 'center' },
   mapEmpty: { position: 'absolute', left: spacing.lg, right: spacing.lg, bottom: spacing.xl, alignItems: 'center' },

@@ -3,6 +3,12 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'r
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 
 import { colors, radii, spacing } from '@/constants/theme';
+import type { MapViewport } from '@/services/map-viewport';
+
+/** The window the camera settled on, as the map itself measured it. */
+export interface MapViewportReport extends MapViewport {
+  zoom: number;
+}
 
 export interface MapCoordinate {
   latitude: number;
@@ -33,6 +39,13 @@ interface OpenFreeMapViewProps {
   onMapPress?: (coordinate: MapCoordinate) => void;
   onMarkerDragEnd?: (id: string, coordinate: MapCoordinate) => void;
   onMarkerPress?: (id: string) => void;
+  /**
+   * Called once per settled gesture with the window now on screen.
+   *
+   * A screen that loads its markers by region listens here instead of holding everything
+   * at once. It fires for the opening view too, so nothing has to be touched first.
+   */
+  onViewportChange?: (viewport: MapViewportReport) => void;
 }
 
 type MapCommand =
@@ -47,7 +60,8 @@ type MapMessage =
   | { type: 'markerDragEnd'; id: string; latitude: number; longitude: number }
   | { type: 'markerPress'; id: string }
   | { type: 'openAttribution'; url: string }
-  | { type: 'ready' };
+  | { type: 'ready' }
+  | ({ type: 'viewport' } & MapViewportReport);
 
 const ATTRIBUTION_URLS = new Set([
   'https://openfreemap.org/',
@@ -241,6 +255,8 @@ const MAP_DOCUMENT = `<!doctype html>
       var ACCURACY_SOURCE = 'user-accuracy';
       var ACCURACY_MAX_METERS = 4000;
       var EARTH_RADIUS_M = 6378137;
+      var viewportTimer = null;
+      var VIEWPORT_SETTLE_MS = 220;
 
       function post(message) {
         if (window.ReactNativeWebView) {
@@ -343,6 +359,38 @@ const MAP_DOCUMENT = `<!doctype html>
           maxZoom: 13.5,
           duration: 350,
         });
+      }
+
+      function wrapLongitude(value) {
+        return ((value + 180) % 360 + 360) % 360 - 180;
+      }
+
+      function reportViewport() {
+        if (!loaded || !map) return;
+        var bounds = map.getBounds();
+        var west = bounds.getWest();
+        var east = bounds.getEast();
+        // Zoomed far enough out the camera sees past one full turn of the globe. Reporting
+        // the raw edges then would describe a window wider than the world.
+        var whole = !(east - west < 360);
+        post({
+          type: 'viewport',
+          north: Math.min(90, bounds.getNorth()),
+          south: Math.max(-90, bounds.getSouth()),
+          west: whole ? -180 : wrapLongitude(west),
+          east: whole ? 180 : wrapLongitude(east),
+          zoom: map.getZoom(),
+        });
+      }
+
+      // A moveend already fires once per gesture rather than per frame, but a pinch leaves
+      // a short tail of them behind. Settling first keeps one gesture to one report.
+      function scheduleViewportReport() {
+        if (viewportTimer) window.clearTimeout(viewportTimer);
+        viewportTimer = window.setTimeout(function () {
+          viewportTimer = null;
+          reportViewport();
+        }, VIEWPORT_SETTLE_MS);
       }
 
       function accuracyRing(location) {
@@ -464,6 +512,7 @@ const MAP_DOCUMENT = `<!doctype html>
           map.on('click', function (event) {
             post({ type: 'mapPress', latitude: event.lngLat.lat, longitude: event.lngLat.lng });
           });
+          map.on('moveend', scheduleViewportReport);
           map.on('load', function () {
             loaded = true;
             if (loadTimer) window.clearTimeout(loadTimer);
@@ -475,6 +524,9 @@ const MAP_DOCUMENT = `<!doctype html>
             map.resize();
             window.setTimeout(function () { if (map) map.resize(); }, 120);
             post({ type: 'ready' });
+            // The opening window is reported outright: a map that has not been touched
+            // still has something under it, and no gesture will announce it.
+            reportViewport();
           });
         } catch (_error) {
           reportLoadFailure();
@@ -528,6 +580,14 @@ function isMapCoordinate(value: Record<string, unknown>): value is Record<string
     && value.longitude <= 180;
 }
 
+function isMapViewport(
+  value: Record<string, unknown>,
+): value is Record<string, unknown> & MapViewportReport {
+  return (['north', 'south', 'east', 'west', 'zoom'] as const).every(
+    (edge) => typeof value[edge] === 'number' && Number.isFinite(value[edge]),
+  );
+}
+
 function parseMapMessage(data: string): MapMessage | null {
   try {
     const value: unknown = JSON.parse(data);
@@ -541,6 +601,16 @@ function parseMapMessage(data: string): MapMessage | null {
     }
     if (value.type === 'mapPress' && isMapCoordinate(value)) {
       return { type: value.type, latitude: value.latitude, longitude: value.longitude };
+    }
+    if (value.type === 'viewport' && isMapViewport(value)) {
+      return {
+        type: value.type,
+        north: value.north,
+        south: value.south,
+        east: value.east,
+        west: value.west,
+        zoom: value.zoom,
+      };
     }
     if (value.type === 'markerDragEnd' && typeof value.id === 'string' && isMapCoordinate(value)) {
       return {
@@ -570,6 +640,7 @@ export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProp
   onMapPress,
   onMarkerDragEnd,
   onMarkerPress,
+  onViewportChange,
 }, forwardedRef) {
   const webViewRef = useRef<WebView>(null);
   const readyRef = useRef(false);
@@ -632,11 +703,15 @@ export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProp
       onMarkerPress?.(message.id);
       return;
     }
+    if (message.type === 'viewport') {
+      onViewportChange?.(message);
+      return;
+    }
 
     const coordinate = { latitude: message.latitude, longitude: message.longitude };
     if (message.type === 'mapPress') onMapPress?.(coordinate);
     else onMarkerDragEnd?.(message.id, coordinate);
-  }, [onMapPress, onMarkerDragEnd, onMarkerPress, sendCommand]);
+  }, [onMapPress, onMarkerDragEnd, onMarkerPress, onViewportChange, sendCommand]);
 
   const retry = useCallback(() => {
     readyRef.current = false;

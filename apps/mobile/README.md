@@ -13,7 +13,15 @@ protected screens from a cached active user alone: `GET /api/v1/auth/me` must ve
 ## Toolchain
 
 Generated from Expo SDK 57 and pinned to React Native 0.86.2, React 19.2.3, and TypeScript 6.0.x.
-Server state uses TanStack Query 5. Photos render through `expo-image` with authenticated requests and
+Server state uses TanStack Query 5. A write corrects the cache in place rather than invalidating
+the feed prefix: invalidating makes a mounted infinite query refetch *every* page it holds, so a
+member ten pages into the feed paid ten round trips because one card's comment count moved by one.
+An edit writes back the trip the server just returned, a delete removes the row, a comment or
+reaction moves a number the client already knows the size of, and a photo upload re-reads that one
+trip because only the server decides which item becomes the cover. Creating a trip is the one case
+that still refetches -- a back-dated trip does not belong at the top, so only the server can place
+it -- and the cached pages are trimmed to the first one beforehand so it costs a single request.
+The pure transforms behind this live in `src/services/trip-cache.ts` and are tested directly. Photos render through `expo-image` with authenticated requests and
 memory/disk caching. New photos are resized to a maximum 1920-pixel edge and encoded as JPEG before
 upload. Videos play through `expo-video`, which sends the same bearer token with its own request;
 adding it means the native project must be rebuilt, so a JS-only reload will not pick it up. Each
@@ -43,7 +51,7 @@ Journal reads are direct server queries:
 
 - `GET /api/v1/journal/overview`
 - `GET /api/v1/trips?limit=&cursor=` with an opaque cursor
-- `GET /api/v1/trips/points`
+- `GET /api/v1/trips/points?north=&south=&east=&west=&limit=`
 - `GET /api/v1/trips/{id}`
 
 Trip writes use client-generated UUIDs and optimistic version checks:
@@ -73,7 +81,11 @@ its own page, where the member taps to start it.
 ## Maps and weather suggestions
 
 The Map tab uses the supported `react-native-webview` with MapLibre GL JS and key-free OpenFreeMap
-tiles. It includes an accessible list fallback, fit/recenter controls, and retry behavior. Map tiles and
+tiles. Spots load by region rather than all at once: the map reports the window the camera settles
+on, the screen asks for the spots inside it, and every window it has already loaded is kept, so
+panning back over covered ground draws instantly and asks for nothing. The requested window is
+widened past the screen edge and snapped to a grid, so a small pan resolves to the window already
+held instead of becoming another request; the pins on screen stay put while the next region loads. It includes an accessible list fallback, fit/recenter controls, and retry behavior. Map tiles and
 MapLibre CDN assets require internet access. The current page downloads executable renderer assets
 from third-party CDNs and then receives precise trip markers. Top-level navigation controls do not
 protect those locations if a CDN script is compromised. Before a public native-store release,

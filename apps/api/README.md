@@ -51,7 +51,14 @@ review it whenever the Worker runtime or a core dependency pin changes.
 - `src/geofishing_api/routers`: thin authentication, administration, journal, and photo HTTP
   endpoints.
 - `repositories.py`: SQL persistence shared by SQLite and D1 adapters.
-- `db/sqlite.py`: local async SQLite implementation and migration runner.
+- `db/sqlite.py`: local async SQLite implementation and migration runner. It holds one
+  connection open behind an asyncio lock rather than opening a new one per query, and runs
+  it in WAL: SQLite admits a single writer regardless, so the lock costs no concurrency the
+  engine was not already charging, while the connection reuse removes a file open, a page
+  cache and three PRAGMA round trips from every statement -- including the `current_user`
+  lookup on every authenticated request.
+- `maintenance.py`: the bounded sweeps that keep `refresh_tokens`, `pending_registrations`,
+  and orphaned storage objects from growing without limit.
 - `db/d1.py`: Cloudflare D1 binding implementation.
 - `storage/local.py`: local photo files.
 - `storage/r2_binding.py`: Worker R2 binding implementation (no credentials).
@@ -193,7 +200,8 @@ Authenticated member routes:
 - `GET /api/v1/journal/overview` (the caller's own counts and latest trip)
 - `GET /api/v1/trips?limit=&cursor=&author=` (the shared feed; `author=me` or a member id
   narrows it, which is how the mobile profile screen lists one member's trips)
-- `GET /api/v1/trips/points`
+- `GET /api/v1/trips/points?north=&south=&east=&west=&limit=` (the map's spots; the four
+  edges are the window on screen, and are supplied together or not at all)
 - `GET /api/v1/members?q=&limit=` (the companion directory the trip form tags people from)
 - `GET /api/v1/trips/{trip_id}`
 - `POST /api/v1/trips`
@@ -218,7 +226,14 @@ suspending a member withdraws their trips, comments, and reactions from the feed
 counts without deleting anything.
 
 The trip list uses an opaque cursor and has a server-side page cap. The points endpoint is a
-compact, bounded projection for the map, capped at 200 rows across all members.
+compact projection for the map, loaded one viewport at a time: the client sends the window it is
+showing and receives only the spots inside it, newest first, capped at 200 rows per request. A
+response that reaches the cap sets `truncated`, which is a prompt to zoom in rather than an error --
+what came back is still the most recent. A window whose west edge is numerically east of its east
+edge is a viewport dragged across the antimeridian and is answered as one window, not as none. All
+four edges must be supplied together: completing a missing one with a default would answer a small
+window with a global scan. Omitting all four keeps the earlier whole-club projection, still capped,
+for a client that has no camera to report yet.
 An identical trip-create retry is idempotent for the same owner/resource; reusing its UUID with
 different data returns `409` instead of pretending the changed form was saved.
 
@@ -261,10 +276,12 @@ eight-item cap. A clip gets its own ceiling, `APP_MAX_VIDEO_BYTES`, because it i
 served in one piece: that ceiling is also the peak memory a single media request costs the Worker,
 so raising it without measuring is unsafe. `cover_photo_id` prefers a still over a clip, and
 `cover_content_type` reports which was chosen, so a feed card can badge a video-covered trip
-instead of trying to decode video bytes as an image.
+instead of trying to decode video bytes as an image. Both come from one `json_object` subquery
+rather than two, because they describe the same row: as separate subqueries the identical ordered
+seek ran twice for every trip on every feed page.
 
-The multipart media upload accepts a required `file`, optional `captured_at`, and optional
-`catch_id`. Clients cannot select object keys. A photo UUID is immutable after its first successful
+The multipart media upload accepts a required `file` and an optional `captured_at`. Clients
+cannot select object keys. A photo UUID is immutable after its first successful
 upload: repeating it for the same trip returns the existing representation without another R2
 write, while an identifier already owned by another trip or user is rejected. Content reads
 re-check that the photo still belongs to a live trip whose author is active, and remain
@@ -289,9 +306,39 @@ CORS headers.
 Trip deletion removes dependent metadata transactionally, then attempts object deletion. D1 and R2
 cannot share a transaction, so operators must also run a reviewed reconciliation that compares live
 D1 storage keys with R2 objects before deleting confirmed orphans. Do not use object age alone:
-live and orphan objects intentionally share a prefix. The legacy sync tables remain inert for a
-non-destructive pre-release cutover, but the sync
-router, schemas, and repository have been removed and new clients never write those tables.
+live and orphan objects intentionally share a prefix.
+
+A delete that cannot reach object storage is now written to `orphaned_objects` instead of only
+being logged, and the housekeeping sweep retries it until the object is gone. Reconciliation
+remains the backstop for objects that were never recorded at all -- an orphan predating this
+table, or one stranded by a process that died between the storage write and the database write.
+
+Migration 0013 removes the legacy sync schema. `trip_events`, `catches`, `sync_operations`, and
+`sync_changes` were retained for a non-destructive pre-release cutover after the sync router,
+schemas, and repository were deleted; nothing has read or written them since, so every fresh
+database was creating four tables and five indexes that only cost writes. `photos.catch_id` was
+the last reference to `catches`, so the table is rebuilt without it -- dropping the parent while
+the column still declared a foreign key would have left the constraint pointing at nothing.
+
+## Housekeeping
+
+Three things grow on their own and nothing used to shrink them: `refresh_tokens` gained a row per
+login and per refresh and rotation only ever soft-revokes, `pending_registrations` kept every
+signup nobody came back to finish, and a failed object delete was logged and forgotten.
+
+Neither deployment target has a scheduler that covers the other -- a Worker `scheduled()` handler
+would not run for the Docker deployment, and the Docker deployment has no cron of its own -- so the
+sweep rides along with `register`, `login`, and `refresh`: the requests that create these rows in
+the first place. It runs at most once every `SWEEP_INTERVAL_SECONDS` per runtime instance, is
+bounded by a per-pass batch size so a long-neglected table is worked off over successive passes
+rather than in one stall, and can never fail the request that carried it.
+
+Expiry is the safe line to cut refresh tokens on: an expired token fails signature validation
+before any lookup, so its row can prove nothing the clock has not already proven, and a revoked
+but unexpired row is left alone because it is the evidence that detects a replay. Unfinished
+signups are kept far past their code's expiry, because `resend-verification` reads that row for
+the name and password hash it needs -- sweeping on expiry alone would turn "my code ran out" into
+"start over".
 
 ## Tests and quality checks
 

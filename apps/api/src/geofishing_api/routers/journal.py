@@ -1,13 +1,18 @@
 import base64
 import json
-import logging
 from datetime import datetime
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, status
 
 from geofishing_api.dependencies import CurrentUser, ServicesDep
-from geofishing_api.repositories import MAX_MEMBER_PAGE, MAX_PHOTOS_PER_TRIP
+from geofishing_api.maintenance import delete_or_defer
+from geofishing_api.repositories import (
+    MAX_MEMBER_PAGE,
+    MAX_PHOTOS_PER_TRIP,
+    MAX_TRIP_POINTS,
+    MapBounds,
+)
 from geofishing_api.schemas.journal import (
     DeleteTripResponse,
     JournalOverviewResponse,
@@ -22,7 +27,6 @@ from geofishing_api.schemas.journal import (
 from geofishing_api.schemas.photos import PhotoResponse
 from geofishing_api.time import isoformat, parse_datetime, utc_now
 
-logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Journal"])
 allowed_photo_types = {"image/jpeg", "image/png", "image/webp", "image/heic"}
 # A trip's media can be a clip as well as a still. The two formats below are what a phone
@@ -114,11 +118,49 @@ async def list_trips(
     )
 
 
+def resolve_bounds(
+    north: float | None, south: float | None, east: float | None, west: float | None
+) -> MapBounds | None:
+    """Read the four viewport edges as one window, or as no window at all.
+
+    A partial box is rejected rather than completed with a default: silently widening a
+    missing edge to the whole world would answer a small window with a global scan, which
+    is exactly the cost the viewport contract exists to avoid.
+    """
+    edges = (north, south, east, west)
+    if all(edge is None for edge in edges):
+        return None
+    if any(edge is None for edge in edges):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "A map viewport needs all four of north, south, east and west",
+        )
+    if north < south:  # type: ignore[operator]
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "north must be at or above south"
+        )
+    # `west > east` is a viewport dragged across the antimeridian, not an error.
+    return MapBounds(south=south, west=west, north=north, east=east)  # type: ignore[arg-type]
+
+
 @router.get("/trips/points", response_model=TripPointListResponse)
-async def trip_points(user: CurrentUser, services: ServicesDep) -> TripPointListResponse:
-    return TripPointListResponse.model_validate(
-        {"items": await services.journal.points(user["id"])}
+async def trip_points(
+    user: CurrentUser,
+    services: ServicesDep,
+    # The map reports the window it is showing and gets back the spots inside it, so
+    # panning fetches the next region rather than the client holding the whole club.
+    # Omitting all four keeps the earlier whole-club projection for a caller that has no
+    # viewport yet, still bounded by the same cap.
+    north: float | None = Query(default=None, ge=-90, le=90),
+    south: float | None = Query(default=None, ge=-90, le=90),
+    east: float | None = Query(default=None, ge=-180, le=180),
+    west: float | None = Query(default=None, ge=-180, le=180),
+    limit: int = Query(default=MAX_TRIP_POINTS, ge=1, le=MAX_TRIP_POINTS),
+) -> TripPointListResponse:
+    items, truncated = await services.journal.points(
+        user["id"], resolve_bounds(north, south, east, west), limit
     )
+    return TripPointListResponse.model_validate({"items": items, "truncated": truncated})
 
 
 @router.get("/trips/{trip_id}", response_model=TripDetailResponse)
@@ -193,13 +235,10 @@ async def delete_trip(
             "Trip changed; reload before deleting "
             f"(current version {result['version']}, photo count {result['photo_count']})",
         )
-    if storage_keys:
-        try:
-            await services.photos.delete_many(storage_keys)
-        except Exception:
-            # The authoritative database delete must not become ambiguous because optional
-            # object cleanup failed. Operators can remove the resulting orphan later.
-            logger.exception("Best-effort photo cleanup failed for trip %s", trip_id)
+    # The authoritative database delete must not become ambiguous because optional object
+    # cleanup failed, so a failure here is written to the orphan ledger and retried by the
+    # housekeeping sweep rather than left for an operator to find in a log.
+    await delete_or_defer(services, storage_keys, f"deleted trip {trip_id}")
     return DeleteTripResponse.model_validate(result)
 
 
@@ -281,12 +320,7 @@ async def put_photo(
     await services.photos.put(storage_key, body, content_type)
 
     async def cleanup_attempt(reason: str) -> None:
-        try:
-            await services.photos.delete(storage_key)
-        except Exception:
-            logger.exception(
-                "Best-effort cleanup failed for %s photo attempt %s", reason, photo_id
-            )
+        await delete_or_defer(services, [storage_key], f"{reason} media attempt {photo_id}")
 
     # An exception is an ambiguous persistence result: D1 may have committed before the adapter
     # failed. Keep the attempt object so a committed row can never point at deleted content.

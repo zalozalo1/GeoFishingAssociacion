@@ -8,6 +8,7 @@ import {
   assertRecoveredTripCreate,
   buildDeleteTripPath,
   buildTripPagePath,
+  buildTripPointsPath,
   mapTripPageDto,
   serializeTripInput,
   shouldRecoverAmbiguousTripCreate,
@@ -105,6 +106,21 @@ test('the feed defaults to the shared journal and narrows only for the Mine view
   assert.equal(
     buildTripPagePath('opaque', 5, 'mine'),
     '/api/v1/trips?limit=5&cursor=opaque&author=me',
+  );
+});
+
+test('the map asks for one window at a time, or for everything when it has none', () => {
+  assert.equal(
+    buildTripPointsPath({ south: 41, west: 44, north: 42, east: 45 }, 200),
+    '/api/v1/trips/points?limit=200&north=42&south=41&east=45&west=44',
+  );
+  // No window is the fallback for a caller with no camera yet, not the ordinary case.
+  assert.equal(buildTripPointsPath(null, 200), '/api/v1/trips/points?limit=200');
+  // A window straddling the antimeridian is sent with its wrap intact: the API reads a
+  // west edge east of the east edge as exactly that, and answers both halves.
+  assert.match(
+    buildTripPointsPath({ south: 5, west: 179, north: 15, east: -179 }, 50),
+    /east=-179&west=179$/,
   );
 });
 

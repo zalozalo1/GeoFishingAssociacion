@@ -1,5 +1,5 @@
 import json
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from geofishing_api.db.base import Database
@@ -9,9 +9,31 @@ from geofishing_api.time import isoformat, utc_now
 
 MAX_PHOTOS_PER_TRIP = 8
 MAX_MEMBER_PAGE = 25
+# The map draws what is under the viewport, so this cap bounds one screenful rather than
+# the club's whole archive. A response that reaches it reports itself truncated, which is
+# what lets the client ask for a closer look instead of silently drawing a partial map.
+MAX_TRIP_POINTS = 200
 # The two profile-image slots. Each names a fixed group of `users` columns, so the writers
 # below build column names from this value: it must never come from request data unchecked.
 PROFILE_MEDIA_KINDS = ("avatar", "cover")
+
+
+class MapBounds(NamedTuple):
+    """One map viewport, as the four edges the client is actually showing.
+
+    Longitude is stored exactly as the map reported it, wrap included: a box dragged over
+    the antimeridian has its west edge numerically east of its east edge, and normalizing
+    that away here would turn a real window into an empty one.
+    """
+
+    south: float
+    west: float
+    north: float
+    east: float
+
+    @property
+    def crosses_antimeridian(self) -> bool:
+        return self.west > self.east
 
 
 def _profile_media_kind(kind: str) -> str:
@@ -78,21 +100,16 @@ SELECT
           AND p.byte_size IS NOT NULL) AS photo_count,
     -- A still frame is what a feed card can draw without starting a player, so a trip that
     -- holds both kinds covers itself with a photo. Video-only trips still return their clip,
-    -- and `cover_content_type` is what lets the card badge it instead of trying to decode
-    -- video bytes as an image. Both subqueries seek the same partial index in the same
-    -- order, so the second costs a repeat of a lookup the first just made.
-    (SELECT p.id FROM photos p
+    -- and the content type is what lets the card badge it instead of trying to decode video
+    -- bytes as an image. Both facts come from the same row, so they are read together: as
+    -- two subqueries this was one ordered seek of the partial index performed twice per
+    -- trip, and the second one could only ever find what the first had just found.
+    (SELECT json_object('id',p.id,'content_type',p.content_type) FROM photos p
         WHERE p.trip_id=t.id AND p.user_id=t.user_id AND p.deleted_at IS NULL
           AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL
           AND p.byte_size IS NOT NULL
         ORDER BY (p.content_type LIKE 'video/%') ASC,p.captured_at DESC,p.id DESC
-        LIMIT 1) AS cover_photo_id,
-    (SELECT p.content_type FROM photos p
-        WHERE p.trip_id=t.id AND p.user_id=t.user_id AND p.deleted_at IS NULL
-          AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL
-          AND p.byte_size IS NOT NULL
-        ORDER BY (p.content_type LIKE 'video/%') ASC,p.captured_at DESC,p.id DESC
-        LIMIT 1) AS cover_content_type,
+        LIMIT 1) AS cover,
     (SELECT COUNT(*) FROM trip_reactions r JOIN users ru ON ru.id=r.user_id
         WHERE r.trip_id=t.id AND ru.status='active') AS reaction_count,
     (SELECT COUNT(*) FROM trip_comments cm JOIN users cu ON cu.id=cm.user_id
@@ -120,9 +137,16 @@ def trip_participant_members(row: dict) -> list[dict]:
     return json.loads(row["participant_members_json"] or "[]")
 
 
+def trip_cover(row: dict) -> dict:
+    """Split the cover row TRIP_SELECT reads as one value back into its two fields."""
+    stored = row.get("cover")
+    return json.loads(stored) if stored else {"id": None, "content_type": None}
+
+
 def journal_trip(row: dict) -> dict:
     """Translate the canonical SQL representation into the public REST representation."""
     members = trip_participant_members(row)
+    cover = trip_cover(row)
     return {
         "id": row["id"],
         "user_id": row["user_id"],
@@ -153,8 +177,8 @@ def journal_trip(row: dict) -> dict:
         "version": int(row["version"]),
         "updated_at": row["updated_at"],
         "photo_count": int(row.get("photo_count", 0) or 0),
-        "cover_photo_id": row.get("cover_photo_id"),
-        "cover_content_type": row.get("cover_content_type"),
+        "cover_photo_id": cover["id"],
+        "cover_content_type": cover["content_type"],
         "reaction_count": int(row.get("reaction_count", 0) or 0),
         "comment_count": int(row.get("comment_count", 0) or 0),
         "viewer_reaction": row.get("viewer_reaction"),
@@ -362,6 +386,25 @@ class RefreshTokenRepository:
             (now, user_id),
         )
 
+    async def purge_expired(self, cutoff: str, limit: int) -> int:
+        """Delete a bounded batch of tokens that can no longer be presented.
+
+        Rotation only ever soft-revokes, because a revoked row is the evidence that detects
+        a replayed token; nothing has ever removed one, so the table grew by a row per login
+        and per refresh for the life of the deployment. Expiry is the safe line to cut on:
+        an expired token fails signature validation before any lookup happens, so its row
+        can prove nothing that the clock has not already proven.
+
+        The subselect is what keeps this bounded -- a single unqualified DELETE on a table
+        that has never been swept could touch every row it ever accumulated.
+        """
+        result = await self.db.execute(
+            "DELETE FROM refresh_tokens WHERE jti IN ("
+            "SELECT jti FROM refresh_tokens WHERE expires_at<? ORDER BY expires_at LIMIT ?)",
+            (cutoff, limit),
+        )
+        return result.rows_affected
+
 
 class PendingRegistrationRepository:
     """Registrations that have not yet proved their email address.
@@ -407,6 +450,85 @@ class PendingRegistrationRepository:
     async def delete(self, email: str) -> None:
         await self.db.execute(
             "DELETE FROM pending_registrations WHERE email = ?", (email.lower(),)
+        )
+
+    async def purge_abandoned(self, cutoff: str, limit: int) -> int:
+        """Delete a bounded batch of signups nobody ever came back to finish.
+
+        The cutoff is deliberately far behind the code's own expiry rather than equal to it.
+        An expired code is not an abandoned attempt: `resend-verification` reads this row for
+        the name and password hash it needs to send a fresh code, so sweeping on expiry alone
+        would quietly turn "my code ran out" into "start over". Past the retention window the
+        row can only be an attempt that was never completed.
+        """
+        result = await self.db.execute(
+            "DELETE FROM pending_registrations WHERE email IN ("
+            "SELECT email FROM pending_registrations WHERE expires_at<? "
+            "ORDER BY expires_at LIMIT ?)",
+            (cutoff, limit),
+        )
+        return result.rows_affected
+
+
+class StorageCleanupRepository:
+    """The ledger of stored objects whose deletion did not succeed.
+
+    Removing bytes is deliberately not part of the transaction that removes the row that
+    named them: the database write is the authoritative one, and failing a member's delete
+    because object storage hiccuped would leave them with a trip they cannot remove. What
+    was missing is what happened next -- the failure was written to a log and forgotten, so
+    the bytes stayed billable with nothing left in the system that knew about them.
+
+    A row here is exactly that knowledge, and the housekeeping sweep is what acts on it.
+    """
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    async def record(self, keys: list[str], reason: str, now: str) -> None:
+        """Remember objects that should be gone. Re-recording a known key changes nothing."""
+        statements = [
+            (
+                "INSERT OR IGNORE INTO orphaned_objects(storage_key,reason,attempts,"
+                "first_seen_at) VALUES(?,?,0,?)",
+                (key, reason, now),
+            )
+            for key in keys
+        ]
+        if statements:
+            await self.db.batch(statements)
+
+    async def due(self, limit: int) -> list[dict]:
+        """The next batch to retry, least-tried first.
+
+        Ordering on `attempts` before age is what stops one undeletable key from holding up
+        every key behind it: each failed pass sinks it below the ones still worth trying.
+        """
+        return await self.db.fetch_all(
+            "SELECT storage_key,reason,attempts FROM orphaned_objects "
+            "ORDER BY attempts,first_seen_at LIMIT ?",
+            (limit,),
+        )
+
+    async def forget(self, keys: list[str]) -> None:
+        """Drop keys whose objects are now gone."""
+        if not keys:
+            return
+        placeholders = ",".join("?" for _ in keys)
+        await self.db.execute(
+            f"DELETE FROM orphaned_objects WHERE storage_key IN ({placeholders})",
+            tuple(keys),
+        )
+
+    async def record_attempt(self, keys: list[str], now: str) -> None:
+        """Count a retry that did not succeed, so the next pass tries something else first."""
+        if not keys:
+            return
+        placeholders = ",".join("?" for _ in keys)
+        await self.db.execute(
+            "UPDATE orphaned_objects SET attempts=attempts+1,last_attempt_at=? "
+            f"WHERE storage_key IN ({placeholders})",
+            (now, *keys),
         )
 
 
@@ -582,18 +704,42 @@ class JournalRepository:
         )
         return [journal_trip(row) for row in rows]
 
-    async def points(self, viewer_id: str) -> list[dict]:
-        # The bound is deliberate and now spans every member rather than one. It is a hard
-        # cap, not a page: past 200 live trips the map shows only the most recent spots.
-        # Growing past that needs a reviewed bounding-box or cursor contract, not a bigger
-        # number, because the response is materialized in one Worker invocation.
+    async def points(
+        self, viewer_id: str, bounds: MapBounds | None, limit: int
+    ) -> tuple[list[dict], bool]:
+        """Project the spots inside one map viewport, newest first.
+
+        `bounds` is the window the member is looking at, so panning the map loads the next
+        region instead of every client holding every spot the club has ever logged. The
+        cap is per-viewport, not per-account: it bounds what one request materializes in a
+        single Worker invocation. Passing no bounds keeps the whole-club projection, still
+        capped, for a caller that has no viewport to report yet.
+
+        The second element says the cap was reached -- there are more spots inside this box
+        than were returned. That is a prompt to look closer, not an error, so the rows that
+        did fit are still the most recent ones.
+        """
+        params: list[Any] = []
+        bounds_clause = ""
+        if bounds is not None:
+            # Splitting the longitude test is what keeps an antimeridian-crossing viewport
+            # a real window: its two halves live at opposite ends of the number line.
+            longitude_test = (
+                "(t.longitude>=? OR t.longitude<=?)"
+                if bounds.crosses_antimeridian
+                else "t.longitude BETWEEN ? AND ?"
+            )
+            bounds_clause = f" AND t.latitude BETWEEN ? AND ? AND {longitude_test}"
+            params.extend((bounds.south, bounds.north, bounds.west, bounds.east))
+        params.append(limit + 1)
         rows = await self.db.fetch_all(
             "SELECT t.id,t.user_id," + AUTHOR_COLUMNS + ",t.spot_name,t.latitude,t.longitude,"
             "t.started_at "
             "FROM trips t JOIN users u ON u.id=t.user_id "
-            f"WHERE {VISIBLE_TRIP} "
-            "ORDER BY t.started_at DESC,t.id DESC LIMIT 200",
-            (),
+            f"WHERE {VISIBLE_TRIP}"
+            + bounds_clause
+            + " ORDER BY t.started_at DESC,t.id DESC LIMIT ?",
+            tuple(params),
         )
         return [
             {
@@ -605,8 +751,8 @@ class JournalRepository:
                 "started_at": row["started_at"],
                 "is_own": row["user_id"] == viewer_id,
             }
-            for row in rows
-        ]
+            for row in rows[:limit]
+        ], len(rows) > limit
 
     async def get_trip(self, trip_id: str, user_id: str) -> dict | None:
         """Load a trip the caller owns. Every write path authorizes through this."""
