@@ -12,6 +12,7 @@ from geofishing_api.enums import UserRole, UserStatus
 from geofishing_api.repositories import (
     JournalRepository,
     PendingRegistrationRepository,
+    RateLimitRepository,
     RefreshTokenRepository,
     SocialRepository,
     StorageCleanupRepository,
@@ -36,6 +37,7 @@ class Services:
     journal: JournalRepository
     social: SocialRepository
     cleanup: StorageCleanupRepository
+    rate_limits: RateLimitRepository
 
 
 def build_services(
@@ -56,6 +58,7 @@ def build_services(
         journal=JournalRepository(db),
         social=SocialRepository(db),
         cleanup=StorageCleanupRepository(db),
+        rate_limits=RateLimitRepository(db),
     )
 
 

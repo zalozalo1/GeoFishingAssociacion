@@ -7,7 +7,11 @@ the guessing budget is bounded by `email_verification_max_attempts`, and the Wor
 password Durable Object is the only place with room for that much CPU.
 
 The fingerprint is bound to the email address rather than a user id, because no
-account exists until the address is proved.
+account exists until the address is proved. It is bound to the parked password hash
+as well, so a code can only ever create the account it was issued for: registering an
+address that someone else has already started replaces the parked credentials, and
+without this binding the code already in that person's inbox would still verify -- and
+would create their account holding the second registrant's password.
 """
 
 import hashlib
@@ -25,16 +29,26 @@ def generate_code() -> str:
     return f"{secrets.randbelow(10**CODE_DIGITS):0{CODE_DIGITS}d}"
 
 
-def fingerprint(settings: Settings, email: str, code: str) -> str:
+def fingerprint(settings: Settings, email: str, code: str, password_hash: str) -> str:
+    """Fingerprint a code against the exact registration it was issued for.
+
+    Including the password hash is what makes a code non-transferable between attempts.
+    Argon2 salts every hash, so re-registering with the same password still produces a
+    different binding, and a superseded code stops verifying the moment it is superseded.
+    """
     return hmac.new(
         settings.jwt_secret.encode(),
-        f"email-verification:{email.lower()}:{code}".encode(),
+        f"email-verification:{email.lower()}:{password_hash}:{code}".encode(),
         hashlib.sha256,
     ).hexdigest()
 
 
-def matches(settings: Settings, email: str, code: str, stored_hash: str) -> bool:
-    return hmac.compare_digest(fingerprint(settings, email, code), stored_hash)
+def matches(
+    settings: Settings, email: str, code: str, password_hash: str, stored_hash: str
+) -> bool:
+    return hmac.compare_digest(
+        fingerprint(settings, email, code, password_hash), stored_hash
+    )
 
 
 def expiry(settings: Settings) -> str:

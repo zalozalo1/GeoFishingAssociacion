@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -15,13 +15,38 @@ import {
 import { colors, layout, spacing, type } from '@/constants/theme';
 import { useTripCardActions } from '@/hooks/use-trip-actions';
 import { useTripsQuery } from '@/hooks/use-trips';
+import type { TripFeedItem } from '@/types/models';
 import { useAuthStore } from '@/stores/auth-store';
+
 export default function Trips() {
   const user = useAuthStore((state) => state.user);
   // The journal is the club's shared feed; a member's own trips live on their profile.
   const tripsQuery = useTripsQuery('community', Boolean(user));
   const { confirmDelete, react } = useTripCardActions();
   const trips = useMemo(() => tripsQuery.data?.pages.flatMap((page) => page.items) ?? [], [tripsQuery.data]);
+
+  // One handler for the whole list rather than a fresh closure per row. `TripPostCard` is
+  // memoized, and a new function per card on every render would make its props new every
+  // time and skip the memo entirely -- so the feed would re-render every visible card
+  // whenever anyone's reaction or comment count changed.
+  const openTrip = useCallback((trip: TripFeedItem) => router.push(`/trip/${trip.id}`), []);
+  const editTrip = useCallback(
+    (trip: TripFeedItem) => router.push({ pathname: '/trip/edit', params: { id: trip.id } }),
+    [],
+  );
+  const reactToTrip = useCallback(
+    (trip: TripFeedItem, reaction: Parameters<typeof react>[1]) => void react(trip, reaction),
+    [react],
+  );
+  const viewerId = user?.id ?? '';
+  const renderTrip = useCallback(({ item }: { item: TripFeedItem }) => <TripPostCard
+    item={item}
+    onDelete={confirmDelete}
+    onEdit={editTrip}
+    onOpen={openTrip}
+    onReact={reactToTrip}
+    viewerId={viewerId}
+  />, [confirmDelete, editTrip, openTrip, reactToTrip, viewerId]);
 
   if (!user) return null;
   if (tripsQuery.isError && !tripsQuery.data) return <SafeAreaView edges={['top']} style={styles.safe}>
@@ -69,14 +94,7 @@ export default function Trips() {
             <InlineError body={tripsQuery.error.message} onRetry={() => void tripsQuery.fetchNextPage()} />
           </View>
           : trips.length ? <Text style={styles.endNote}>You have reached the end of the journal.</Text> : null}
-      renderItem={({ item }) => <TripPostCard
-        item={item}
-        onDelete={() => confirmDelete(item)}
-        onEdit={() => router.push({ pathname: '/trip/edit', params: { id: item.id } })}
-        onOpen={() => router.push(`/trip/${item.id}`)}
-        onReact={(reaction) => void react(item, reaction)}
-        viewerId={user.id}
-      />}
+      renderItem={renderTrip}
     />
 
     <View pointerEvents="box-none" style={styles.fabWrap}>

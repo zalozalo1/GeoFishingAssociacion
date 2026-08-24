@@ -1,9 +1,10 @@
 """Bounded housekeeping, carried by the requests that create the work.
 
-Three tables grow on their own and nothing ever shrank them: `refresh_tokens` gained a row
-per login and per refresh and only ever soft-revoked, `pending_registrations` kept every
-signup nobody came back to finish, and object storage kept every file whose delete failed
-in a moment when the log was the only thing that noticed.
+Several tables grow on their own and nothing ever shrank them: `refresh_tokens` gained a
+row per login and per refresh and only ever soft-revoked, `pending_registrations` kept
+every signup nobody came back to finish, `rate_limits` keeps a row per caller per budget,
+and object storage kept every file whose delete failed in a moment when the log was the
+only thing that noticed.
 
 The obvious answer is a scheduler, and neither runtime this API is deployed on has one that
 covers the other: a Worker `scheduled()` handler would not run for the Docker deployment,
@@ -29,10 +30,14 @@ SWEEP_INTERVAL_SECONDS = 900
 EXPIRED_TOKEN_BATCH = 200
 ABANDONED_REGISTRATION_BATCH = 100
 ORPHANED_OBJECT_BATCH = 50
+STALE_RATE_LIMIT_BATCH = 500
 #: How far past its code's expiry an unfinished signup is kept. `resend-verification` reads
 #: the parked row for the name and password hash it needs, so cutting at the code's own
 #: expiry would turn "my code ran out" into "start over".
 ABANDONED_REGISTRATION_RETENTION = timedelta(days=7)
+#: How far past a rate-limit window's close its counter is kept. Well beyond the longest
+#: budget, so a row is only ever removed once it can no longer be the current window.
+STALE_RATE_LIMIT_RETENTION = timedelta(hours=6)
 
 _next_sweep_at = 0.0
 
@@ -52,6 +57,11 @@ async def purge_expired_tokens(services) -> int:
 async def purge_abandoned_registrations(services) -> int:
     cutoff = isoformat(utc_now() - ABANDONED_REGISTRATION_RETENTION)
     return await services.registrations.purge_abandoned(cutoff, ABANDONED_REGISTRATION_BATCH)
+
+
+async def purge_stale_rate_limits(services) -> int:
+    cutoff = int((utc_now() - STALE_RATE_LIMIT_RETENTION).timestamp())
+    return await services.rate_limits.purge_stale(cutoff, STALE_RATE_LIMIT_BATCH)
 
 
 async def retry_orphaned_objects(services) -> int:
@@ -82,6 +92,7 @@ async def sweep(services) -> dict[str, int]:
     return {
         "expired_tokens": await purge_expired_tokens(services),
         "abandoned_registrations": await purge_abandoned_registrations(services),
+        "stale_rate_limits": await purge_stale_rate_limits(services),
         "orphaned_objects": await retry_orphaned_objects(services),
     }
 

@@ -21,7 +21,19 @@ reaction moves a number the client already knows the size of, and a photo upload
 trip because only the server decides which item becomes the cover. Creating a trip is the one case
 that still refetches -- a back-dated trip does not belong at the top, so only the server can place
 it -- and the cached pages are trimmed to the first one beforehand so it costs a single request.
-The pure transforms behind this live in `src/services/trip-cache.ts` and are tested directly. Photos render through `expo-image` with authenticated requests and
+The pure transforms behind this live in `src/services/trip-cache.ts` and are tested directly.
+
+`TripPostCard` is memoized, and both screens that render it pass handlers built once with
+`useCallback` rather than a closure per row. The two go together: a fresh closure per card
+makes every card's props new and skips the memo entirely, which matters more now that a
+reaction or comment updates the cache in place and therefore re-renders the list.
+
+Images are fetched by handing the access token to the image loader, which means they miss
+the refresh-on-401 that `apiFetch` performs. A failed load asks for a fresh token once --
+single-flighted, so a screenful of stale images produces one refresh -- and the new token
+arrives through the token store, rebuilding the source. Uploads take a form *factory*
+rather than a built `FormData`: a body already handed to `fetch` cannot be replayed, and a
+120-second upload window is long enough for a 15-minute token to expire underneath it. Photos render through `expo-image` with authenticated requests and
 memory/disk caching. New photos are resized to a maximum 1920-pixel edge and encoded as JPEG before
 upload. Videos play through `expo-video`, which sends the same bearer token with its own request;
 adding it means the native project must be rebuilt, so a JS-only reload will not pick it up. Each

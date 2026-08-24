@@ -4,13 +4,22 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 
 from geofishing_api import verification
 from geofishing_api.dependencies import CurrentUser, ServicesDep
 from geofishing_api.emails import send_best_effort, verification_email
 from geofishing_api.enums import UserRole, UserStatus
 from geofishing_api.maintenance import sweep_if_due
+from geofishing_api.rate_limit import (
+    LOGIN_PER_ACCOUNT,
+    LOGIN_PER_ADDRESS,
+    REGISTER_PER_ADDRESS,
+    RESEND_PER_ADDRESS,
+    VERIFY_PER_ADDRESS,
+    enforce,
+    enforce_for_request,
+)
 from geofishing_api.schemas import (
     LoginRequest,
     LogoutRequest,
@@ -63,7 +72,9 @@ async def issue_verification_code(
         "email": email,
         "name": name,
         "password_hash": password_hash,
-        "code_hash": verification.fingerprint(services.settings, email, code),
+        "code_hash": verification.fingerprint(
+            services.settings, email, code, password_hash
+        ),
         "expires_at": verification.expiry(services.settings),
         "sent_at": now,
         "created_at": now,
@@ -165,7 +176,11 @@ def token_pair(services: Any, user: dict, refresh_token: str) -> TokenPair:
 
 
 @router.post("/register", response_model=RegistrationResponse, status_code=status.HTTP_201_CREATED)
-async def register(body: RegisterRequest, services: ServicesDep) -> RegistrationResponse:
+async def register(
+    body: RegisterRequest, request: Request, services: ServicesDep
+) -> RegistrationResponse:
+    # Registration mails a stranger's address, so this bounds spend as much as rate.
+    await enforce_for_request(services, request, REGISTER_PER_ADDRESS)
     # Registration is what fills `pending_registrations`, so it is also what pays to keep
     # it small. The sweep runs at most once per interval per runtime instance and never
     # raises, so it cannot change what this endpoint answers.
@@ -174,8 +189,28 @@ async def register(body: RegisterRequest, services: ServicesDep) -> Registration
     if await services.users.by_email(email):
         raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists")
     # No account is created here. An abandoned attempt must never occupy the address,
-    # so the details wait in `pending_registrations` and a second attempt simply
-    # replaces the first with a fresh code.
+    # so the details wait in `pending_registrations` and a later attempt replaces the
+    # first with a fresh code.
+    #
+    # "Later" is doing real work. Re-registering used to mail a code every single time, so
+    # this endpoint would send an unlimited number of emails to any address anyone typed --
+    # `resend-verification` was throttled and this, the other way to reach exactly the same
+    # code, was not. The same clock now governs both: inside the window the parked attempt
+    # is left exactly as it is, which also means the code already sitting in that person's
+    # inbox keeps working instead of being invalidated by a request they did not make.
+    existing = await services.registrations.get(email)
+    if (
+        existing is not None
+        # Only a code that can still be entered is worth protecting. Once it has expired
+        # there is nothing to invalidate and nothing in that inbox that works, so a repeat
+        # registration is the person starting over and gets a new code.
+        and not verification.is_expired(existing)
+        and not verification.resend_allowed(existing, services.settings)
+    ):
+        # Truthful: a verification email for this address went out moments ago. It also
+        # gives away nothing, because reaching this line requires knowing the address is
+        # mid-registration, which the 409 above already reveals for a real account.
+        return RegistrationResponse(email=email, verification_email_sent=True)
     sent = await issue_verification_code(
         services, email, body.name, services.security.hash_password(body.password)
     )
@@ -183,7 +218,12 @@ async def register(body: RegisterRequest, services: ServicesDep) -> Registration
 
 
 @router.post("/verify-email", response_model=VerificationResponse)
-async def verify_email(body: VerifyEmailRequest, services: ServicesDep) -> VerificationResponse:
+async def verify_email(
+    body: VerifyEmailRequest, request: Request, services: ServicesDep
+) -> VerificationResponse:
+    # `email_verification_max_attempts` bounds guessing against one registration. This
+    # bounds it across many, which is the shape a real attack on a six-digit code takes.
+    await enforce_for_request(services, request, VERIFY_PER_ADDRESS)
     email = str(body.email).strip().lower()
     record = await services.registrations.get(email)
     if record is None:
@@ -199,8 +239,15 @@ async def verify_email(body: VerifyEmailRequest, services: ServicesDep) -> Verif
             status.HTTP_429_TOO_MANY_REQUESTS,
             "Too many incorrect codes were entered. Request a new code.",
         )
+    # The stored password hash is part of the fingerprint, so a code issued against a
+    # registration that has since been replaced no longer matches -- and can therefore no
+    # longer create this account holding somebody else's password.
     if not verification.matches(
-        services.settings, email, body.code, str(record["code_hash"])
+        services.settings,
+        email,
+        body.code,
+        str(record["password_hash"]),
+        str(record["code_hash"]),
     ):
         await services.registrations.record_failed_attempt(email)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, INVALID_CODE_DETAIL)
@@ -231,8 +278,9 @@ async def verify_email(body: VerifyEmailRequest, services: ServicesDep) -> Verif
 
 @router.post("/resend-verification", response_model=MessageResponse)
 async def resend_verification(
-    body: ResendVerificationRequest, services: ServicesDep
+    body: ResendVerificationRequest, request: Request, services: ServicesDep
 ) -> MessageResponse:
+    await enforce_for_request(services, request, RESEND_PER_ADDRESS)
     email = str(body.email).strip().lower()
     record = await services.registrations.get(email)
     # Silently skipping a throttled or absent registration keeps the response identical
@@ -245,11 +293,19 @@ async def resend_verification(
 
 
 @router.post("/login", response_model=TokenPair)
-async def login(body: LoginRequest, services: ServicesDep) -> TokenPair:
+async def login(body: LoginRequest, request: Request, services: ServicesDep) -> TokenPair:
     # Before any branch, so the housekeeping cost is identical on every path through this
     # endpoint and cannot become a signal about whether an address is known.
     await sweep_if_due(services)
     email = str(body.email).strip().lower()
+    # Two budgets, because one attacker is not one shape. The address budget stops a single
+    # source working through a password list; the account budget stops a distributed attempt
+    # on one member, where every request arrives from somewhere new. Both are counted before
+    # the password is verified, so a refused request never reaches Argon2 -- which is the
+    # point: the hash is deliberately expensive, and that expense is the thing being
+    # protected as much as the password behind it.
+    await enforce_for_request(services, request, LOGIN_PER_ADDRESS)
+    await enforce(services, LOGIN_PER_ACCOUNT, email)
     user = await services.users.by_email(email)
     # Someone who registered but never entered their code has no account yet, so the
     # honest answer would be "invalid email or password". Recognising their password

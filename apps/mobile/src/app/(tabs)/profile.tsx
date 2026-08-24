@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -47,6 +47,17 @@ export default function Profile() {
   // The same shared-feed endpoint, narrowed to this member.
   const tripsQuery = useTripsQuery('mine', Boolean(user));
   const { confirmDelete, react } = useTripCardActions();
+  // Stable across renders so the memoized card can skip rows that have not changed; see
+  // the note on `TripPostCardProps`.
+  const openTrip = useCallback((trip: TripFeedItem) => router.push(`/trip/${trip.id}`), []);
+  const editTrip = useCallback(
+    (trip: TripFeedItem) => router.push({ pathname: '/trip/edit', params: { id: trip.id } }),
+    [],
+  );
+  const reactToTrip = useCallback(
+    (trip: TripFeedItem, reaction: Parameters<typeof react>[1]) => void react(trip, reaction),
+    [react],
+  );
   // The stored preference is the screen's opening state, not its only state: switching
   // here is a look at the same trips, so it stays local rather than rewriting the setting.
   const preferredView = usePreference('profileView');
@@ -114,13 +125,13 @@ export default function Profile() {
           </View>
           : null}
       renderItem={({ item }) => mode === 'grid'
-        ? <GridTile item={item} size={tile} onOpen={() => router.push(`/trip/${item.id}`)} />
+        ? <GridTile item={item} size={tile} onOpen={() => openTrip(item)} />
         : <TripPostCard
           item={item}
-          onDelete={() => confirmDelete(item)}
-          onEdit={() => router.push({ pathname: '/trip/edit', params: { id: item.id } })}
-          onOpen={() => router.push(`/trip/${item.id}`)}
-          onReact={(reaction) => void react(item, reaction)}
+          onDelete={confirmDelete}
+          onEdit={editTrip}
+          onOpen={openTrip}
+          onReact={reactToTrip}
           viewerId={user.id}
         />}
     />

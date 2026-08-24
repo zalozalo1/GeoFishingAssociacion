@@ -37,15 +37,20 @@ export async function uploadProfileImage(
   kind: ProfileImageKind,
   draft: ProfileImageDraft,
 ): Promise<User> {
-  const form = new FormData();
-  form.append('file', {
-    uri: draft.uri,
-    name: draft.fileName,
-    type: draft.mimeType,
-  } as unknown as Blob);
+  // A fresh form per attempt: a consumed FormData cannot be replayed, and the upload's
+  // own id makes a second attempt land on the same object rather than a second copy.
+  const buildForm = () => {
+    const form = new FormData();
+    form.append('file', {
+      uri: draft.uri,
+      name: draft.fileName,
+      type: draft.mimeType,
+    } as unknown as Blob);
+    return form;
+  };
   const dto = await uploadApiForm<ApiUser>(
     `/api/v1/me/media/${kind}/${encodeURIComponent(draft.id)}`,
-    form,
+    buildForm,
   );
   return mapUser(dto);
 }

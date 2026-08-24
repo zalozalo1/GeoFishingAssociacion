@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 
 from geofishing_api.dependencies import CurrentUser, ServicesDep
 from geofishing_api.enums import UserRole
+from geofishing_api.rate_limit import COMMENT_PER_MEMBER, enforce
 from geofishing_api.repositories import MAX_COMMENT_PAGE
 from geofishing_api.schemas.social import (
     CommentCreateRequest,
@@ -113,6 +114,9 @@ async def create_comment(
     user: CurrentUser,
     services: ServicesDep,
 ) -> CommentResponse:
+    # Per member rather than per address: a comment is authenticated, so the account is the
+    # honest identity to count. Set high enough that a real conversation never meets it.
+    await enforce(services, COMMENT_PER_MEMBER, user["id"])
     outcome, comment = await services.social.create_comment(
         comment_id=str(body.id),
         trip_id=str(trip_id),

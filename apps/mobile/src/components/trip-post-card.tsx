@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
 import { AdaptivePhoto } from '@/components/adaptive-photo';
@@ -27,10 +27,18 @@ interface TripPostCardProps {
   item: TripFeedItem;
   /** The signed-in member. Authorship, not the session, decides what the card offers. */
   viewerId: string;
-  onOpen: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
-  onReact: (reaction: Reaction | null) => void;
+  /**
+   * The trip is handed back rather than captured.
+   *
+   * A card is one row of a long list, so its props decide whether the list can skip
+   * re-rendering it. Zero-argument closures cannot: the parent has to build a new one per
+   * card on every render, which makes every card's props new and defeats the memo below.
+   * Taking the trip as an argument lets one handler serve every row.
+   */
+  onOpen: (trip: TripFeedItem) => void;
+  onEdit: (trip: TripFeedItem) => void;
+  onDelete: (trip: TripFeedItem) => void;
+  onReact: (trip: TripFeedItem, reaction: Reaction | null) => void;
 }
 
 /**
@@ -40,7 +48,7 @@ interface TripPostCardProps {
  * follow it. Everything destructive is behind the overflow menu, so a mis-tap next to the
  * author's name can no longer delete a trip.
  */
-export function TripPostCard({
+function TripPostCardView({
   item, viewerId, onOpen, onEdit, onDelete, onReact,
 }: TripPostCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -65,13 +73,20 @@ export function TripPostCard({
         Animated.spring(burst, { toValue: 1, useNativeDriver: true, speed: 20, bounciness: 12 }),
         Animated.timing(burst, { toValue: 0, duration: 260, delay: 260, useNativeDriver: true }),
       ]).start();
-      if (!item.viewerReaction) onReact(DEFAULT_REACTION);
+      if (!item.viewerReaction) onReact(item, DEFAULT_REACTION);
       return;
     }
     lastTap.current = now;
     // A single tap still opens the trip; it simply waits long enough to know it was single.
-    openTimer.current = setTimeout(() => { if (lastTap.current === now) onOpen(); }, DOUBLE_TAP_MS);
-  }, [burst, item.viewerReaction, onOpen, onReact]);
+    openTimer.current = setTimeout(() => { if (lastTap.current === now) onOpen(item); }, DOUBLE_TAP_MS);
+  }, [burst, item, onOpen, onReact]);
+
+  // Bound to this row once, so the children below are not handed a new function on every
+  // render of a card that has not changed.
+  const open = useCallback(() => onOpen(item), [item, onOpen]);
+  const react = useCallback(
+    (reaction: Reaction | null) => onReact(item, reaction), [item, onReact],
+  );
 
   const burstStyle = {
     opacity: burst,
@@ -133,7 +148,7 @@ export function TripPostCard({
       commentCount={item.commentCount}
       onOpenBreakdown={() => setBreakdownOpen(true)}
       onOpenComments={() => setCommentsOpen(true)}
-      onReact={onReact}
+      onReact={react}
       reactionCount={item.reactionCount}
       viewerReaction={item.viewerReaction}
     />
@@ -142,7 +157,7 @@ export function TripPostCard({
       accessibilityHint="Opens the full trip"
       accessibilityLabel={`Trip at ${item.spotName}`}
       accessibilityRole="button"
-      onPress={onOpen}
+      onPress={open}
       style={({ pressed }) => [styles.body, pressed && styles.bodyPressed]}
     >
       {item.catchRating ? <View accessibilityLabel={`Rated ${item.catchRating} out of 5`} style={styles.stars}>
@@ -173,7 +188,7 @@ export function TripPostCard({
         icon="open-outline"
         label="Open trip"
         description="Catches, conditions, photos and the map"
-        onPress={() => { setMenuOpen(false); onOpen(); }}
+        onPress={() => { setMenuOpen(false); open(); }}
       />
       <SheetAction
         icon="chatbubbles-outline"
@@ -189,14 +204,14 @@ export function TripPostCard({
           icon="create-outline"
           label="Edit trip"
           description="Change any detail; photos stay in place"
-          onPress={() => { setMenuOpen(false); onEdit(); }}
+          onPress={() => { setMenuOpen(false); onEdit(item); }}
         />
         <SheetAction
           icon="trash-outline"
           label="Delete trip"
           description="Removes the trip, its photos and comments"
           tone="danger"
-          onPress={() => { setMenuOpen(false); onDelete(); }}
+          onPress={() => { setMenuOpen(false); onDelete(item); }}
         />
       </> : null}
     </BottomSheet>
@@ -204,7 +219,7 @@ export function TripPostCard({
     {/* Mounted on demand: a feed holds many cards, and an unopened sheet should cost nothing. */}
     {breakdownOpen ? <ReactionSummarySheet
       onClose={() => setBreakdownOpen(false)}
-      onReact={onReact}
+      onReact={react}
       spotName={item.spotName}
       tripId={item.id}
       viewerReaction={item.viewerReaction}
@@ -222,6 +237,16 @@ export function TripPostCard({
     /> : null}
   </View>;
 }
+
+/**
+ * A feed is a long list of these, and a write now corrects the cache in place rather than
+ * refetching it -- so a single reaction or comment re-renders the list that holds every
+ * visible card. Each one carries an image, sometimes a video player, and two sheets, so
+ * skipping the rows that did not change is the difference between a tap that lands and a
+ * tap that stutters. The trip object is replaced whenever its data changes, which is
+ * exactly the comparison the default shallow check performs.
+ */
+export const TripPostCard = memo(TripPostCardView);
 
 /** The media count and the double-tap reaction burst, drawn over a photo or a clip alike. */
 function MediaOverlay({ burstStyle, icon, item }: {

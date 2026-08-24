@@ -141,9 +141,12 @@ without deleting anything. The journal endpoints use capped cursor pagination an
 bounded queries suitable for an initial D1/R2 free-tier workload; the map loads one viewport at a
 time rather than the whole club at once, and the mobile client corrects its cached feed in place
 after a write instead of refetching every page it has scrolled through. Expired refresh tokens,
-abandoned signups, and storage objects whose deletion failed are swept on a bounded interval by
-the auth requests that create them, because neither deployment target has a scheduler covering
-the other. Workers Free's 10 ms CPU budget cannot safely run the existing
+abandoned signups, stale rate-limit counters, and storage objects whose deletion failed are swept
+on a bounded interval by the auth requests that create them, because neither deployment target has
+a scheduler covering the other. Authentication, registration, code entry, and commenting are rate
+limited against counters held in the database for the same reason: neither runtime has a process
+that sees all of the traffic, and login is refused before it reaches Argon2 so a rejected attempt
+never pays for the hash. Workers Free's 10 ms CPU budget cannot safely run the existing
 Argon2id profile, so login and registration are fail-closed behind a private SQLite-backed Durable
 Object with its separate CPU allowance; the hash is never weakened. Multipart photo upload and
 authenticated photo content routes similarly fail closed behind UUID-sharded photo-I/O Durable

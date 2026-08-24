@@ -1,4 +1,5 @@
 import logging
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -55,12 +56,23 @@ def create_app(*, local_runtime: bool = True) -> FastAPI:
             allow_headers=["Authorization", "Content-Type"],
         )
 
+    # `/health` is unauthenticated and is polled by container orchestration, so the
+    # database probe behind it is worth exactly one query every few seconds no matter how
+    # often it is called. Without this the cheapest request in the API is also a way to
+    # make it do metered work, and a probe answered from a result seconds old is still an
+    # honest answer to "is this process able to reach its database".
+    probe_ttl_seconds = 5.0
+    last_probe: list[float] = [0.0]
+
     @app.get("/health", tags=["Operations"])
     async def health(request: Request) -> dict:
         services = request.scope.get("geofishing.services") or getattr(
             request.app.state, "services", None
         )
-        await services.db.fetch_one("SELECT 1 AS ok")
+        now = time.monotonic()
+        if now - last_probe[0] >= probe_ttl_seconds:
+            await services.db.fetch_one("SELECT 1 AS ok")
+            last_probe[0] = now
         return {"status": "ok", "database": "reachable"}
 
     @app.exception_handler(Exception)

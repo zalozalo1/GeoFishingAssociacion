@@ -40,6 +40,11 @@ class Settings(BaseSettings):
     refresh_token_days: int = Field(default=30, ge=1, le=90)
     refresh_rotation_grace_seconds: int = Field(default=10, ge=1, le=30)
     allowed_origins: list[str] = ["http://localhost:3000"]
+    # Whether `X-Forwarded-For` may be believed when identifying a caller for rate limits.
+    # Any client can send that header, so it counts only where an operator has confirmed a
+    # trusted proxy sets it. Cloudflare's own `CF-Connecting-IP` is authoritative and needs
+    # no such switch, so the Worker never depends on this.
+    trust_proxy_headers: bool = False
     max_photo_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=25 * 1024 * 1024)
     # A clip is uploaded and served in one piece, so this ceiling is also the peak memory a
     # single media request costs the Worker. The client caps recording length to keep an

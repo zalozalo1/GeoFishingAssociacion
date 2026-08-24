@@ -273,6 +273,46 @@ export async function revokeRefreshToken(refreshToken: string): Promise<void> {
   await parseResponse(response);
 }
 
-export async function uploadApiForm<T>(path: string, form: FormData): Promise<T> {
-  return apiFetch<T>(path, { method: 'PUT', body: form }, true, PHOTO_TIMEOUT_MS);
+/**
+ * Refresh the access token now, joining whatever refresh is already in flight.
+ *
+ * `apiFetch` refreshes on its own when a request comes back 401, which covers everything
+ * that goes through it. Two things do not: an image handed straight to the image loader
+ * with a bearer header, and an upload whose body cannot be replayed by the generic retry.
+ * Both need to ask for a fresh token explicitly, and both must share the single-flight so
+ * that a screenful of stale images produces one refresh rather than a dozen.
+ *
+ * Returns whether a usable token is now in place; it never throws, because every caller is
+ * recovering from a failure it has already decided how to handle.
+ */
+export async function refreshAccessTokenNow(): Promise<boolean> {
+  try {
+    const generation = getSessionGeneration();
+    const tokens = await getTokenSnapshot(generation);
+    if (!tokens.refreshToken) return false;
+    return requireSuccessfulRefresh(await refreshFor(generation, tokens.refreshToken));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Upload one multipart form, rebuilding it if the attempt has to be repeated.
+ *
+ * The generic retry in `authorizedFetchAtGeneration` cannot be used here. It re-sends the
+ * same `init`, and a `FormData` that has already been handed to `fetch` is a consumed
+ * body: replaying it is undefined by the fetch specification, and an upload is exactly the
+ * request most likely to need a retry, because a 120-second window is long enough for a
+ * 15-minute access token to expire underneath it. Taking a factory instead means the
+ * second attempt sends a body that was never sent.
+ */
+export async function uploadApiForm<T>(path: string, buildForm: () => FormData): Promise<T> {
+  const send = () => apiFetch<T>(path, { method: 'PUT', body: buildForm() }, false, PHOTO_TIMEOUT_MS);
+  try {
+    return await send();
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 401) throw error;
+    if (!await refreshAccessTokenNow()) throw error;
+    return send();
+  }
 }

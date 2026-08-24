@@ -58,7 +58,9 @@ review it whenever the Worker runtime or a core dependency pin changes.
   cache and three PRAGMA round trips from every statement -- including the `current_user`
   lookup on every authenticated request.
 - `maintenance.py`: the bounded sweeps that keep `refresh_tokens`, `pending_registrations`,
-  and orphaned storage objects from growing without limit.
+  `rate_limits`, and orphaned storage objects from growing without limit.
+- `rate_limit.py`: how often one caller may reach an endpoint, counted in the database
+  because neither runtime has a process that sees all the traffic.
 - `db/d1.py`: Cloudflare D1 binding implementation.
 - `storage/local.py`: local photo files.
 - `storage/r2_binding.py`: Worker R2 binding implementation (no credentials).
@@ -225,6 +227,14 @@ absent. Every shared surface additionally requires the author's account to be `a
 suspending a member withdraws their trips, comments, and reactions from the feed, the map, and the
 counts without deleting anything.
 
+The shared feed and the map both pin their join order with `CROSS JOIN`. Left to choose,
+SQLite drives them from `users` -- `status='active'` looks like the selective term -- and
+then has to sort every visible trip, so `LIMIT` bounded the response but not the work and
+one feed page cost the whole archive. Pinning `trips` first lets `idx_trips_started_live`
+supply the ordering directly. `tests/test_query_plans.py` explains the statements the
+repository actually issues, which is the part that had drifted: the migration test meant to
+catch this explained a query with no join, and the application has never run one.
+
 The trip list uses an opaque cursor and has a server-side page cap. The points endpoint is a
 compact projection for the map, loaded one viewport at a time: the client sends the window it is
 showing and receives only the spots inside it, newest first, capped at 200 rows per request. A
@@ -274,7 +284,12 @@ takes `image/jpeg`, `image/png`, `image/webp`, `image/heic`, `video/mp4`, and `v
 the `photos` table already carries `content_type`, so a clip needs no second table and shares the
 eight-item cap. A clip gets its own ceiling, `APP_MAX_VIDEO_BYTES`, because it is uploaded and
 served in one piece: that ceiling is also the peak memory a single media request costs the Worker,
-so raising it without measuring is unsafe. `cover_photo_id` prefers a still over a clip, and
+so raising it without measuring is unsafe. Content responses carry an `ETag` derived from the
+storage key -- every key names immutable bytes -- so a client revalidating with
+`If-None-Match` is answered `304` before the object is read at all. That matters more here
+than on an ordinary endpoint: the storage adapters return whole objects, so revalidating the
+long way would materialize a clip of up to `APP_MAX_VIDEO_BYTES` inside the Worker only to
+discard every byte. `cover_photo_id` prefers a still over a clip, and
 `cover_content_type` reports which was chosen, so a feed card can badge a video-covered trip
 instead of trying to decode video bytes as an image. Both come from one `json_object` subquery
 rather than two, because they describe the same row: as separate subqueries the identical ordered
@@ -320,6 +335,49 @@ database was creating four tables and five indexes that only cost writes. `photo
 the last reference to `catches`, so the table is rebuilt without it -- dropping the parent while
 the column still declared a foreign key would have left the constraint pointing at nothing.
 
+## Rate limits
+
+Login is the most expensive request this API serves -- Argon2id at 19 MiB is slow by design
+-- so an unthrottled login endpoint is both a password-guessing channel and a way to
+exhaust the CPU budget of the very Durable Object that exists to afford that hash. Both
+budgets are counted *before* the password is verified, so a refused attempt never reaches
+Argon2.
+
+Two budgets guard login, because one attacker is not one shape: a per-address budget stops
+a single source working through a password list, and a per-account budget stops a
+distributed attempt on one member where every request arrives from somewhere new.
+Registration, resend, and code entry are bounded per address; comment creation is bounded
+per member, since it is authenticated and the account is the honest identity to count.
+
+The counter is a database row rather than process memory because there is no process to
+hold it: Workers spreads requests across isolates that share nothing, and Docker is a
+different runtime again. A fixed window costs one upsert; at a window boundary a caller can
+send up to twice the limit across two adjacent windows, which is the accepted price. The
+limiter fails open -- it must never be the reason nobody can sign in, and every endpoint it
+guards needs the same database for its real work anyway.
+
+Callers are identified from `CF-Connecting-IP`, which Cloudflare writes and a client cannot
+forge. `X-Forwarded-For` is believed only when `APP_TRUST_PROXY_HEADERS=true`, and then only
+its rightmost hop, because a client can prepend to that header and would otherwise mint a
+fresh identity per request. Identities are stored as a keyed fingerprint: the limiter needs
+to know two requests came from the same caller, not who that caller is.
+
+Registration itself carries a second limit that is not about rate but about correctness.
+`resend-verification` has always refused to mail the same address twice inside
+`APP_EMAIL_VERIFICATION_RESEND_SECONDS`; `register` reaches the same code by the same route
+and did not, so it would mail any address on demand without limit. It now honours the same
+clock, and inside the window it leaves the parked attempt untouched rather than replacing
+it -- which also means the code already in that person's inbox keeps working instead of
+being invalidated by a request they did not make. A code whose expiry has passed protects
+nothing, so it does not hold up a fresh attempt.
+
+A verification code is fingerprinted against the parked password hash as well as the
+address. Registering an address someone else has already started replaces the parked
+credentials; without that binding the code already delivered would still verify, and would
+create the account holding the second registrant's password. Deploying this invalidates
+codes issued by the previous build, which expire within
+`APP_EMAIL_VERIFICATION_TTL_MINUTES` anyway.
+
 ## Housekeeping
 
 Three things grow on their own and nothing used to shrink them: `refresh_tokens` gained a row per
@@ -348,8 +406,9 @@ pytest
 ruff check src tests
 ```
 
-Tests cover pending approval, admin authorization/state transitions, concurrent refresh-token
-grace, member-wide journal reads with author-scoped writes, suspension withdrawing shared content,
+Tests cover query plans for the statements whose cost must not grow with the archive, rate
+limits and the caller identification behind them, pending approval, admin
+authorization/state transitions, concurrent refresh-token grace, member-wide journal reads with author-scoped writes, suspension withdrawing shared content,
 idempotent creates/uploads/comments, cursor pagination, one-level comment threading, reaction
 replacement, comment deletion permissions, cascading deletes, and stale-version conflicts.
 

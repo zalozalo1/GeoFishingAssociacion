@@ -195,16 +195,21 @@ export async function deleteTrip(id: string, version: number, photoCount: number
  * content type -- so a retry after a lost response is still idempotent on the draft's id.
  */
 export async function uploadTripMedia(tripId: string, draft: MediaDraft): Promise<PhotoRecord> {
-  const form = new FormData();
-  form.append('file', {
-    uri: draft.uri,
-    name: draft.fileName,
-    type: draft.mimeType,
-  } as unknown as Blob);
-  form.append('captured_at', draft.capturedAt);
+  // Built on demand rather than once: a retried upload needs a body that has not already
+  // been handed to fetch, and the draft's id keeps the second attempt idempotent.
+  const buildForm = () => {
+    const form = new FormData();
+    form.append('file', {
+      uri: draft.uri,
+      name: draft.fileName,
+      type: draft.mimeType,
+    } as unknown as Blob);
+    form.append('captured_at', draft.capturedAt);
+    return form;
+  };
   const dto = await uploadApiForm<PhotoDto>(
     `/api/v1/trips/${encodeURIComponent(tripId)}/photos/${encodeURIComponent(draft.id)}`,
-    form,
+    buildForm,
   );
   return mapPhoto(dto);
 }

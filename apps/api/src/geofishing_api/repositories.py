@@ -86,6 +86,16 @@ VISIBLE_TRIP = "t.deleted_at IS NULL AND u.status='active'"
 # Every statement built on this prefix takes the *viewer* id as its first bound parameter,
 # before any predicate parameters. `viewer_reaction` is the only viewer-dependent column and
 # is kept last in the select list so that ordering cannot drift as columns are added.
+#
+# `CROSS JOIN` is a join-order directive, not a different join: SQLite reads it as "do not
+# reorder these two tables". Left to choose, the planner drives the shared feed from `users`
+# -- `status='active'` looks like the selective term -- and then has to sort every visible
+# trip in a temp B-tree, because rows no longer arrive in `started_at` order. `LIMIT` then
+# bounds what is returned but not what is read, so the cost of one feed page grows with the
+# whole archive. Pinning `trips` first is what lets `idx_trips_started_live` supply the
+# ordering directly, turning each page into a bounded walk plus a primary-key seek per row.
+# Every predicate this prefix is used with is on `t`, so trips-first is also the right plan
+# for the single-trip reads built on it.
 TRIP_SELECT = """
 SELECT
     t.id,t.user_id,""" + AUTHOR_COLUMNS + """,t.spot_name,t.fishing_mode,t.latitude,t.longitude,
@@ -108,15 +118,21 @@ SELECT
         WHERE p.trip_id=t.id AND p.user_id=t.user_id AND p.deleted_at IS NULL
           AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL
           AND p.byte_size IS NOT NULL
-        ORDER BY (p.content_type LIKE 'video/%') ASC,p.captured_at DESC,p.id DESC
+        ORDER BY (substr(p.content_type,1,6)='video/') ASC,p.captured_at DESC,p.id DESC
         LIMIT 1) AS cover,
+    -- The "still before clip" term is spelled with `substr` rather than LIKE so that
+    -- `idx_photos_trip_cover` can supply this exact order. LIKE's behaviour depends on a
+    -- connection pragma and therefore cannot appear in an index, which left this sorting
+    -- every photo the author had ever uploaded -- across all of their trips -- to choose
+    -- one row, once per trip, on every feed page. Uploads lowercase the content type, so
+    -- the case-sensitive comparison agrees with LIKE on every row this API writes.
     (SELECT COUNT(*) FROM trip_reactions r JOIN users ru ON ru.id=r.user_id
         WHERE r.trip_id=t.id AND ru.status='active') AS reaction_count,
     (SELECT COUNT(*) FROM trip_comments cm JOIN users cu ON cu.id=cm.user_id
         WHERE cm.trip_id=t.id AND cu.status='active') AS comment_count,
     (SELECT r.reaction FROM trip_reactions r
         WHERE r.trip_id=t.id AND r.user_id=?) AS viewer_reaction
-FROM trips t JOIN users u ON u.id=t.user_id
+FROM trips t CROSS JOIN users u ON u.id=t.user_id
 """
 
 
@@ -470,6 +486,45 @@ class PendingRegistrationRepository:
         return result.rows_affected
 
 
+class RateLimitRepository:
+    """Fixed-window counters, one row per caller per named budget."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    async def hit(self, bucket: str, window_seconds: int) -> int:
+        """Count one request and return the running total for the current window.
+
+        One statement, because a read followed by a write would let concurrent requests
+        both observe the same total and both be admitted. `RETURNING` makes the count the
+        statement's own answer, so the row's new value is what the caller is judged on.
+
+        A window that has rolled over resets the row in place rather than inserting a new
+        one, so the table holds at most one row per caller per budget.
+        """
+        window_start = int(utc_now().timestamp()) // window_seconds * window_seconds
+        row = await self.db.fetch_one(
+            "INSERT INTO rate_limits(bucket,window_start,hits) VALUES(?,?,1) "
+            "ON CONFLICT(bucket) DO UPDATE SET "
+            "hits=CASE WHEN rate_limits.window_start=excluded.window_start "
+            "THEN rate_limits.hits+1 ELSE 1 END,"
+            "window_start=excluded.window_start "
+            "RETURNING hits",
+            (bucket, window_start),
+        )
+        return int(row["hits"]) if row else 1
+
+    async def purge_stale(self, cutoff: int, limit: int) -> int:
+        """Drop counters whose window closed long enough ago to be irrelevant."""
+        result = await self.db.execute(
+            "DELETE FROM rate_limits WHERE bucket IN ("
+            "SELECT bucket FROM rate_limits WHERE window_start<? "
+            "ORDER BY window_start LIMIT ?)",
+            (cutoff, limit),
+        )
+        return result.rows_affected
+
+
 class StorageCleanupRepository:
     """The ledger of stored objects whose deletion did not succeed.
 
@@ -568,8 +623,12 @@ class JournalRepository:
     async def search_members(self, viewer_id: str, query: str, limit: int) -> list[dict]:
         """Page the active member directory for the companion picker.
 
-        Bounded by `limit` and served by `idx_users_active_name`, so a keystroke costs one
-        indexed range read rather than a table scan.
+        `idx_users_active_name` keeps this to the active members rather than the whole
+        table, and supplies the `name` ordering. It cannot do more than that: a substring
+        match has no prefix to seek on, so every active member is still examined, and the
+        `id` tiebreak is sorted afterwards. The output is bounded by `limit`; the work is
+        bounded by the size of the club, which is the right trade at this scale and the
+        thing to revisit -- with a prefix match or an FTS index -- if it stops being one.
         """
         params: list[Any] = [viewer_id]
         name_clause = ""
@@ -735,7 +794,9 @@ class JournalRepository:
         rows = await self.db.fetch_all(
             "SELECT t.id,t.user_id," + AUTHOR_COLUMNS + ",t.spot_name,t.latitude,t.longitude,"
             "t.started_at "
-            "FROM trips t JOIN users u ON u.id=t.user_id "
+            # `CROSS JOIN` for the same reason as TRIP_SELECT: this is the other statement
+            # whose predicate cannot be met by a seek into `users`.
+            "FROM trips t CROSS JOIN users u ON u.id=t.user_id "
             f"WHERE {VISIBLE_TRIP}"
             + bounds_clause
             + " ORDER BY t.started_at DESC,t.id DESC LIMIT ?",

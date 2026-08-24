@@ -304,11 +304,15 @@ def test_public_journal_social_migration_preserves_trips_and_constrains_new_tabl
 
         # The shared feed's ordering predicate has an index that no longer needs a
         # `user_id` prefix; without it a global cursor page degrades to a scan.
-        plan = connection.execute(
-            "EXPLAIN QUERY PLAN SELECT id FROM trips WHERE deleted_at IS NULL "
-            "ORDER BY started_at DESC,id DESC LIMIT 20"
-        ).fetchall()
-        assert any("idx_trips_started_live" in str(dict(step)) for step in plan)
+        #
+        # Only the index's existence is asserted here. This used to explain a bare
+        # `SELECT id FROM trips ...` and conclude the feed was covered -- but the feed
+        # joins `users` to filter suspended authors, and with that join the planner had
+        # quietly stopped using this index at all. Whether the real statement uses it is
+        # now checked in `test_query_plans.py`, against the SQL the repository issues.
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_trips_started_live'"
+        ).fetchone() is not None
     finally:
         connection.close()
 
