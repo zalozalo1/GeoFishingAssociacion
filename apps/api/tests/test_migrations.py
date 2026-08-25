@@ -1,8 +1,143 @@
+import shutil
 import sqlite3
 import tomllib
 from pathlib import Path
 
 import pytest
+
+from geofishing_api.db.sqlite import SQLiteDatabase
+
+
+def test_shared_spot_migration_groups_only_conservative_matches_and_preserves_snapshots():
+    migrations = Path(__file__).parents[1] / "migrations"
+    connection = sqlite3.connect(":memory:")
+    connection.row_factory = sqlite3.Row
+    try:
+        connection.executescript((migrations / "0001_initial.sql").read_text(encoding="utf-8"))
+        connection.execute(
+            "INSERT INTO users(id,name,email,password_hash,status,role,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (
+                "user-1", "Angler", "angler@example.com", "hash", "active", "user",
+                "2026-08-01T08:00:00.000Z", "2026-08-01T08:00:00.000Z",
+            ),
+        )
+        rows = (
+            ("trip-a", " North Dock ", 41.700001, 44.800001, 7),
+            ("trip-b", "north dock", 41.700002, 44.800002, 4),
+            ("trip-c", "North Dock", 41.700019, 44.800019, 3),
+            ("trip-d", "Different name", 41.700001, 44.800001, 2),
+        )
+        for trip_id, name, latitude, longitude, version in rows:
+            connection.execute(
+                "INSERT INTO trips(id,user_id,spot_name,fishing_mode,latitude,longitude,equipment,"
+                "initial_bait,current_bait,notes,started_at,finished_at,version,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    trip_id, "user-1", name, "shore", latitude, longitude, "Rod", "Worm",
+                    "Worm", "snapshot", "2026-08-01T08:00:00.000Z",
+                    "2026-08-01T12:00:00.000Z", version, "2026-08-01T12:00:00.000Z",
+                ),
+            )
+        for migration in sorted(migrations.glob("*.sql")):
+            if migration.name != "0001_initial.sql":
+                connection.executescript(migration.read_text(encoding="utf-8"))
+
+        migrated = connection.execute(
+            "SELECT id,spot_id,spot_name,latitude,longitude,version FROM trips ORDER BY id"
+        ).fetchall()
+        assert migrated[0]["spot_id"] == migrated[1]["spot_id"]
+        assert migrated[2]["spot_id"] != migrated[0]["spot_id"]
+        assert migrated[3]["spot_id"] != migrated[0]["spot_id"]
+        assert [(row["spot_name"], row["version"]) for row in migrated] == [
+            (row[1], row[4]) for row in rows
+        ]
+
+        indexes = {row[1] for row in connection.execute("PRAGMA index_list('fishing_spots')")}
+        trip_indexes = {row[1] for row in connection.execute("PRAGMA index_list('trips')")}
+        assert "idx_fishing_spots_active_coordinates" in indexes
+        assert "idx_trips_spot_started_live" in trip_indexes
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        connection.close()
+
+
+async def test_local_runner_upgrades_a_recorded_legacy_spot_migration(tmp_path):
+    """Reproduce a Docker volume that shipped the earlier `spots` schema."""
+    migrations = Path(__file__).parents[1] / "migrations"
+    legacy_migrations = tmp_path / "legacy-migrations"
+    legacy_migrations.mkdir()
+    for migration in sorted(migrations.glob("*.sql")):
+        if migration.name >= "0016_shared_fishing_spots.sql":
+            break
+        shutil.copy2(migration, legacy_migrations / migration.name)
+
+    database_path = tmp_path / "legacy.db"
+    db = SQLiteDatabase(database_path)
+    await db.initialize(legacy_migrations)
+    await db.batch(
+        [
+            (
+                "INSERT INTO users(id,name,email,password_hash,status,role,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    "user-1", "Angler", "angler@example.com", "hash", "active", "user",
+                    "2026-08-01T08:00:00.000Z", "2026-08-01T08:00:00.000Z",
+                ),
+            ),
+            (
+                "INSERT INTO spots(id,name,latitude,longitude,created_by,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (
+                    "legacy-spot", "Legacy Dock", 41.7, 44.8, "user-1",
+                    "2026-08-01T08:00:00.000Z", "2026-08-01T08:00:00.000Z",
+                ),
+            ),
+            (
+                "INSERT INTO trips(id,user_id,spot_id,spot_name,fishing_mode,latitude,longitude,"
+                "equipment,initial_bait,current_bait,notes,started_at,finished_at,version,updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    "trip-1", "user-1", "legacy-spot", "Historical spelling", "shore", 41.7,
+                    44.8, "Rod", "Worm", "Worm", "snapshot", "2026-08-01T08:00:00.000Z",
+                    "2026-08-01T12:00:00.000Z", 9, "2026-08-01T12:00:00.000Z",
+                ),
+            ),
+            (
+                "INSERT INTO trip_comments(id,trip_id,user_id,body,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,?)",
+                (
+                    "comment-1", "trip-1", "user-1", "keep me",
+                    "2026-08-01T12:00:00.000Z", "2026-08-01T12:00:00.000Z",
+                ),
+            ),
+        ]
+    )
+
+    await db.initialize(migrations)
+    ledger = await db.fetch_one(
+        "SELECT version FROM schema_migrations WHERE version='0016_shared_fishing_spots.sql'"
+    )
+    trip = await db.fetch_one(
+        "SELECT id,spot_id,spot_name,latitude,longitude,version FROM trips WHERE id='trip-1'"
+    )
+    spot = await db.fetch_one("SELECT id,name FROM fishing_spots WHERE id='legacy-spot'")
+    comments = await db.fetch_one("SELECT COUNT(*) AS count FROM trip_comments")
+    foreign_keys = await db.fetch_all("PRAGMA foreign_key_list(trips)")
+    legacy_table = await db.fetch_one(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='spots'"
+    )
+    await db.close()
+
+    assert ledger == {"version": "0016_shared_fishing_spots.sql"}
+    assert trip == {
+        "id": "trip-1", "spot_id": "legacy-spot", "spot_name": "Historical spelling",
+        "latitude": 41.7, "longitude": 44.8, "version": 9,
+    }
+    assert spot == {"id": "legacy-spot", "name": "Legacy Dock"}
+    assert comments == {"count": 1}
+    assert any(row["table"] == "fishing_spots" for row in foreign_keys)
+    assert legacy_table is None
 
 
 def test_wrangler_uses_the_d1_migration_ledger():

@@ -103,3 +103,43 @@ async def test_the_map_reads_a_viewport_in_index_order(context):
     # cap bounds the response and nothing else.
     assert "idx_trips_started_live" in plan, plan
     assert "TEMP B-TREE" not in plan, plan
+
+
+async def test_spot_history_uses_the_spot_cursor_index(context):
+    client, services = context
+    await seed_trip(client)
+
+    plan = await captured_plan(
+        services,
+        lambda: services.journal.list_trips(
+            ADMIN_ID, None, 20, None, "11111111-1111-4111-8111-111111111111"
+        ),
+    )
+
+    assert "idx_trips_spot_started_live" in plan, plan
+    assert "TEMP B-TREE" not in plan, plan
+
+
+async def test_nearby_candidates_use_the_active_coordinate_index(context):
+    client, services = context
+    await seed_trip(client)
+
+    plan = await captured_plan(
+        services, lambda: services.spots.nearby(42.1, 42.0, 250, 8)
+    )
+
+    assert "idx_fishing_spots_active_coordinates" in plan, plan
+
+
+async def test_spot_map_bounds_use_a_bounded_coordinate_candidate_set(context):
+    client, services = context
+    await seed_trip(client)
+
+    bounds = MapBounds(south=41.0, west=41.0, north=43.0, east=43.0)
+    plan = await captured_plan(services, lambda: services.spots.points(bounds, 200))
+
+    assert "idx_fishing_spots_active_coordinates" in plan, plan
+    # Both coordinate directions are individually capped. Any grouping/sort is downstream
+    # of their materialized limit+2 sample, never the association's whole spot history.
+    assert "MATERIALIZE sampled" in plan, plan
+    assert "MATERIALIZE candidates" in plan, plan

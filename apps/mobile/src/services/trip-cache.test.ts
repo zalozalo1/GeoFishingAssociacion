@@ -17,6 +17,7 @@ function feedItem(id: string, overrides: Partial<TripFeedItem> = {}): TripFeedIt
     userId: 'user-1',
     author: { id: 'user-1', name: 'Angler', avatar: null },
     spotName: `Spot ${id}`,
+    spot: null,
     fishingMode: 'shore',
     participants: '',
     participantMembers: [],

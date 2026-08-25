@@ -114,3 +114,14 @@ export function viewportContains(
     ? longitude >= viewport.west || longitude <= viewport.east
     : longitude >= viewport.west && longitude <= viewport.east;
 }
+
+/** Whether an already-fetched padded window fully covers the map's newly visible window. */
+export function viewportCovers(container: MapViewport, candidate: MapViewport): boolean {
+  const epsilon = 10 ** -PRECISION;
+  if (candidate.south < container.south - epsilon || candidate.north > container.north + epsilon) {
+    return false;
+  }
+  if (longitudeSpan(candidate) > longitudeSpan(container) + epsilon) return false;
+  return viewportContains(container, { latitude: candidate.south, longitude: candidate.west })
+    && viewportContains(container, { latitude: candidate.north, longitude: candidate.east });
+}

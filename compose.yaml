@@ -1,5 +1,11 @@
 name: geofishing
 
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "${DOCKER_LOG_MAX_SIZE:-10m}"
+    max-file: "${DOCKER_LOG_MAX_FILES:-3}"
+
 services:
   api:
     image: geofishing-api:local
@@ -7,6 +13,10 @@ services:
       context: ./apps/api
     init: true
     restart: unless-stopped
+    cpus: ${API_CPU_LIMIT:-1.0}
+    mem_limit: ${API_MEMORY_LIMIT:-512m}
+    pids_limit: ${API_PIDS_LIMIT:-128}
+    logging: *default-logging
     environment:
       APP_ENV: development
       APP_DATABASE_PATH: /data/geofishing.db
@@ -56,7 +66,7 @@ services:
           "-c",
           "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()",
         ]
-      interval: 10s
+      interval: 30s
       timeout: 5s
       start_period: 15s
       retries: 5
@@ -73,6 +83,10 @@ services:
       dockerfile: apps/admin/Dockerfile
     init: true
     restart: unless-stopped
+    cpus: ${ADMIN_CPU_LIMIT:-0.75}
+    mem_limit: ${ADMIN_MEMORY_LIMIT:-384m}
+    pids_limit: ${ADMIN_PIDS_LIMIT:-128}
+    logging: *default-logging
     environment:
       FASTAPI_BASE_URL: http://api:8000
       AUTH_COOKIE_SECURE: "false"
@@ -91,7 +105,7 @@ services:
           "-e",
           "fetch('http://127.0.0.1:3000/login').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))",
         ]
-      interval: 10s
+      interval: 30s
       timeout: 5s
       start_period: 15s
       retries: 5

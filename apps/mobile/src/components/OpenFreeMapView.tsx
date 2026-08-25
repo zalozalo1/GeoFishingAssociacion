@@ -23,6 +23,12 @@ export interface OpenFreeMapMarker extends MapCoordinate {
   selected?: boolean;
 }
 
+/** A canonical location rendered by MapLibre's clustered GeoJSON source. */
+export interface OpenFreeMapClusterPoint extends MapCoordinate {
+  id: string;
+  label: string;
+}
+
 export interface MapUserLocation extends MapCoordinate {
   /** Radius in metres drawn as the translucent halo around the dot. */
   accuracy?: number | null;
@@ -35,10 +41,14 @@ export interface OpenFreeMapHandle {
 interface OpenFreeMapViewProps {
   accessibilityLabel: string;
   markers: OpenFreeMapMarker[];
+  clusterPoints?: OpenFreeMapClusterPoint[];
   userLocation?: MapUserLocation | null;
   onMapPress?: (coordinate: MapCoordinate) => void;
   onMarkerDragEnd?: (id: string, coordinate: MapCoordinate) => void;
   onMarkerPress?: (id: string) => void;
+  onClusterPointPress?: (id: string) => void;
+  /** Exact/maximum-zoom overlaps that need a native, screen-reader-friendly chooser. */
+  onClusterLeaves?: (ids: string[]) => void;
   /**
    * Called once per settled gesture with the window now on screen.
    *
@@ -51,6 +61,7 @@ interface OpenFreeMapViewProps {
 type MapCommand =
   | { type: 'focus'; coordinates: MapCoordinate[]; singleMarkerZoom: number }
   | { type: 'markers'; markers: OpenFreeMapMarker[] }
+  | { type: 'clusterPoints'; points: OpenFreeMapClusterPoint[] }
   | { type: 'resize' }
   | { type: 'userLocation'; location: MapUserLocation | null };
 
@@ -59,6 +70,8 @@ type MapMessage =
   | { type: 'mapPress'; latitude: number; longitude: number }
   | { type: 'markerDragEnd'; id: string; latitude: number; longitude: number }
   | { type: 'markerPress'; id: string }
+  | { type: 'clusterPointPress'; id: string }
+  | { type: 'clusterLeaves'; ids: string[] }
   | { type: 'openAttribution'; url: string }
   | { type: 'ready' }
   | ({ type: 'viewport' } & MapViewportReport);
@@ -171,6 +184,23 @@ const MAP_DOCUMENT = `<!doctype html>
       height: 12px;
     }
 
+    .cluster-marker {
+      min-width: 44px;
+      height: 44px;
+      padding: 0 10px;
+      border: 3px solid #ffffff;
+      border-radius: 22px;
+      color: #ffffff;
+      background: #087e79;
+      box-shadow: 0 3px 9px rgba(16, 47, 58, 0.38);
+      font: 800 14px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      cursor: pointer;
+    }
+
+    .spot-point-marker {
+      --marker-color: #087e79;
+    }
+
     .user-location {
       position: absolute;
       top: 0;
@@ -250,13 +280,20 @@ const MAP_DOCUMENT = `<!doctype html>
       var mapMarkers = new Map();
       var pendingFocus = null;
       var pendingMarkers = [];
+      var pendingClusterPoints = [];
+      var clusterMarkers = new Map();
+      var CLUSTER_SOURCE = 'canonical-spots';
+      var CLUSTER_LAYER = 'canonical-spots-clusters';
+      var CLUSTER_POINT_LAYER = 'canonical-spots-points';
+      var CLUSTER_MAX_ZOOM = 20;
       var pendingUserLocation = null;
       var userMarker = null;
       var ACCURACY_SOURCE = 'user-accuracy';
       var ACCURACY_MAX_METERS = 4000;
       var EARTH_RADIUS_M = 6378137;
       var viewportTimer = null;
-      var VIEWPORT_SETTLE_MS = 220;
+      var clusterMarkerFrame = null;
+      var VIEWPORT_SETTLE_MS = 650;
 
       function post(message) {
         if (window.ReactNativeWebView) {
@@ -330,6 +367,170 @@ const MAP_DOCUMENT = `<!doctype html>
         });
       }
 
+      function clusterCollection(points) {
+        return {
+          type: 'FeatureCollection',
+          features: (Array.isArray(points) ? points : []).filter(isCoordinate).map(function (item) {
+            return {
+              type: 'Feature',
+              id: item.id,
+              properties: { id: item.id, label: item.label || 'Fishing spot' },
+              geometry: { type: 'Point', coordinates: [item.longitude, item.latitude] },
+            };
+          }),
+        };
+      }
+
+      function removeClusterMarkers() {
+        clusterMarkers.forEach(function (marker) { marker.remove(); });
+        clusterMarkers.clear();
+      }
+
+      function openCluster(clusterId) {
+        var source = map && map.getSource(CLUSTER_SOURCE);
+        if (!source) return;
+        var feature = map.querySourceFeatures(CLUSTER_SOURCE).find(function (candidate) {
+          return candidate.properties && candidate.properties.cluster_id === clusterId;
+        });
+        Promise.resolve(source.getClusterExpansionZoom(clusterId)).then(function (zoom) {
+          if (zoom <= CLUSTER_MAX_ZOOM) {
+            if (feature) map.easeTo({ center: feature.geometry.coordinates, zoom: zoom, duration: 350 });
+            return;
+          }
+          var leafCount = feature && feature.properties
+            ? Math.max(1, Number(feature.properties.point_count || 1))
+            : 20;
+          return Promise.resolve(source.getClusterLeaves(clusterId, leafCount, 0)).then(function (leaves) {
+            var first = leaves[0] && leaves[0].geometry && leaves[0].geometry.coordinates;
+            var exactOverlap = Boolean(first) && leaves.every(function (leaf) {
+              var coordinates = leaf.geometry && leaf.geometry.coordinates;
+              return coordinates
+                && Math.abs(coordinates[0] - first[0]) < 1e-10
+                && Math.abs(coordinates[1] - first[1]) < 1e-10;
+            });
+            // clusterMaxZoom 20 means ordinary close points can still expand at z21. Zoom
+            // those apart; only coordinates that genuinely coincide need the native sheet.
+            if (!exactOverlap && feature && zoom <= map.getMaxZoom()) {
+              map.easeTo({ center: feature.geometry.coordinates, zoom: zoom, duration: 350 });
+              return;
+            }
+            post({
+              type: 'clusterLeaves',
+              ids: leaves.map(function (leaf) { return String(leaf.properties.id); }),
+            });
+          });
+        }).catch(function () { post({ type: 'error' }); });
+      }
+
+      function updateClusterMarkers() {
+        if (!loaded || !map || !map.getSource(CLUSTER_SOURCE)) return;
+        var features = map.querySourceFeatures(CLUSTER_SOURCE);
+        var seen = new Set();
+        var next = new Map();
+        features.forEach(function (feature) {
+          if (!feature.geometry || feature.geometry.type !== 'Point' || !feature.properties) return;
+          var clustered = Boolean(feature.properties.cluster);
+          var key = clustered
+            ? 'cluster:' + String(feature.properties.cluster_id)
+            : 'point:' + String(feature.properties.id);
+          if (seen.has(key)) return;
+          seen.add(key);
+
+          var existing = clusterMarkers.get(key);
+          if (existing) {
+            existing.setLngLat(feature.geometry.coordinates);
+            next.set(key, existing);
+            clusterMarkers.delete(key);
+            return;
+          }
+          var element = document.createElement('button');
+          element.type = 'button';
+          element.className = clustered ? 'cluster-marker' : 'map-marker spot-point-marker';
+          if (clustered) {
+            var count = Number(feature.properties.point_count || 0);
+            element.textContent = String(count);
+            element.setAttribute('aria-label', count + ' fishing spots. Zoom in or choose spots here.');
+          } else {
+            element.setAttribute('aria-label', String(feature.properties.label || 'Fishing spot'));
+            element.title = String(feature.properties.label || 'Fishing spot');
+            var pin = document.createElement('span');
+            pin.className = 'map-marker-pin';
+            var dot = document.createElement('span');
+            dot.className = 'map-marker-dot';
+            element.appendChild(pin);
+            element.appendChild(dot);
+          }
+          element.addEventListener('click', function (event) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (clustered) openCluster(Number(feature.properties.cluster_id));
+            else post({ type: 'clusterPointPress', id: String(feature.properties.id) });
+          });
+          var marker = new window.maplibregl.Marker({
+            anchor: clustered ? 'center' : 'bottom',
+            element: element,
+          })
+            .setLngLat(feature.geometry.coordinates)
+            .addTo(map);
+          next.set(key, marker);
+        });
+        clusterMarkers.forEach(function (marker) { marker.remove(); });
+        clusterMarkers = next;
+      }
+
+      function scheduleClusterMarkerUpdate() {
+        if (clusterMarkerFrame !== null) return;
+        clusterMarkerFrame = window.requestAnimationFrame(function () {
+          clusterMarkerFrame = null;
+          updateClusterMarkers();
+        });
+      }
+
+      function replaceClusterPoints(points) {
+        pendingClusterPoints = Array.isArray(points) ? points : [];
+        if (!loaded || !map) return;
+        var collection = clusterCollection(pendingClusterPoints);
+        var source = map.getSource(CLUSTER_SOURCE);
+        if (source) {
+          source.setData(collection);
+        } else {
+          map.addSource(CLUSTER_SOURCE, {
+            type: 'geojson', data: collection, cluster: true, clusterRadius: 56,
+            clusterMaxZoom: CLUSTER_MAX_ZOOM,
+          });
+          // A style layer must consume a source for MapLibre to keep its visible tiles
+          // loaded. These circles are also a visual fallback underneath the accessible
+          // HTML buttons; the buttons remain the interactive and screen-reader surface.
+          map.addLayer({
+            id: CLUSTER_LAYER,
+            type: 'circle',
+            source: CLUSTER_SOURCE,
+            filter: ['has', 'point_count'],
+            paint: {
+              'circle-color': '#087e79',
+              'circle-radius': ['step', ['get', 'point_count'], 19, 10, 22, 30, 25],
+              'circle-stroke-color': '#ffffff',
+              'circle-stroke-width': 3,
+            },
+          });
+          map.addLayer({
+            id: CLUSTER_POINT_LAYER,
+            type: 'circle',
+            source: CLUSTER_SOURCE,
+            filter: ['!', ['has', 'point_count']],
+            paint: {
+              'circle-color': '#087e79',
+              'circle-radius': 9,
+              'circle-opacity': 0.01,
+              'circle-stroke-color': '#ffffff',
+              'circle-stroke-opacity': 0.01,
+              'circle-stroke-width': 1,
+            },
+          });
+        }
+        map.once('idle', scheduleClusterMarkerUpdate);
+      }
+
       function focusCoordinates(coordinates, singleMarkerZoom) {
         pendingFocus = {
           coordinates: Array.isArray(coordinates) ? coordinates.filter(isCoordinate) : [],
@@ -383,8 +584,8 @@ const MAP_DOCUMENT = `<!doctype html>
         });
       }
 
-      // A moveend already fires once per gesture rather than per frame, but a pinch leaves
-      // a short tail of them behind. Settling first keeps one gesture to one report.
+      // A moveend already fires once per gesture rather than per frame, but native pinch
+      // inertia can leave a tail of them. Wait past that tail before reporting one window.
       function scheduleViewportReport() {
         if (viewportTimer) window.clearTimeout(viewportTimer);
         viewportTimer = window.setTimeout(function () {
@@ -471,6 +672,7 @@ const MAP_DOCUMENT = `<!doctype html>
         receive: function (command) {
           if (!command || typeof command.type !== 'string') return;
           if (command.type === 'markers') replaceMarkers(command.markers);
+          if (command.type === 'clusterPoints') replaceClusterPoints(command.points);
           if (command.type === 'userLocation') setUserLocation(command.location);
           if (command.type === 'resize' && map) {
             map.resize();
@@ -512,11 +714,20 @@ const MAP_DOCUMENT = `<!doctype html>
           map.on('click', function (event) {
             post({ type: 'mapPress', latitude: event.lngLat.lat, longitude: event.lngLat.lng });
           });
-          map.on('moveend', scheduleViewportReport);
+          map.on('moveend', function () {
+            scheduleViewportReport();
+            scheduleClusterMarkerUpdate();
+          });
+          map.on('sourcedata', function (event) {
+            if (event.sourceId === CLUSTER_SOURCE && event.isSourceLoaded) {
+              scheduleClusterMarkerUpdate();
+            }
+          });
           map.on('load', function () {
             loaded = true;
             if (loadTimer) window.clearTimeout(loadTimer);
             replaceMarkers(pendingMarkers);
+            replaceClusterPoints(pendingClusterPoints);
             setUserLocation(pendingUserLocation);
             if (pendingFocus) {
               focusCoordinates(pendingFocus.coordinates, pendingFocus.singleMarkerZoom);
@@ -599,6 +810,13 @@ function parseMapMessage(data: string): MapMessage | null {
     if (value.type === 'markerPress' && typeof value.id === 'string') {
       return { type: value.type, id: value.id };
     }
+    if (value.type === 'clusterPointPress' && typeof value.id === 'string') {
+      return { type: value.type, id: value.id };
+    }
+    if (value.type === 'clusterLeaves' && Array.isArray(value.ids)
+      && value.ids.every((id) => typeof id === 'string')) {
+      return { type: value.type, ids: value.ids };
+    }
     if (value.type === 'mapPress' && isMapCoordinate(value)) {
       return { type: value.type, latitude: value.latitude, longitude: value.longitude };
     }
@@ -636,15 +854,19 @@ function commandScript(command: MapCommand): string {
 export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProps>(function OpenFreeMapView({
   accessibilityLabel,
   markers,
+  clusterPoints = [],
   userLocation = null,
   onMapPress,
   onMarkerDragEnd,
   onMarkerPress,
+  onClusterPointPress,
+  onClusterLeaves,
   onViewportChange,
 }, forwardedRef) {
   const webViewRef = useRef<WebView>(null);
   const readyRef = useRef(false);
   const markersRef = useRef(markers);
+  const clusterPointsRef = useRef(clusterPoints);
   const userLocationRef = useRef(userLocation);
   const lastFocusRef = useRef<MapCommand & { type: 'focus' } | null>(null);
   const [phase, setPhase] = useState<'error' | 'loading' | 'ready'>('loading');
@@ -671,6 +893,11 @@ export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProp
   }, [markers, sendCommand]);
 
   useEffect(() => {
+    clusterPointsRef.current = clusterPoints;
+    if (readyRef.current) sendCommand({ type: 'clusterPoints', points: clusterPoints });
+  }, [clusterPoints, sendCommand]);
+
+  useEffect(() => {
     userLocationRef.current = userLocation;
     if (readyRef.current) sendCommand({ type: 'userLocation', location: userLocation });
   }, [sendCommand, userLocation]);
@@ -683,6 +910,7 @@ export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProp
       readyRef.current = true;
       setPhase('ready');
       sendCommand({ type: 'markers', markers: markersRef.current });
+      sendCommand({ type: 'clusterPoints', points: clusterPointsRef.current });
       sendCommand({ type: 'userLocation', location: userLocationRef.current });
       if (lastFocusRef.current) sendCommand(lastFocusRef.current);
       sendCommand({ type: 'resize' });
@@ -703,6 +931,14 @@ export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProp
       onMarkerPress?.(message.id);
       return;
     }
+    if (message.type === 'clusterPointPress') {
+      onClusterPointPress?.(message.id);
+      return;
+    }
+    if (message.type === 'clusterLeaves') {
+      onClusterLeaves?.(message.ids);
+      return;
+    }
     if (message.type === 'viewport') {
       onViewportChange?.(message);
       return;
@@ -711,7 +947,10 @@ export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProp
     const coordinate = { latitude: message.latitude, longitude: message.longitude };
     if (message.type === 'mapPress') onMapPress?.(coordinate);
     else onMarkerDragEnd?.(message.id, coordinate);
-  }, [onMapPress, onMarkerDragEnd, onMarkerPress, onViewportChange, sendCommand]);
+  }, [
+    onClusterLeaves, onClusterPointPress, onMapPress, onMarkerDragEnd,
+    onMarkerPress, onViewportChange, sendCommand,
+  ]);
 
   const retry = useCallback(() => {
     readyRef.current = false;

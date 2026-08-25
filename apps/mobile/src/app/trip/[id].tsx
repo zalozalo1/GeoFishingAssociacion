@@ -236,6 +236,24 @@ export default function Detail() {
           onLocationChange={() => {}}
         />
       </View>
+      {trip.spot ? <Pressable
+        accessibilityHint="Shows all visible trips linked to the current canonical spot"
+        accessibilityLabel={`View history for ${trip.spot.name}`}
+        accessibilityRole="button"
+        onPress={() => router.push({ pathname: '/spot/[id]', params: { id: trip.spot!.id } })}
+        style={({ pressed }) => [styles.commentsLink, pressed && styles.pressed]}
+      >
+        <View style={styles.commentsIcon}>
+          <Ionicons color={colors.primaryDark} name="map-outline" size={20} />
+        </View>
+        <View style={styles.commentsCopy}>
+          <Text style={styles.commentsTitle}>View spot history</Text>
+          <Text style={styles.commentsBody}>
+            Current canonical spot: {trip.spot.name}
+          </Text>
+        </View>
+        <Ionicons color={colors.faint} name="chevron-forward" size={18} />
+      </Pressable> : null}
 
       <SectionHeader style={styles.section} title="Comments" />
       <Pressable

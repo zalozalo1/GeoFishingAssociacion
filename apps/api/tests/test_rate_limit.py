@@ -1,7 +1,7 @@
 from unittest.mock import AsyncMock
 
 import pytest
-from conftest import registered_user
+from conftest import login, registered_user
 from fastapi import HTTPException, Request
 
 from geofishing_api import rate_limit
@@ -9,6 +9,7 @@ from geofishing_api.rate_limit import (
     LOGIN_PER_ACCOUNT,
     LOGIN_PER_ADDRESS,
     REGISTER_PER_ADDRESS,
+    LocalBurstLimiter,
     RateLimit,
     bucket_key,
     client_identifier,
@@ -56,6 +57,36 @@ def test_a_bucket_names_a_caller_without_recording_who_they_are():
     assert key != bucket_key("secret-key", LOGIN_PER_ADDRESS, "203.0.113.8")
     assert key != bucket_key("secret-key", LOGIN_PER_ACCOUNT, "203.0.113.7")
     assert key != bucket_key("another-key", LOGIN_PER_ADDRESS, "203.0.113.7")
+
+
+def test_the_local_map_guard_bounds_a_burst_without_database_state():
+    now = [100.0]
+    limiter = LocalBurstLimiter(3, 10, clock=lambda: now[0])
+
+    for _ in range(3):
+        limiter.enforce("member-a")
+    with pytest.raises(HTTPException) as refused:
+        limiter.enforce("member-a")
+    assert refused.value.status_code == 429
+    assert refused.value.headers["Retry-After"] == "10"
+
+    # Budgets are independent and expire without a sweep table or a D1 write.
+    limiter.enforce("member-b")
+    now[0] += 10
+    limiter.enforce("member-a")
+
+
+async def test_the_spot_map_endpoint_applies_its_read_burst_guard(context):
+    client, services = context
+    auth = await login(client, "admin@example.com", "AdminPassword123!")
+    headers = {"Authorization": f"Bearer {auth['access_token']}"}
+
+    statuses = [
+        (await client.get("/api/v1/spots/points", headers=headers)).status_code
+        for _ in range(services.map_reads.limit + 1)
+    ]
+    assert statuses[:-1] == [200] * services.map_reads.limit
+    assert statuses[-1] == 429
 
 
 async def test_a_budget_admits_exactly_its_limit_then_refuses(context):

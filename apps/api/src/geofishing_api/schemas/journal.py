@@ -28,6 +28,11 @@ def _deduplicate(values: list[str]) -> list[str]:
 
 class TripFields(APIModel):
     spot_name: str = Field(min_length=1, max_length=200)
+    # Both values are supplied when the member explicitly reuses a canonical spot. Their
+    # absence means "create a distinct spot" for a create, or lets the update path apply
+    # the legacy unchanged-snapshot compatibility rule.
+    spot_id: UUID | None = None
+    spot_version: int | None = Field(default=None, ge=1)
     fishing_mode: Literal["shore", "boat"]
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
@@ -145,6 +150,8 @@ class TripFields(APIModel):
     def validate_trip_times(self) -> "TripFields":
         if self.finished_at is not None and self.finished_at < self.started_at:
             raise ValueError("finished_at must be on or after started_at")
+        if (self.spot_id is None) != (self.spot_version is None):
+            raise ValueError("spot_id and spot_version must be supplied together")
         return self
 
 
@@ -177,6 +184,36 @@ class MemberListResponse(APIModel):
     items: list[AuthorResponse]
 
 
+class SpotResponse(APIModel):
+    id: UUID
+    name: str
+    latitude: float
+    longitude: float
+    version: int
+
+
+class SpotSummaryResponse(SpotResponse):
+    trip_count: int
+    latest_trip_at: datetime
+
+
+class NearbySpotResponse(SpotSummaryResponse):
+    distance_m: int
+
+
+class NearbySpotListResponse(APIModel):
+    items: list[NearbySpotResponse]
+
+
+class SpotPointResponse(SpotSummaryResponse):
+    pass
+
+
+class SpotPointListResponse(APIModel):
+    items: list[SpotPointResponse]
+    truncated: bool = False
+
+
 class TripResponse(TripFields):
     # Trips written by the retired live-session flow can still carry no end time. Reads stay
     # permissive so historic rows remain readable; writing one back fills the gap.
@@ -196,6 +233,9 @@ class TripResponse(TripFields):
     reaction_count: int
     comment_count: int
     viewer_reaction: Reaction | None
+    # Current canonical metadata. The top-level name and coordinates above remain the
+    # immutable trip snapshot and are intentionally not rewritten by administrator edits.
+    spot: SpotResponse | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property

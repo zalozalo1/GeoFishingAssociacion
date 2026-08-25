@@ -1,6 +1,7 @@
 import json
+import math
 from typing import Any, NamedTuple
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from geofishing_api.db.base import Database
 from geofishing_api.enums import UserStatus
@@ -13,6 +14,8 @@ MAX_MEMBER_PAGE = 25
 # the club's whole archive. A response that reaches it reports itself truncated, which is
 # what lets the client ask for a closer look instead of silently drawing a partial map.
 MAX_TRIP_POINTS = 200
+MAX_SPOT_POINTS = 200
+SPOT_UPDATE_NAMESPACE = UUID("791f8d4f-d607-4a1c-9813-f25a4f862f49")
 # The two profile-image slots. Each names a fixed group of `users` columns, so the writers
 # below build column names from this value: it must never come from request data unchecked.
 PROFILE_MEDIA_KINDS = ("avatar", "cover")
@@ -98,7 +101,10 @@ VISIBLE_TRIP = "t.deleted_at IS NULL AND u.status='active'"
 # for the single-trip reads built on it.
 TRIP_SELECT = """
 SELECT
-    t.id,t.user_id,""" + AUTHOR_COLUMNS + """,t.spot_name,t.fishing_mode,t.latitude,t.longitude,
+    t.id,t.user_id,""" + AUTHOR_COLUMNS + """,t.spot_id,t.spot_name,t.fishing_mode,t.latitude,t.longitude,
+    s.id AS canonical_spot_id,s.name AS canonical_spot_name,
+    s.latitude AS canonical_spot_latitude,s.longitude AS canonical_spot_longitude,
+    s.version AS canonical_spot_version,
     t.participants_json,t.participant_members_json,t.target_species_json,t.equipment,
     t.baits_json,t.initial_bait,
     t.water_temperature,t.air_temperature_c,t.wind_speed_kph,t.air_pressure_hpa,
@@ -133,6 +139,7 @@ SELECT
     (SELECT r.reaction FROM trip_reactions r
         WHERE r.trip_id=t.id AND r.user_id=?) AS viewer_reaction
 FROM trips t CROSS JOIN users u ON u.id=t.user_id
+LEFT JOIN fishing_spots s ON s.id=t.spot_id
 """
 
 
@@ -163,11 +170,23 @@ def journal_trip(row: dict) -> dict:
     """Translate the canonical SQL representation into the public REST representation."""
     members = trip_participant_members(row)
     cover = trip_cover(row)
+    canonical_spot = None
+    if row.get("canonical_spot_id"):
+        canonical_spot = {
+            "id": row["canonical_spot_id"],
+            "name": row["canonical_spot_name"],
+            "latitude": row["canonical_spot_latitude"],
+            "longitude": row["canonical_spot_longitude"],
+            "version": int(row["canonical_spot_version"]),
+        }
     return {
         "id": row["id"],
         "user_id": row["user_id"],
         "author": author_of(row, row["user_id"]),
         "spot_name": row["spot_name"],
+        "spot_id": canonical_spot["id"] if canonical_spot else None,
+        "spot_version": canonical_spot["version"] if canonical_spot else None,
+        "spot": canonical_spot,
         "fishing_mode": row["fishing_mode"],
         "latitude": row["latitude"],
         "longitude": row["longitude"],
@@ -211,6 +230,36 @@ def journal_photo(row: dict) -> dict:
         "version": int(row["version"]),
         "updated_at": row["updated_at"],
     }
+
+
+def spot_summary(row: dict) -> dict:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "latitude": row["latitude"],
+        "longitude": row["longitude"],
+        "version": int(row["version"]),
+        "trip_count": int(row.get("trip_count", 0) or 0),
+        "latest_trip_at": row.get("latest_trip_at"),
+    }
+
+
+def _haversine_metres(
+    latitude: float, longitude: float, target_latitude: float, target_longitude: float
+) -> float:
+    """Great-circle distance with longitude wrap, used after the indexed box lookup."""
+    radius = 6_371_008.8
+    first_latitude = math.radians(latitude)
+    second_latitude = math.radians(target_latitude)
+    latitude_delta = second_latitude - first_latitude
+    longitude_delta = math.radians(((target_longitude - longitude + 180) % 360) - 180)
+    value = (
+        math.sin(latitude_delta / 2) ** 2
+        + math.cos(first_latitude)
+        * math.cos(second_latitude)
+        * math.sin(longitude_delta / 2) ** 2
+    )
+    return radius * 2 * math.atan2(math.sqrt(value), math.sqrt(max(0.0, 1 - value)))
 
 
 class UserRepository:
@@ -503,15 +552,23 @@ class RateLimitRepository:
         one, so the table holds at most one row per caller per budget.
         """
         window_start = int(utc_now().timestamp()) // window_seconds * window_seconds
-        row = await self.db.fetch_one(
-            "INSERT INTO rate_limits(bucket,window_start,hits) VALUES(?,?,1) "
-            "ON CONFLICT(bucket) DO UPDATE SET "
-            "hits=CASE WHEN rate_limits.window_start=excluded.window_start "
-            "THEN rate_limits.hits+1 ELSE 1 END,"
-            "window_start=excluded.window_start "
-            "RETURNING hits",
-            (bucket, window_start),
-        )
+        # This is a write that returns a row, so route it through the transactional writer
+        # path rather than a SQLite read-pool connection marked query_only.
+        result = (
+            await self.db.batch(
+                [
+                    (
+                        "INSERT INTO rate_limits(bucket,window_start,hits) VALUES(?,?,1) "
+                        "ON CONFLICT(bucket) DO UPDATE SET "
+                        "hits=CASE WHEN rate_limits.window_start=excluded.window_start "
+                        "THEN rate_limits.hits+1 ELSE 1 END,"
+                        "window_start=excluded.window_start RETURNING hits",
+                        (bucket, window_start),
+                    )
+                ]
+            )
+        )[0]
+        row = result.rows[0] if result.rows else None
         return int(row["hits"]) if row else 1
 
     async def purge_stale(self, cutoff: int, limit: int) -> int:
@@ -587,6 +644,290 @@ class StorageCleanupRepository:
         )
 
 
+class SpotRepository:
+    """Canonical fishing spots and their bounded public/admin projections."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    @staticmethod
+    def _visible_aggregate_select() -> str:
+        return (
+            "SELECT s.id,s.name,s.latitude,s.longitude,s.version,"
+            "COUNT(t.id) AS trip_count,MAX(t.started_at) AS latest_trip_at "
+            "FROM fishing_spots s "
+            "JOIN trips t ON t.spot_id=s.id AND t.deleted_at IS NULL "
+            "JOIN users u ON u.id=t.user_id AND u.status='active' "
+        )
+
+    async def get_public(self, spot_id: str) -> dict | None:
+        spot, _ = await self.resolve_public(spot_id)
+        return spot
+
+    async def resolve_public(self, spot_id: str) -> tuple[dict | None, str | None]:
+        """Resolve a merged source to its visible canonical target.
+
+        Old spot links are durable public identifiers. A recursive CTE handles data written
+        before merge-chain flattening was introduced; the depth ceiling turns corrupt cycles
+        into a private 404 rather than an unbounded query.
+        """
+        row = await self.db.fetch_one(
+            "WITH RECURSIVE chain(id,merged_into_id,depth) AS ("
+            "SELECT id,merged_into_id,0 FROM fishing_spots WHERE id=? UNION ALL "
+            "SELECT next.id,next.merged_into_id,chain.depth+1 FROM fishing_spots next "
+            "JOIN chain ON next.id=chain.merged_into_id "
+            "WHERE chain.merged_into_id IS NOT NULL AND chain.depth<31),"
+            "target AS MATERIALIZED (SELECT id,depth FROM chain "
+            "WHERE merged_into_id IS NULL ORDER BY depth DESC LIMIT 1) "
+            "SELECT s.id,s.name,s.latitude,s.longitude,s.version,target.depth,"
+            "COUNT(t.id) AS trip_count,MAX(t.started_at) AS latest_trip_at "
+            "FROM target JOIN fishing_spots s ON s.id=target.id "
+            "JOIN trips t ON t.spot_id=s.id AND t.deleted_at IS NULL "
+            "JOIN users u ON u.id=t.user_id AND u.status='active' GROUP BY s.id,target.depth",
+            (spot_id,),
+        )
+        if row is None:
+            return None, None
+        spot = spot_summary(row)
+        return spot, (spot["id"] if int(row["depth"]) > 0 else None)
+
+    async def nearby(
+        self, latitude: float, longitude: float, radius_m: int, limit: int
+    ) -> list[dict]:
+        # The B-tree handles the rectangular candidate set; the exact great-circle filter
+        # runs only over that bounded result. Longitude widens toward the poles and splits
+        # at the antimeridian rather than treating a wrapped box as empty.
+        latitude_delta = radius_m / 111_320
+        cosine = max(0.000_001, abs(math.cos(math.radians(latitude))))
+        longitude_delta = min(180.0, radius_m / (111_320 * cosine))
+        south = max(-90.0, latitude - latitude_delta)
+        north = min(90.0, latitude + latitude_delta)
+        raw_west = longitude - longitude_delta
+        raw_east = longitude + longitude_delta
+        params: list[Any] = [south, north]
+        if longitude_delta >= 180:
+            longitude_clause = ""
+        elif raw_west < -180:
+            longitude_clause = " AND (s.longitude>=? OR s.longitude<=?)"
+            params.extend((raw_west + 360, raw_east))
+        elif raw_east > 180:
+            longitude_clause = " AND (s.longitude>=? OR s.longitude<=?)"
+            params.extend((raw_west, raw_east - 360))
+        else:
+            longitude_clause = " AND s.longitude BETWEEN ? AND ?"
+            params.extend((raw_west, raw_east))
+        # D1 and the local SQLite build both expose SQLite's math functions. Computing the
+        # great-circle distance in the bounded CTE means the final LIMIT applies to the
+        # actual nearest spots, not to an arbitrary first page of coordinate-ordered rows.
+        # The coordinate rectangle still uses the active-spot B-tree before any trig work.
+        distance_sql = (
+            "2*6371008.8*asin(min(1,sqrt("
+            "pow(sin(radians(s.latitude-?)/2),2)+"
+            "cos(radians(?))*cos(radians(s.latitude))*"
+            "pow(sin(radians(s.longitude-?)/2),2))))"
+        )
+        distance_params: list[Any] = [latitude, latitude, longitude]
+        rows = await self.db.fetch_all(
+            "WITH bounded AS MATERIALIZED ("
+            "SELECT s.id,s.name,s.latitude,s.longitude,s.version,"
+            + distance_sql
+            + " AS distance_m FROM fishing_spots s "
+            "WHERE s.merged_into_id IS NULL AND s.latitude BETWEEN ? AND ?"
+            + longitude_clause
+            + " AND EXISTS (SELECT 1 FROM trips visible JOIN users visible_user "
+            "ON visible_user.id=visible.user_id AND visible_user.status='active' "
+            "WHERE visible.spot_id=s.id AND visible.deleted_at IS NULL)),"
+            "candidates AS MATERIALIZED (SELECT * FROM bounded WHERE distance_m<=? "
+            "ORDER BY distance_m,name COLLATE NOCASE,id LIMIT ?) "
+            "SELECT candidate.id,candidate.name,candidate.latitude,candidate.longitude,"
+            "candidate.version,candidate.distance_m,COUNT(t.id) AS trip_count,"
+            "MAX(t.started_at) AS latest_trip_at FROM candidates candidate "
+            "JOIN trips t ON t.spot_id=candidate.id AND t.deleted_at IS NULL "
+            "JOIN users u ON u.id=t.user_id AND u.status='active' "
+            "GROUP BY candidate.id ORDER BY candidate.distance_m,"
+            "candidate.name COLLATE NOCASE,candidate.id",
+            tuple(distance_params + params + [radius_m, limit]),
+        )
+        return [
+            {**spot_summary(row), "distance_m": round(float(row["distance_m"]))}
+            for row in rows
+        ]
+
+    async def points(self, bounds: MapBounds | None, limit: int) -> tuple[list[dict], bool]:
+        params: list[Any] = []
+        bounds_clause = ""
+        if bounds is not None:
+            longitude_test = (
+                "(s.longitude>=? OR s.longitude<=?)"
+                if bounds.crosses_antimeridian
+                else "s.longitude BETWEEN ? AND ?"
+            )
+            bounds_clause = f" AND s.latitude BETWEEN ? AND ? AND {longitude_test}"
+            params.extend((bounds.south, bounds.north, bounds.west, bounds.east))
+        # Sample from both coordinate ends. The old single ascending walk always removed the
+        # north/east side of a dense viewport. Each half is index-ordered and capped, and all
+        # grouping/sorting remains downstream of at most limit+2 rows.
+        half_limit = limit // 2 + 1
+        branch_params = tuple((*params, half_limit))
+        rows = await self.db.fetch_all(
+            "WITH sampled AS MATERIALIZED ("
+            "SELECT * FROM (SELECT s.id,s.name,s.latitude,s.longitude,s.version "
+            "FROM fishing_spots s WHERE s.merged_into_id IS NULL"
+            + bounds_clause
+            + " AND EXISTS (SELECT 1 FROM trips visible JOIN users visible_user "
+            "ON visible_user.id=visible.user_id AND visible_user.status='active' "
+            "WHERE visible.spot_id=s.id AND visible.deleted_at IS NULL) "
+            "ORDER BY s.latitude,s.longitude,s.id LIMIT ?) UNION ALL "
+            "SELECT * FROM (SELECT s.id,s.name,s.latitude,s.longitude,s.version "
+            "FROM fishing_spots s WHERE s.merged_into_id IS NULL"
+            + bounds_clause
+            + " AND EXISTS (SELECT 1 FROM trips visible JOIN users visible_user "
+            "ON visible_user.id=visible.user_id AND visible_user.status='active' "
+            "WHERE visible.spot_id=s.id AND visible.deleted_at IS NULL) "
+            "ORDER BY s.latitude DESC,s.longitude DESC,s.id DESC LIMIT ?)),"
+            "candidates AS MATERIALIZED (SELECT id,name,latitude,longitude,version "
+            "FROM sampled GROUP BY id) "
+            "SELECT candidate.id,candidate.name,candidate.latitude,candidate.longitude,"
+            "candidate.version,COUNT(t.id) AS trip_count,MAX(t.started_at) AS latest_trip_at "
+            "FROM candidates candidate "
+            "JOIN trips t ON t.spot_id=candidate.id AND t.deleted_at IS NULL "
+            "JOIN users u ON u.id=t.user_id AND u.status='active' "
+            "GROUP BY candidate.id ORDER BY latest_trip_at DESC,candidate.id DESC",
+            (*branch_params, *branch_params),
+        )
+        return [spot_summary(row) for row in rows[:limit]], len(rows) > limit
+
+    async def list_admin(
+        self, search: str | None, include_merged: bool, limit: int, offset: int
+    ) -> tuple[list[dict], int]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if not include_merged:
+            clauses.append("s.merged_into_id IS NULL")
+        if search and search.strip():
+            clauses.append("s.name LIKE ? ESCAPE '\\'")
+            params.append(f"%{_escape_like(search.strip())}%")
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        total = await self.db.fetch_one(
+            "SELECT COUNT(*) AS value FROM fishing_spots s" + where, tuple(params)
+        )
+        rows = await self.db.fetch_all(
+            "SELECT s.*,COUNT(t.id) AS trip_count FROM fishing_spots s "
+            "LEFT JOIN trips t ON t.spot_id=s.id AND t.deleted_at IS NULL"
+            + where
+            + " GROUP BY s.id ORDER BY s.updated_at DESC,s.id DESC LIMIT ? OFFSET ?",
+            (*params, limit, offset),
+        )
+        return [self._admin_spot(row) for row in rows], int(total["value"])
+
+    @staticmethod
+    def _admin_spot(row: dict) -> dict:
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "latitude": row["latitude"],
+            "longitude": row["longitude"],
+            "version": int(row["version"]),
+            "created_by_user_id": row["created_by_user_id"],
+            "merged_into_id": row["merged_into_id"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            "trip_count": int(row.get("trip_count", 0) or 0),
+        }
+
+    async def get_admin(self, spot_id: str) -> dict | None:
+        row = await self.db.fetch_one(
+            "SELECT s.*,(SELECT COUNT(*) FROM trips t WHERE t.spot_id=s.id "
+            "AND t.deleted_at IS NULL) AS trip_count FROM fishing_spots s WHERE s.id=?",
+            (spot_id,),
+        )
+        return self._admin_spot(row) if row else None
+
+    async def update_admin(
+        self,
+        spot_id: str,
+        name: str,
+        latitude: float,
+        longitude: float,
+        version: int,
+        updated_at: str,
+    ) -> tuple[str, dict | None]:
+        result = await self.db.execute(
+            "UPDATE fishing_spots SET name=?,latitude=?,longitude=?,version=version+1,"
+            "updated_at=? WHERE id=? AND version=? AND merged_into_id IS NULL",
+            (name.strip(), latitude, longitude, updated_at, spot_id, version),
+        )
+        current = await self.get_admin(spot_id)
+        if current is None:
+            return "not_found", None
+        return ("updated" if result.rows_affected == 1 else "conflict"), current
+
+    async def merge_admin(
+        self,
+        source_id: str,
+        target_id: str,
+        source_version: int,
+        target_version: int,
+        updated_at: str,
+    ) -> tuple[str, dict | None, int]:
+        results = await self.db.batch(
+            [
+                (
+                    "UPDATE trips SET spot_id=? WHERE spot_id=? AND EXISTS ("
+                    "SELECT 1 FROM fishing_spots source,fishing_spots target "
+                    "WHERE source.id=? AND source.version=? AND source.merged_into_id IS NULL "
+                    "AND target.id=? AND target.version=? AND target.merged_into_id IS NULL)",
+                    (
+                        target_id,
+                        source_id,
+                        source_id,
+                        source_version,
+                        target_id,
+                        target_version,
+                    ),
+                ),
+                (
+                    "UPDATE fishing_spots SET merged_into_id=?,version=version+1,updated_at=? "
+                    "WHERE merged_into_id=? AND id<>? AND EXISTS ("
+                    "SELECT 1 FROM fishing_spots source,fishing_spots target "
+                    "WHERE source.id=? AND source.version=? AND source.merged_into_id IS NULL "
+                    "AND target.id=? AND target.version=? AND target.merged_into_id IS NULL)",
+                    (
+                        target_id,
+                        updated_at,
+                        source_id,
+                        target_id,
+                        source_id,
+                        source_version,
+                        target_id,
+                        target_version,
+                    ),
+                ),
+                (
+                    "UPDATE fishing_spots SET merged_into_id=?,version=version+1,updated_at=? "
+                    "WHERE id=? AND version=? AND merged_into_id IS NULL AND EXISTS ("
+                    "SELECT 1 FROM fishing_spots target WHERE target.id=? "
+                    "AND target.version=? AND target.merged_into_id IS NULL)",
+                    (target_id, updated_at, source_id, source_version, target_id, target_version),
+                ),
+                (
+                    "UPDATE fishing_spots SET version=version+1,updated_at=? WHERE id=? "
+                    "AND version=? AND merged_into_id IS NULL AND EXISTS ("
+                    "SELECT 1 FROM fishing_spots source WHERE source.id=? "
+                    "AND source.merged_into_id=?)",
+                    (updated_at, target_id, target_version, source_id, target_id),
+                ),
+            ]
+        )
+        source = await self.get_admin(source_id)
+        target = await self.get_admin(target_id)
+        if source is None or target is None:
+            return "not_found", target, 0
+        if results[2].rows_affected != 1 or results[3].rows_affected != 1:
+            return "conflict", target, 0
+        return "merged", target, results[0].rows_affected
+
+
 class JournalRepository:
     """Bounded, ownership-scoped persistence for the backend-first journal API."""
 
@@ -652,14 +993,16 @@ class JournalRepository:
     # meant; retiring them needs its own migration.
     @staticmethod
     def _write_values(
-        body: TripCreateRequest | TripUpdateRequest, members: list[dict]
+        body: TripCreateRequest | TripUpdateRequest,
+        members: list[dict],
+        spot: dict | None = None,
     ) -> tuple:
         joined_baits = ", ".join(body.baits)
         return (
-            body.spot_name,
+            spot["name"] if spot else body.spot_name,
             body.fishing_mode,
-            body.latitude,
-            body.longitude,
+            spot["latitude"] if spot else body.latitude,
+            spot["longitude"] if spot else body.longitude,
             json.dumps(body.participants, separators=(",", ":")),
             json.dumps(members, separators=(",", ":")),
             json.dumps(body.target_species, separators=(",", ":")),
@@ -680,6 +1023,17 @@ class JournalRepository:
             body.notes,
             isoformat(body.started_at),
             isoformat(body.finished_at) if body.finished_at else None,
+        )
+
+    async def _requested_spot(
+        self, spot_id: UUID | None, spot_version: int | None
+    ) -> dict | None:
+        if spot_id is None or spot_version is None:
+            return None
+        return await self.db.fetch_one(
+            "SELECT id,name,latitude,longitude,version FROM fishing_spots "
+            "WHERE id=? AND version=? AND merged_into_id IS NULL",
+            (str(spot_id), spot_version),
         )
 
     @staticmethod
@@ -741,13 +1095,18 @@ class JournalRepository:
         author_id: str | None,
         limit: int,
         cursor: tuple[str, str] | None,
+        spot_id: str | None = None,
     ) -> list[dict]:
-        """Page the shared feed, or one member's trips when `author_id` is given."""
+        """Page the shared feed, one member's trips, or one canonical spot's history."""
         params: list[Any] = [viewer_id]
         author_clause = ""
         if author_id is not None:
             author_clause = " AND t.user_id=?"
             params.append(author_id)
+        spot_clause = ""
+        if spot_id is not None:
+            spot_clause = " AND t.spot_id=?"
+            params.append(spot_id)
         cursor_clause = ""
         if cursor:
             cursor_clause = " AND (t.started_at<? OR (t.started_at=? AND t.id<?))"
@@ -757,6 +1116,7 @@ class JournalRepository:
             TRIP_SELECT
             + f" WHERE {VISIBLE_TRIP}"
             + author_clause
+            + spot_clause
             + cursor_clause
             + " ORDER BY t.started_at DESC,t.id DESC LIMIT ?",
             tuple(params),
@@ -878,27 +1238,89 @@ class JournalRepository:
 
     async def create_trip(self, body: TripCreateRequest, user_id: str) -> tuple[str, dict | None]:
         now = isoformat(utc_now())
-        values = self._write_values(body, await self.resolve_members(body.participant_ids))
-        result = await self.db.execute(
-            "INSERT OR IGNORE INTO trips("
-            "id,user_id,spot_name,fishing_mode,latitude,longitude,participants_json,"
-            "participant_members_json,target_species_json,equipment,baits_json,initial_bait,"
-            "current_bait,water_temperature,"
-            "air_temperature_c,wind_speed_kph,air_pressure_hpa,weather_summary,"
-            "weather_description,weather_source,weather_observed_at,catch_rating,catch_review,"
-            "notes,started_at,finished_at,version,deleted_at,updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (str(body.id), user_id, *values, 1, None, now),
+        trip_id = str(body.id)
+        members = await self.resolve_members(body.participant_ids)
+        selected = await self._requested_spot(body.spot_id, body.spot_version)
+        if body.spot_id is not None and selected is None:
+            return "spot_conflict", None
+
+        new_spot = body.spot_id is None
+        spot_id = trip_id if new_spot else str(body.spot_id)
+        spot = selected or {
+            "id": spot_id,
+            "name": body.spot_name,
+            "latitude": body.latitude,
+            "longitude": body.longitude,
+            "version": 1,
+        }
+        values = self._write_values(body, members, selected)
+        statements: list[tuple[str, tuple]] = []
+        if new_spot:
+            statements.append(
+                (
+                    "INSERT OR IGNORE INTO fishing_spots(id,name,latitude,longitude,version,"
+                    "created_by_user_id,merged_into_id,created_at,updated_at) "
+                    "VALUES(?,?,?,?,1,?,NULL,?,?)",
+                    (
+                        spot_id,
+                        body.spot_name,
+                        body.latitude,
+                        body.longitude,
+                        user_id,
+                        now,
+                        now,
+                    ),
+                )
+            )
+        trip_values = (trip_id, user_id, spot_id, *values, 1, None, now)
+        guard = "id=? AND version=? AND merged_into_id IS NULL"
+        guard_params: tuple[Any, ...] = (spot_id, int(spot["version"]))
+        if new_spot:
+            guard += " AND name=? AND latitude=? AND longitude=?"
+            guard_params += (body.spot_name, body.latitude, body.longitude)
+        placeholders = ",".join("?" for _ in trip_values)
+        statements.append(
+            (
+                "INSERT OR IGNORE INTO trips("
+                "id,user_id,spot_id,spot_name,fishing_mode,latitude,longitude,participants_json,"
+                "participant_members_json,target_species_json,equipment,baits_json,initial_bait,"
+                "current_bait,water_temperature,air_temperature_c,wind_speed_kph,air_pressure_hpa,"
+                "weather_summary,weather_description,weather_source,weather_observed_at,"
+                "catch_rating,catch_review,notes,started_at,finished_at,version,deleted_at,updated_at) "
+                f"SELECT {placeholders} WHERE EXISTS (SELECT 1 FROM fishing_spots WHERE {guard})",
+                (*trip_values, *guard_params),
+            )
         )
-        owner = await self.db.fetch_one("SELECT user_id,deleted_at FROM trips WHERE id=?", (str(body.id),))
+        trip_result_index = len(statements) - 1
+        if new_spot:
+            statements.append(
+                (
+                    "DELETE FROM fishing_spots WHERE id=? AND created_by_user_id=? "
+                    "AND NOT EXISTS (SELECT 1 FROM trips WHERE spot_id=fishing_spots.id)",
+                    (spot_id, user_id),
+                )
+            )
+        statements.extend(
+            [
+                ("SELECT user_id,deleted_at FROM trips WHERE id=?", (trip_id,)),
+                (
+                    TRIP_SELECT + " WHERE t.id=? AND t.user_id=? AND t.deleted_at IS NULL",
+                    (user_id, trip_id, user_id),
+                ),
+            ]
+        )
+        results = await self.db.batch(statements)
+        result = results[trip_result_index]
+        owner_rows = results[-2].rows
+        owner = owner_rows[0] if owner_rows else None
         if not owner or owner["user_id"] != user_id or owner["deleted_at"] is not None:
-            return "conflict", None
-        trip = await self.get_trip(str(body.id), user_id)
+            return ("spot_conflict" if body.spot_id is not None or new_spot else "conflict"), None
+        trip = journal_trip(results[-1].rows[0]) if results[-1].rows else None
         if result.rows_affected == 0 and trip is not None:
             # A client-generated ID makes an identical retry safe after a lost response. Silently
             # accepting different data would be data loss: the client would believe its edits were
             # saved even though the original representation remained canonical.
-            if self._stored_write_values(trip) != values:
+            if self._stored_write_values(trip) != values or trip["spot_id"] != spot_id:
                 return "mismatch", trip
         return ("created" if result.rows_affected == 1 else "existing"), trip
 
@@ -906,20 +1328,77 @@ class JournalRepository:
         self, trip_id: str, body: TripUpdateRequest, user_id: str
     ) -> tuple[str, dict | None]:
         now = isoformat(utc_now())
+        stored = await self.get_trip(trip_id, user_id)
+        if stored is None:
+            return ("forbidden", None) if await self.trip_author(trip_id) else ("not_found", None)
         members = await self.resolve_members(body.participant_ids)
-        results = await self.db.batch(
-            [
+        selected = await self._requested_spot(body.spot_id, body.spot_version)
+        if body.spot_id is not None and selected is None:
+            return "spot_conflict", stored
+
+        snapshot_unchanged = (
+            body.spot_name == stored["spot_name"]
+            and body.latitude == stored["latitude"]
+            and body.longitude == stored["longitude"]
+        )
+        new_spot = body.spot_id is None and (not snapshot_unchanged or stored["spot_id"] is None)
+        if body.spot_id is not None:
+            spot_id = str(body.spot_id)
+        elif new_spot:
+            spot_id = str(uuid5(SPOT_UPDATE_NAMESPACE, f"{trip_id}:{body.version}"))
+        else:
+            spot_id = str(stored["spot_id"])
+        values = self._write_values(body, members, selected)
+
+        statements: list[tuple[str, tuple]] = []
+        if new_spot:
+            statements.append(
                 (
-                    "UPDATE trips SET spot_name=?,fishing_mode=?,latitude=?,longitude=?,"
+                    "INSERT OR IGNORE INTO fishing_spots(id,name,latitude,longitude,version,"
+                    "created_by_user_id,merged_into_id,created_at,updated_at) "
+                    "VALUES(?,?,?,?,1,?,NULL,?,?)",
+                    (spot_id, body.spot_name, body.latitude, body.longitude, user_id, now, now),
+                )
+            )
+
+        spot_guard = "id=? AND merged_into_id IS NULL"
+        spot_guard_params: tuple[Any, ...] = (spot_id,)
+        if selected is not None:
+            spot_guard += " AND version=?"
+            spot_guard_params += (int(selected["version"]),)
+        elif new_spot:
+            spot_guard += " AND version=1 AND name=? AND latitude=? AND longitude=?"
+            spot_guard_params += (body.spot_name, body.latitude, body.longitude)
+        results = await self.db.batch(
+            statements
+            + [
+                (
+                    "UPDATE trips SET spot_id=?,spot_name=?,fishing_mode=?,latitude=?,longitude=?,"
                     "participants_json=?,participant_members_json=?,target_species_json=?,"
                     "equipment=?,baits_json=?,initial_bait=?,"
                     "current_bait=?,water_temperature=?,air_temperature_c=?,wind_speed_kph=?,"
                     "air_pressure_hpa=?,weather_summary=?,weather_description=?,weather_source=?,"
                     "weather_observed_at=?,catch_rating=?,catch_review=?,notes=?,started_at=?,"
                     "finished_at=?,version=version+1,updated_at=? "
-                    "WHERE id=? AND user_id=? AND deleted_at IS NULL AND version=?",
-                    (*self._write_values(body, members), now, trip_id, user_id, body.version),
+                    "WHERE id=? AND user_id=? AND deleted_at IS NULL AND version=? "
+                    f"AND EXISTS (SELECT 1 FROM fishing_spots WHERE {spot_guard})",
+                    (
+                        spot_id,
+                        *values,
+                        now,
+                        trip_id,
+                        user_id,
+                        body.version,
+                        *spot_guard_params,
+                    ),
                 ),
+                *((
+                    (
+                        "DELETE FROM fishing_spots WHERE id=? AND created_by_user_id=? "
+                        "AND NOT EXISTS (SELECT 1 FROM trips WHERE spot_id=fishing_spots.id)",
+                        (spot_id, user_id),
+                    ),
+                ) if new_spot else ()),
                 (
                     TRIP_SELECT + " WHERE t.id=? AND t.user_id=? AND t.deleted_at IS NULL",
                     (user_id, trip_id, user_id),
@@ -931,15 +1410,20 @@ class JournalRepository:
                 ),
             ]
         )
-        current = journal_trip(results[1].rows[0]) if results[1].rows else None
-        if results[0].rows_affected == 1:
+        update_index = 1 if new_spot else 0
+        current_index = update_index + (2 if new_spot else 1)
+        visibility_index = current_index + 1
+        current = journal_trip(results[current_index].rows[0]) if results[current_index].rows else None
+        if results[update_index].rows_affected == 1:
             return "updated", current
         if current:
+            if body.spot_id is not None and current["version"] == body.version:
+                return "spot_conflict", current
             return "conflict", current
         # The trip is readable by every member now, so "you do not own this" and "this does
         # not exist" are different answers. Collapsing both into 404 would tell a member
         # that a trip they can see on the feed is missing.
-        return ("forbidden", None) if results[2].rows else ("not_found", None)
+        return ("forbidden", None) if results[visibility_index].rows else ("not_found", None)
 
     async def delete_trip(
         self,

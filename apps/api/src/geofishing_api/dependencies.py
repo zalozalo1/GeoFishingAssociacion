@@ -9,12 +9,14 @@ from geofishing_api.config import Settings, get_settings
 from geofishing_api.db.base import Database
 from geofishing_api.emails import EmailSender, build_email_sender
 from geofishing_api.enums import UserRole, UserStatus
+from geofishing_api.rate_limit import LocalBurstLimiter
 from geofishing_api.repositories import (
     JournalRepository,
     PendingRegistrationRepository,
     RateLimitRepository,
     RefreshTokenRepository,
     SocialRepository,
+    SpotRepository,
     StorageCleanupRepository,
     UserRepository,
 )
@@ -35,9 +37,11 @@ class Services:
     refresh_tokens: RefreshTokenRepository
     registrations: PendingRegistrationRepository
     journal: JournalRepository
+    spots: SpotRepository
     social: SocialRepository
     cleanup: StorageCleanupRepository
     rate_limits: RateLimitRepository
+    map_reads: LocalBurstLimiter
 
 
 def build_services(
@@ -56,9 +60,13 @@ def build_services(
         refresh_tokens=RefreshTokenRepository(db),
         registrations=PendingRegistrationRepository(db),
         journal=JournalRepository(db),
+        spots=SpotRepository(db),
         social=SocialRepository(db),
         cleanup=StorageCleanupRepository(db),
         rate_limits=RateLimitRepository(db),
+        # One settled map gesture should make one request. This generous ceiling is a
+        # circuit breaker for buggy clients, not something normal navigation approaches.
+        map_reads=LocalBurstLimiter(30, 15),
     )
 
 

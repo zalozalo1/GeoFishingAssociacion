@@ -4,6 +4,8 @@ import type {
   FinishedTripInput,
   PhotoRecord,
   ReactionCount,
+  NearbySpot,
+  SpotPoint,
   TripDetails,
   TripFeedItem,
   TripPoint,
@@ -20,11 +22,13 @@ import {
   mapAuthorDto,
   mapTripFeedDto,
   mapTripPageDto,
+  mapSpotDto,
   serializeTripInput,
   shouldRecoverAmbiguousTripCreate,
   type AuthorDto,
   type TripDto,
   type TripPageDto,
+  type SpotDto,
 } from './trip-contract';
 
 interface PhotoDto {
@@ -75,6 +79,29 @@ export interface TripPointPage {
   bounds: MapViewport | null;
 }
 
+export interface SpotPointPage {
+  items: SpotPoint[];
+  truncated: boolean;
+  bounds: MapViewport | null;
+}
+
+interface SpotSummaryDto extends SpotDto {
+  trip_count: number;
+  latest_trip_at: string;
+}
+
+interface NearbySpotDto extends SpotSummaryDto {
+  distance_m: number;
+}
+
+function mapSpotSummary(dto: SpotSummaryDto): SpotPoint {
+  return {
+    ...mapSpotDto(dto),
+    tripCount: dto.trip_count,
+    latestTripAt: dto.latest_trip_at,
+  };
+}
+
 /** How many spots one viewport request may return; mirrors the server's own cap. */
 export const TRIP_POINT_PAGE_SIZE = 200;
 
@@ -107,6 +134,44 @@ export async function getTripPage(
   signal?: AbortSignal,
 ): Promise<TripPage> {
   return mapTripPageDto(await apiFetch<TripPageDto>(buildTripPagePath(cursor, limit, scope), { signal }));
+}
+
+export async function getSpotTripPage(
+  spotId: string,
+  cursor: string | null,
+  limit = 20,
+  signal?: AbortSignal,
+): Promise<TripPage> {
+  return mapTripPageDto(await apiFetch<TripPageDto>(
+    buildTripPagePath(cursor, limit, 'community', spotId), { signal },
+  ));
+}
+
+export async function getSpot(id: string, signal?: AbortSignal): Promise<SpotPoint> {
+  return mapSpotSummary(await apiFetch<SpotSummaryDto>(
+    `/api/v1/spots/${encodeURIComponent(id)}`, { signal },
+  ));
+}
+
+export async function getNearbySpots(
+  latitude: number,
+  longitude: number,
+  signal?: AbortSignal,
+): Promise<NearbySpot[]> {
+  const params = new URLSearchParams({
+    latitude: String(latitude), longitude: String(longitude), radius_m: '250', limit: '8',
+  });
+  const dto = await apiFetch<{ items: NearbySpotDto[] }>(`/api/v1/spots/nearby?${params}`, { signal });
+  return dto.items.map((item) => ({ ...mapSpotSummary(item), distanceM: item.distance_m }));
+}
+
+export async function getSpotPoints(
+  bounds: MapViewport | null,
+  signal?: AbortSignal,
+): Promise<SpotPointPage> {
+  const path = buildTripPointsPath(bounds, TRIP_POINT_PAGE_SIZE).replace('/trips/points', '/spots/points');
+  const dto = await apiFetch<{ items: SpotSummaryDto[]; truncated?: boolean }>(path, { signal });
+  return { items: dto.items.map(mapSpotSummary), truncated: dto.truncated ?? false, bounds };
 }
 
 export async function getTripPoints(

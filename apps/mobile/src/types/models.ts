@@ -48,11 +48,34 @@ export interface Author {
   avatar: ProfileImage | null;
 }
 
+/** The association-owned location a trip currently belongs to. */
+export interface Spot {
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  version: number;
+}
+
+export interface SpotSummary extends Spot {
+  tripCount: number;
+  latestTripAt: string;
+}
+
+export interface NearbySpot extends SpotSummary {
+  distanceM: number;
+}
+
+/** One canonical map point, aggregated across its visible trip history. */
+export type SpotPoint = SpotSummary;
+
 export interface Trip {
   id: string;
   userId: string;
   author: Author;
   spotName: string;
+  /** Live canonical metadata; name and coordinates above remain the historical snapshot. */
+  spot: Spot | null;
   fishingMode: FishingMode;
   /** Companions written as free text, for guests who have no member account. */
   participants: string;
@@ -168,6 +191,9 @@ export interface TripDetails {
 
 export interface TripInput {
   spotName: string;
+  /** Both are present only after the member explicitly chooses an existing spot. */
+  spotId?: string | null;
+  spotVersion?: number | null;
   fishingMode: FishingMode;
   participants: string;
   participantIds: string[];

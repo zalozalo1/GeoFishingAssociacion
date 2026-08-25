@@ -1,4 +1,4 @@
-import type { Author, FeedScope, FinishedTripInput, Reaction, Trip, TripFeedItem } from '@/types/models';
+import type { Author, FeedScope, FinishedTripInput, Reaction, Spot, Trip, TripFeedItem } from '@/types/models';
 import { mediaKindOf } from '@/types/models';
 
 import { ApiError } from './api-error';
@@ -22,6 +22,9 @@ export interface TripDto {
   user_id: string;
   author: AuthorDto;
   spot_name: string;
+  spot_id?: string | null;
+  spot_version?: number | null;
+  spot?: SpotDto | null;
   fishing_mode: 'shore' | 'boat';
   latitude: number;
   longitude: number;
@@ -56,8 +59,18 @@ export interface TripDto {
   viewer_reaction: Reaction | null;
 }
 
+export interface SpotDto {
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  version: number;
+}
+
 export interface TripWriteDto {
   spot_name: string;
+  spot_id?: string;
+  spot_version?: number;
   fishing_mode: 'shore' | 'boat';
   latitude: number;
   longitude: number;
@@ -93,6 +106,8 @@ export interface TripPageResult {
 
 const tripWriteFields = {
   spot_name: true,
+  spot_id: true,
+  spot_version: true,
   fishing_mode: true,
   latitude: true,
   longitude: true,
@@ -128,7 +143,9 @@ function exactWriteValueMatch(recovered: TripDto[keyof TripWriteDto], attempted:
 }
 
 export function assertRecoveredTripCreate(recovered: TripDto, attempted: TripWriteDto): TripDto {
-  const exactMatch = tripWriteFieldNames.every((field) => exactWriteValueMatch(recovered[field], attempted[field]));
+  const exactMatch = tripWriteFieldNames.every((field) => (
+    attempted[field] === undefined || exactWriteValueMatch(recovered[field], attempted[field])
+  ));
   if (!exactMatch) {
     throw new ApiError(
       409,
@@ -161,6 +178,9 @@ function validateInput(input: FinishedTripInput): void {
   if (endedAt < startedAt) throw new Error('End time must be on or after start time');
   if (endedAt > Date.now()) throw new Error('End time cannot be in the future');
   if (!input.spotName.trim() || input.spotName.trim().length > 200) throw new Error('Spot name must be 1-200 characters');
+  if (Boolean(input.spotId) !== (input.spotVersion != null)) {
+    throw new Error('A shared spot id and version must be selected together');
+  }
   if (!input.equipment.trim() || input.equipment.trim().length > 500) throw new Error('Setup must be 1-500 characters');
   const baits = normalizedBaits(input.baits);
   if (!baits.length) throw new Error('Choose at least one bait');
@@ -180,8 +200,12 @@ function validateInput(input: FinishedTripInput): void {
 
 export function serializeTripInput(input: FinishedTripInput): TripWriteDto {
   validateInput(input);
+  const spotReference = input.spotId && input.spotVersion != null
+    ? { spot_id: input.spotId, spot_version: input.spotVersion }
+    : {};
   return {
     spot_name: input.spotName.trim(),
+    ...spotReference,
     fishing_mode: input.fishingMode,
     latitude: input.latitude,
     longitude: input.longitude,
@@ -210,12 +234,23 @@ export function mapAuthorDto(dto: AuthorDto): Author {
   return { id: dto.id, name: dto.name, avatar: mapProfileImageDto(dto.avatar_media_id, dto.avatar_version) };
 }
 
+export function mapSpotDto(dto: SpotDto): Spot {
+  return {
+    id: dto.id,
+    name: dto.name,
+    latitude: dto.latitude,
+    longitude: dto.longitude,
+    version: dto.version,
+  };
+}
+
 export function mapTripDto(dto: TripDto): Trip {
   return {
     id: dto.id,
     userId: dto.user_id,
     author: mapAuthorDto(dto.author),
     spotName: dto.spot_name,
+    spot: dto.spot ? mapSpotDto(dto.spot) : null,
     fishingMode: dto.fishing_mode,
     participants: dto.participants.join(', '),
     participantMembers: (dto.participant_members ?? []).map(mapAuthorDto),
@@ -255,12 +290,18 @@ export function mapTripFeedDto(dto: TripDto): TripFeedItem {
   };
 }
 
-export function buildTripPagePath(cursor: string | null, limit: number, scope: FeedScope = 'community'): string {
+export function buildTripPagePath(
+  cursor: string | null,
+  limit: number,
+  scope: FeedScope = 'community',
+  spotId?: string,
+): string {
   const params = new URLSearchParams({ limit: String(limit) });
   if (cursor) params.set('cursor', cursor);
   // The feed endpoint is shared; `author=me` is what narrows it back to the signed-in
   // member, so the "Mine" view is the same query rather than a second endpoint.
   if (scope === 'mine') params.set('author', 'me');
+  if (spotId) params.set('spot_id', spotId);
   return `/api/v1/trips?${params.toString()}`;
 }
 

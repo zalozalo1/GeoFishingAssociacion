@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Fish,
+  MapPinned,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -21,6 +22,7 @@ const links = [
     icon: UserRoundCheck,
   },
   { href: "/users", label: "Users", icon: Users },
+  { href: "/spots", label: "Fishing spots", icon: MapPinned },
 ];
 
 export function AdminShell({ children }: { children: React.ReactNode }) {

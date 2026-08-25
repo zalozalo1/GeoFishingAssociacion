@@ -635,6 +635,23 @@ strong {
   background: white;
   font-size: 12px;
 }
+.toggle-field {
+  min-height: 40px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #52615c;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: white;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.toggle-field input {
+  accent-color: var(--green);
+}
 .table-card > .alert {
   margin: 14px 20px 0;
 }
@@ -690,6 +707,59 @@ td:last-child {
 .user-cell strong,
 .user-cell small {
   display: block;
+}
+.spot-cell {
+  min-width: 180px;
+}
+.spot-cell strong,
+.spot-cell small {
+  display: block;
+}
+.spot-cell strong {
+  margin-bottom: 3px;
+  color: var(--ink);
+  font-size: 12px;
+}
+.spot-cell small {
+  color: #82908b;
+  font-size: 10px;
+}
+.table-input {
+  width: 112px;
+  min-height: 36px;
+  padding: 0 9px;
+  color: var(--ink);
+  border: 1px solid #ccd8d3;
+  border-radius: 7px;
+  outline: none;
+  background: white;
+  font-size: 12px;
+}
+.table-input--name {
+  width: min(240px, 100%);
+}
+.table-input:focus {
+  border-color: var(--green);
+  box-shadow: 0 0 0 2px rgba(23, 107, 82, 0.1);
+}
+.coordinate-inputs,
+.merge-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+}
+.merge-controls {
+  min-width: 340px;
+}
+.merge-controls select {
+  min-width: 170px;
+  height: 34px;
+  color: #52615c;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: white;
+  font-size: 11px;
 }
 .user-cell strong {
   margin-bottom: 3px;

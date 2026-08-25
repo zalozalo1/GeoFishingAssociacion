@@ -8,6 +8,7 @@ import {
   type MapCoordinate,
   type MapViewportReport,
   type OpenFreeMapHandle,
+  type OpenFreeMapClusterPoint,
   type OpenFreeMapMarker,
 } from '@/components/OpenFreeMapView';
 import { ExpandableMapFrame } from '@/components/ExpandableMapFrame';
@@ -15,7 +16,7 @@ import { MapSearchBar } from '@/components/MapSearchBar';
 import { colors, radii, shadow, spacing } from '@/constants/theme';
 import { useUserLocation } from '@/hooks/use-user-location';
 import type { PlaceResult } from '@/services/geocoding';
-import type { TripPoint } from '@/types/models';
+import type { SpotPoint } from '@/types/models';
 
 const SEARCH_MARKER_ID = 'searched-place';
 const USER_LOCATION_ZOOM = 15.5;
@@ -23,9 +24,10 @@ const USER_LOCATION_ZOOM = 15.5;
 const FILL_CONTROL_INSET = 104;
 
 interface TripMapProps {
-  trips: TripPoint[];
-  selectedTripId: string | null;
-  onSelectTrip: (trip: TripPoint) => void;
+  spots: SpotPoint[];
+  selectedSpotId: string | null;
+  onSelectSpot: (spot: SpotPoint) => void;
+  onOverlappingSpots: (spots: SpotPoint[]) => void;
   height?: number;
   /** Fills the parent instead of sitting in a fixed frame, for a map-led screen. */
   fill?: boolean;
@@ -33,18 +35,19 @@ interface TripMapProps {
   onViewportChange?: (viewport: MapViewportReport) => void;
 }
 
-function hasValidCoordinates(trip: TripPoint): boolean {
-  return Number.isFinite(trip.latitude) && Number.isFinite(trip.longitude)
-    && trip.latitude >= -90 && trip.latitude <= 90
-    && trip.longitude >= -180 && trip.longitude <= 180;
+function hasValidCoordinates(spot: SpotPoint): boolean {
+  return Number.isFinite(spot.latitude) && Number.isFinite(spot.longitude)
+    && spot.latitude >= -90 && spot.latitude <= 90
+    && spot.longitude >= -180 && spot.longitude <= 180;
 }
 
 export function TripMap({
-  trips, selectedTripId, onSelectTrip, height = 370, fill = false, onViewportChange,
+  spots, selectedSpotId, onSelectSpot, onOverlappingSpots,
+  height = 370, fill = false, onViewportChange,
 }: TripMapProps) {
   const [expanded, setExpanded] = useState(false);
   const [place, setPlace] = useState<PlaceResult | null>(null);
-  const locatedTrips = useMemo(() => trips.filter(hasValidCoordinates), [trips]);
+  const locatedSpots = useMemo(() => spots.filter(hasValidCoordinates), [spots]);
 
   // A full-bleed map is already as large as the screen allows, so it skips the frame and
   // its expand control entirely.
@@ -52,12 +55,13 @@ export function TripMap({
     bottomInset={FILL_CONTROL_INSET}
     compact={false}
     compactHeight={height}
-    locatedTrips={locatedTrips}
+    locatedSpots={locatedSpots}
     onSelectPlace={setPlace}
-    onSelectTrip={onSelectTrip}
+    onSelectSpot={onSelectSpot}
+    onOverlappingSpots={onOverlappingSpots}
     onViewportChange={onViewportChange}
     place={place}
-    selectedTripId={selectedTripId}
+    selectedSpotId={selectedSpotId}
   />;
 
   return <ExpandableMapFrame
@@ -67,29 +71,31 @@ export function TripMap({
     renderMap={(isExpanded) => <TripMapCanvas
       compact={!isExpanded}
       compactHeight={height}
-      locatedTrips={locatedTrips}
+      locatedSpots={locatedSpots}
       onSelectPlace={setPlace}
-      onSelectTrip={onSelectTrip}
+      onSelectSpot={onSelectSpot}
+      onOverlappingSpots={onOverlappingSpots}
       onViewportChange={onViewportChange}
       place={place}
-      selectedTripId={selectedTripId}
+      selectedSpotId={selectedSpotId}
     />}
     title="Saved fishing spots"
   />;
 }
 
 function TripMapCanvas({
-  compact, compactHeight, locatedTrips, place, selectedTripId, onSelectPlace, onSelectTrip,
-  onViewportChange, bottomInset = 26,
+  compact, compactHeight, locatedSpots, place, selectedSpotId, onSelectPlace, onSelectSpot,
+  onOverlappingSpots, onViewportChange, bottomInset = 26,
 }: {
   compact: boolean;
   compactHeight: number;
   bottomInset?: number;
-  locatedTrips: TripPoint[];
+  locatedSpots: SpotPoint[];
   place: PlaceResult | null;
-  selectedTripId: string | null;
+  selectedSpotId: string | null;
   onSelectPlace: (place: PlaceResult | null) => void;
-  onSelectTrip: (trip: TripPoint) => void;
+  onSelectSpot: (spot: SpotPoint) => void;
+  onOverlappingSpots: (spots: SpotPoint[]) => void;
   onViewportChange?: (viewport: MapViewportReport) => void;
 }) {
   const mapRef = useRef<OpenFreeMapHandle>(null);
@@ -97,16 +103,8 @@ function TripMapCanvas({
   const userLocation = useUserLocation(useIsFocused());
 
   const markers = useMemo<OpenFreeMapMarker[]>(() => {
-    const tripMarkers = locatedTrips.map((trip) => ({
-      id: trip.id,
-      latitude: trip.latitude,
-      longitude: trip.longitude,
-      label: `${trip.spotName}, ${new Date(trip.startedAt).toLocaleDateString()}`,
-      color: trip.id === selectedTripId ? colors.accent : colors.primary,
-      selected: trip.id === selectedTripId,
-    }));
-    if (!place) return tripMarkers;
-    return [...tripMarkers, {
+    if (!place) return [];
+    return [{
       id: SEARCH_MARKER_ID,
       latitude: place.latitude,
       longitude: place.longitude,
@@ -114,15 +112,22 @@ function TripMapCanvas({
       color: colors.coral,
       selected: true,
     }];
-  }, [locatedTrips, place, selectedTripId]);
+  }, [place]);
+
+  const clusterPoints = useMemo<OpenFreeMapClusterPoint[]>(() => locatedSpots.map((spot) => ({
+    id: spot.id,
+    latitude: spot.latitude,
+    longitude: spot.longitude,
+    label: `${spot.name}, ${spot.tripCount} ${spot.tripCount === 1 ? 'trip' : 'trips'}`,
+  })), [locatedSpots]);
 
   const focusCoordinates = useCallback((coordinates: MapCoordinate[], singleMarkerZoom?: number) => {
     mapRef.current?.focusCoordinates(coordinates, singleMarkerZoom);
   }, []);
 
   const fitAll = useCallback(() => {
-    focusCoordinates(locatedTrips.map(({ latitude, longitude }) => ({ latitude, longitude })));
-  }, [focusCoordinates, locatedTrips]);
+    focusCoordinates(locatedSpots.map(({ latitude, longitude }) => ({ latitude, longitude })));
+  }, [focusCoordinates, locatedSpots]);
 
   const focusPlace = useCallback((target: PlaceResult) => {
     if (target.bounds) {
@@ -136,15 +141,20 @@ function TripMapCanvas({
   }, [focusCoordinates]);
 
   const recenter = useCallback(() => {
-    const selected = locatedTrips.find((trip) => trip.id === selectedTripId);
+    const selected = locatedSpots.find((spot) => spot.id === selectedSpotId);
     if (selected) focusCoordinates([{ latitude: selected.latitude, longitude: selected.longitude }]);
     else fitAll();
-  }, [fitAll, focusCoordinates, locatedTrips, selectedTripId]);
+  }, [fitAll, focusCoordinates, locatedSpots, selectedSpotId]);
 
   const selectMarker = useCallback((id: string) => {
-    const trip = locatedTrips.find((item) => item.id === id);
-    if (trip) onSelectTrip(trip);
-  }, [locatedTrips, onSelectTrip]);
+    const spot = locatedSpots.find((item) => item.id === id);
+    if (spot) onSelectSpot(spot);
+  }, [locatedSpots, onSelectSpot]);
+
+  const selectLeaves = useCallback((ids: string[]) => {
+    const selected = new Set(ids);
+    onOverlappingSpots(locatedSpots.filter((spot) => selected.has(spot.id)));
+  }, [locatedSpots, onOverlappingSpots]);
 
   const goToMyLocation = useCallback(() => {
     void (async () => {
@@ -172,12 +182,12 @@ function TripMapCanvas({
   // once. Re-running on every trips refetch would fight the member for the viewport.
   const focusedSelectionRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!selectedTripId || selectedTripId === focusedSelectionRef.current) return;
-    focusedSelectionRef.current = selectedTripId;
-    const selected = locatedTrips.find((trip) => trip.id === selectedTripId);
+    if (!selectedSpotId || selectedSpotId === focusedSelectionRef.current) return;
+    focusedSelectionRef.current = selectedSpotId;
+    const selected = locatedSpots.find((spot) => spot.id === selectedSpotId);
     if (!selected) return;
     focusCoordinates([{ latitude: selected.latitude, longitude: selected.longitude }], 13);
-  }, [focusCoordinates, locatedTrips, selectedTripId]);
+  }, [focusCoordinates, locatedSpots, selectedSpotId]);
 
   const locating = userLocation.status === 'locating';
   const tracking = Boolean(userLocation.fix);
@@ -185,14 +195,16 @@ function TripMapCanvas({
   return <View style={styles.map}>
     <OpenFreeMapView
       ref={mapRef}
-      accessibilityLabel={`Map with ${locatedTrips.length} saved fishing ${locatedTrips.length === 1 ? 'spot' : 'spots'}`}
+      accessibilityLabel={`Map with ${locatedSpots.length} saved fishing ${locatedSpots.length === 1 ? 'spot' : 'spots'}`}
+      clusterPoints={clusterPoints}
       markers={markers}
-      onMarkerPress={selectMarker}
+      onClusterLeaves={selectLeaves}
+      onClusterPointPress={selectMarker}
       onViewportChange={onViewportChange}
       userLocation={userLocation.fix}
     />
     <MapSearchBar
-      bias={userLocation.fix ?? locatedTrips[0] ?? null}
+      bias={userLocation.fix ?? locatedSpots[0] ?? null}
       maxResultsHeight={compact ? Math.max(120, compactHeight - 130) : 320}
       onSelectPlace={onSelectPlace}
     />
@@ -209,7 +221,7 @@ function TripMapCanvas({
         ? <ActivityIndicator color={colors.primaryDark} size="small" />
         : <Ionicons color={tracking ? '#1A73E8' : colors.primaryDark} name={tracking ? 'navigate' : 'navigate-outline'} size={21} />}
     </Pressable>
-    {locatedTrips.length ? <View style={[styles.controls, { bottom: bottomInset }]}>
+    {locatedSpots.length ? <View style={[styles.controls, { bottom: bottomInset }]}>
       <Pressable
         accessibilityHint="Shows every saved fishing spot"
         accessibilityLabel="Fit all fishing spots"
@@ -221,7 +233,7 @@ function TripMapCanvas({
         <Ionicons color={colors.primaryDark} name="scan" size={21} />
       </Pressable>
       <Pressable
-        accessibilityHint={selectedTripId ? 'Centers the selected fishing spot' : 'Centers all fishing spots'}
+        accessibilityHint={selectedSpotId ? 'Centers the selected fishing spot' : 'Centers all fishing spots'}
         accessibilityLabel="Recenter map"
         accessibilityRole="button"
         hitSlop={8}

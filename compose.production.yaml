@@ -1,5 +1,11 @@
 name: geofishing
 
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "${DOCKER_LOG_MAX_SIZE:-10m}"
+    max-file: "${DOCKER_LOG_MAX_FILES:-3}"
+
 services:
   api:
     image: geofishing-api:0.1.0
@@ -7,6 +13,10 @@ services:
       context: ./apps/api
     init: true
     restart: unless-stopped
+    cpus: ${API_CPU_LIMIT:-1.0}
+    mem_limit: ${API_MEMORY_LIMIT:-512m}
+    pids_limit: ${API_PIDS_LIMIT:-128}
+    logging: *default-logging
     environment:
       APP_ENV: production
       APP_DATABASE_PATH: /data/geofishing.db
@@ -50,7 +60,7 @@ services:
           "-c",
           "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()",
         ]
-      interval: 15s
+      interval: 30s
       timeout: 5s
       start_period: 20s
       retries: 5
@@ -67,6 +77,10 @@ services:
       dockerfile: apps/admin/Dockerfile
     init: true
     restart: unless-stopped
+    cpus: ${ADMIN_CPU_LIMIT:-0.75}
+    mem_limit: ${ADMIN_MEMORY_LIMIT:-384m}
+    pids_limit: ${ADMIN_PIDS_LIMIT:-128}
+    logging: *default-logging
     environment:
       FASTAPI_BASE_URL: http://api:8000
       AUTH_COOKIE_SECURE: "true"
@@ -85,7 +99,7 @@ services:
           "-e",
           "fetch('http://127.0.0.1:3000/login').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))",
         ]
-      interval: 15s
+      interval: 30s
       timeout: 5s
       start_period: 20s
       retries: 5
@@ -99,6 +113,10 @@ services:
     image: caddy:2.11.4-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648
     init: true
     restart: unless-stopped
+    cpus: ${CADDY_CPU_LIMIT:-0.5}
+    mem_limit: ${CADDY_MEMORY_LIMIT:-256m}
+    pids_limit: ${CADDY_PIDS_LIMIT:-128}
+    logging: *default-logging
     environment:
       ADMIN_SITE: ${ADMIN_SITE:?Set ADMIN_SITE in .env.docker.production}
       API_SITE: ${API_SITE:?Set API_SITE in .env.docker.production}
@@ -144,6 +162,10 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    cpus: ${BACKUP_CPU_LIMIT:-1.0}
+    mem_limit: ${BACKUP_MEMORY_LIMIT:-512m}
+    pids_limit: ${BACKUP_PIDS_LIMIT:-128}
+    logging: *default-logging
     restart: "no"
 
 volumes:

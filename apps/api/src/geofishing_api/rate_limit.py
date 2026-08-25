@@ -21,6 +21,10 @@ addresses and IPs would be a liability that serves no purpose here.
 import hashlib
 import hmac
 import logging
+import math
+import time
+from collections import OrderedDict, deque
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from fastapi import HTTPException, Request, status
@@ -53,6 +57,55 @@ VERIFY_PER_ADDRESS = RateLimit("verify-ip", 20, 900)
 COMMENT_PER_MEMBER = RateLimit("comment-user", 30, 300)
 
 RATE_LIMITED_DETAIL = "Too many requests. Wait a moment and try again."
+
+
+class LocalBurstLimiter:
+    """Bound accidental read floods without turning every read into a database write.
+
+    Authentication and email budgets must be authoritative across Worker isolates, so those
+    counters live in D1. The map guard has a different job: stop a broken client or one hot
+    connection from continuously hammering an otherwise cheap read. Keeping it process-local
+    makes it free of D1 writes; Cloudflare's edge rate limiting remains the deployment-wide
+    protection, while this guard also protects the single-process Docker deployment.
+
+    The identity map is LRU-bounded so arbitrary bearer tokens cannot grow process memory.
+    """
+
+    def __init__(
+        self,
+        limit: int,
+        window_seconds: int,
+        *,
+        max_identities: int = 5_000,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if limit < 1 or window_seconds < 1 or max_identities < 1:
+            raise ValueError("Burst limiter values must be positive")
+        self.limit = limit
+        self.window_seconds = window_seconds
+        self.max_identities = max_identities
+        self.clock = clock
+        self._windows: OrderedDict[str, deque[float]] = OrderedDict()
+
+    def enforce(self, identity: str) -> None:
+        now = self.clock()
+        cutoff = now - self.window_seconds
+        window = self._windows.setdefault(identity, deque())
+        while window and window[0] <= cutoff:
+            window.popleft()
+        self._windows.move_to_end(identity)
+
+        if len(window) >= self.limit:
+            retry_after = max(1, math.ceil(window[0] + self.window_seconds - now))
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                RATE_LIMITED_DETAIL,
+                headers={"Retry-After": str(retry_after)},
+            )
+
+        window.append(now)
+        while len(self._windows) > self.max_identities:
+            self._windows.popitem(last=False)
 
 
 def client_identifier(request: Request, trust_proxy_headers: bool) -> str:

@@ -75,7 +75,7 @@ async def put_profile_media(
         )
     if len(body) > max_bytes:
         raise HTTPException(
-            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Image is too large"
+            status.HTTP_413_CONTENT_TOO_LARGE, "Image is too large"
         )
 
     media_id_text = str(media_id)

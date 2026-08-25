@@ -186,9 +186,10 @@ async def test_trip_crud_overview_cursor_points_and_ownership(context):
     assert updated.status_code == 200, updated.text
     assert updated.json()["spot_name"] == "Updated"
     assert updated.json()["version"] == 2
-    # Update, read-back, and the authorship probe that separates 403 from 404 now that a
-    # trip is readable by members who do not own it. Still one bounded D1 batch.
-    assert len(batch_spy.await_args.args[0]) == 3
+    # A changed location creates a distinct canonical spot and cleans it up if the guarded
+    # trip write loses a race. Creation, update, cleanup and both read-backs stay in one
+    # bounded D1 batch.
+    assert len(batch_spy.await_args.args[0]) == 5
 
     stale = await client.put(
         f"/api/v1/trips/{trip_ids[0]}",

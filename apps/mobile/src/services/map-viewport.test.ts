@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   longitudeSpan,
   normalizeViewport,
+  viewportCovers,
   viewportContains,
   viewportKey,
   wrapLongitude,
@@ -32,6 +33,30 @@ test('panning far enough asks for a different window', () => {
   const moved = normalizeViewport({ south: 43.6, north: 43.8, west: 46.7, east: 46.9 });
 
   assert.notEqual(viewportKey(first), viewportKey(moved));
+});
+
+test('a padded request is reused until the visible camera leaves it', () => {
+  const requested = normalizeViewport({ south: 41.6, north: 41.8, west: 44.7, east: 44.9 });
+
+  assert.ok(requested);
+  assert.ok(viewportCovers(
+    requested,
+    { south: 41.61, north: 41.81, west: 44.71, east: 44.91 },
+  ));
+  assert.equal(viewportCovers(
+    requested,
+    { south: 41.9, north: 42.1, west: 45, east: 45.2 },
+  ), false);
+});
+
+test('coverage understands windows crossing the antimeridian', () => {
+  const requested = { south: 5, north: 15, west: 170, east: -170 };
+
+  assert.ok(viewportCovers(requested, { south: 6, north: 14, west: 175, east: -175 }));
+  assert.equal(
+    viewportCovers(requested, { south: 6, north: 14, west: -160, east: 160 }),
+    false,
+  );
 });
 
 test('a window straddling the antimeridian keeps its wrap', () => {

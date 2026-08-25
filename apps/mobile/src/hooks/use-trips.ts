@@ -25,6 +25,10 @@ import {
   getTripDetails,
   getTripPage,
   getTripPoints,
+  getNearbySpots,
+  getSpot,
+  getSpotPoints,
+  getSpotTripPage,
   updateTrip,
   uploadTripMedia,
 } from '@/services/trips-api';
@@ -42,6 +46,17 @@ export const tripKeys = {
   points: ['trips', 'points'] as const,
   pointsIn: (bounds: MapViewport | null) => ['trips', 'points', viewportKey(bounds)] as const,
   detail: (id: string) => ['trips', 'detail', id] as const,
+};
+
+export const spotKeys = {
+  all: ['spots'] as const,
+  points: ['spots', 'points'] as const,
+  pointsIn: (bounds: MapViewport | null) => ['spots', 'points', viewportKey(bounds)] as const,
+  detail: (id: string) => ['spots', 'detail', id] as const,
+  history: (id: string) => ['spots', 'history', id] as const,
+  nearby: (latitude: number, longitude: number) => (
+    ['spots', 'nearby', latitude.toFixed(5), longitude.toFixed(5)] as const
+  ),
 };
 
 export type TripPageData = InfiniteData<TripFeedPage>;
@@ -90,6 +105,7 @@ function trimFeedsToFirstPage(client: QueryClient): void {
 function invalidateTripSummaries(client: QueryClient): void {
   void client.invalidateQueries({ queryKey: tripKeys.overview });
   void client.invalidateQueries({ queryKey: tripKeys.points });
+  void client.invalidateQueries({ queryKey: spotKeys.all });
 }
 
 export function useJournalOverviewQuery(enabled = true) {
@@ -124,6 +140,50 @@ export function useTripPointsQuery(bounds: MapViewport | null, enabled = true) {
     queryFn: ({ signal }) => getTripPoints(bounds, signal),
     enabled,
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useSpotPointsQuery(bounds: MapViewport | null, enabled = true) {
+  return useQuery({
+    queryKey: spotKeys.pointsIn(bounds),
+    queryFn: ({ signal }) => getSpotPoints(bounds, signal),
+    enabled,
+    placeholderData: keepPreviousData,
+    // Viewport keys are intentionally numerous; discard abandoned map pages promptly while
+    // keeping recently visited windows warm enough for a short pan back.
+    staleTime: 2 * 60_000,
+    gcTime: 2 * 60_000,
+  });
+}
+
+export function useNearbySpotsQuery(
+  latitude: number | null,
+  longitude: number | null,
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: spotKeys.nearby(latitude ?? 0, longitude ?? 0),
+    queryFn: ({ signal }) => getNearbySpots(latitude!, longitude!, signal),
+    enabled: enabled && latitude != null && longitude != null,
+    staleTime: 30_000,
+  });
+}
+
+export function useSpotQuery(id: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: spotKeys.detail(id ?? ''),
+    queryFn: ({ signal }) => getSpot(id!, signal),
+    enabled: enabled && Boolean(id),
+  });
+}
+
+export function useSpotTripsQuery(id: string | undefined, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: spotKeys.history(id ?? ''),
+    queryFn: ({ pageParam, signal }) => getSpotTripPage(id!, pageParam, 20, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled: enabled && Boolean(id),
   });
 }
 

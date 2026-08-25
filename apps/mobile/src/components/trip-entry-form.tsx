@@ -5,7 +5,7 @@ import { randomUUID } from 'expo-crypto';
 import { Image } from 'expo-image';
 import * as Location from 'expo-location';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { BaitPicker } from '@/components/bait-picker';
@@ -13,7 +13,11 @@ import { CompanionsPicker } from '@/components/companions-picker';
 import { SpotSearchField } from '@/components/spot-search-field';
 import { Button, Field } from '@/components/ui';
 import { colors, layout, radii, spacing, type } from '@/constants/theme';
-import { useSaveTripMutation, useUploadTripMediaMutation } from '@/hooks/use-trips';
+import {
+  useNearbySpotsQuery,
+  useSaveTripMutation,
+  useUploadTripMediaMutation,
+} from '@/hooks/use-trips';
 import type { PlaceResult } from '@/services/geocoding';
 import {
   MAX_TRIP_MEDIA,
@@ -27,7 +31,7 @@ import {
 import { getWeatherSuggestion, type WeatherSuggestion } from '@/services/weather';
 import { useAuthStore } from '@/stores/auth-store';
 import { usePreference } from '@/stores/preferences-store';
-import type { Author, FishingMode, Trip } from '@/types/models';
+import type { Author, FishingMode, NearbySpot, Trip } from '@/types/models';
 
 import { LocationPickerMap } from './LocationPickerMap';
 
@@ -141,6 +145,11 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
   const [notes, setNotes] = useState(trip?.notes ?? '');
   const [latitude, setLatitude] = useState<number | null>(trip?.latitude ?? null);
   const [longitude, setLongitude] = useState<number | null>(trip?.longitude ?? null);
+  const [selectedSpot, setSelectedSpot] = useState<NearbySpot | null>(null);
+  const [nearbyCoordinate, setNearbyCoordinate] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
   const [startedAt, setStartedAt] = useState(trip ? new Date(trip.startedAt) : new Date(now.getTime() - 2 * 60 * 60 * 1000));
   const [endedAt, setEndedAt] = useState(trip ? new Date(trip.endedAt) : now);
   const [showMore, setShowMore] = useState(true);
@@ -155,13 +164,41 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
   const selectedMediaCount = (setupPhoto ? 1 : 0) + tripMedia.length;
   const existingMediaCount = serverTrip?.photoCount ?? 0;
   const totalMediaCount = existingMediaCount + selectedMediaCount;
+  const nearbyQuery = useNearbySpotsQuery(
+    nearbyCoordinate?.latitude ?? null,
+    nearbyCoordinate?.longitude ?? null,
+    selectedSpot == null && latitude != null && longitude != null,
+  );
+
+  useEffect(() => {
+    if (latitude == null || longitude == null || selectedSpot) return;
+    const timer = setTimeout(() => setNearbyCoordinate({ latitude, longitude }), 350);
+    return () => clearTimeout(timer);
+  }, [latitude, longitude, selectedSpot]);
 
   const invalidateSuggestedWeather = () => {
     setWeather(null); setWeatherAccepted(false); setWeatherSource(null); setWeatherObservedAt(null);
   };
 
   const setCoordinates = ({ latitude: nextLat, longitude: nextLng }: { latitude: number; longitude: number }) => {
+    if (selectedSpot
+      && (selectedSpot.latitude !== nextLat || selectedSpot.longitude !== nextLng)) {
+      setSelectedSpot(null);
+    }
     setLatitude(nextLat); setLongitude(nextLng); invalidateSuggestedWeather();
+  };
+
+  const changeSpotName = (value: string) => {
+    if (selectedSpot && value !== selectedSpot.name) setSelectedSpot(null);
+    setSpot(value);
+  };
+
+  const reuseSpot = (choice: NearbySpot) => {
+    setSelectedSpot(choice);
+    setSpot(choice.name);
+    setLatitude(choice.latitude);
+    setLongitude(choice.longitude);
+    invalidateSuggestedWeather();
   };
 
   // Choosing a searched place sets the name and the pin together, so a trip cannot end up
@@ -298,6 +335,8 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
     try {
       const common = {
         spotName: spot,
+        spotId: selectedSpot?.id ?? null,
+        spotVersion: selectedSpot?.version ?? null,
         fishingMode,
         participants: guests,
         participantIds: companions.map((member) => member.id),
@@ -374,15 +413,51 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
     <SectionTitle number="2" title="Where did you fish?" body="Search the water by name, or tap the map to drop the pin exactly where you want it." />
     <SpotSearchField
       bias={latitude == null || longitude == null ? null : { latitude, longitude }}
-      onChangeText={setSpot}
+      onChangeText={changeSpotName}
       onSelectPlace={selectSpot}
       value={spot}
     />
     <LocationPickerMap latitude={latitude} longitude={longitude} onLocationChange={setCoordinates} height={230} />
+    {selectedSpot ? <View style={styles.selectedSpotBanner}>
+      <Ionicons color={colors.primaryDark} name="checkmark-circle" size={20} />
+      <View style={styles.selectedSpotCopy}>
+        <Text style={styles.selectedSpotTitle}>Using shared spot</Text>
+        <Text style={styles.selectedSpotBody}>{selectedSpot.name}</Text>
+      </View>
+      <Pressable
+        accessibilityLabel="Create a distinct spot instead"
+        accessibilityRole="button"
+        onPress={() => setSelectedSpot(null)}
+      >
+        <Text style={styles.detachText}>Detach</Text>
+      </Pressable>
+    </View> : nearbyQuery.data?.length ? <View style={styles.nearbySpots}>
+      <Text style={styles.nearbyTitle}>Nearby shared spots</Text>
+      <Text style={styles.nearbyHint}>Choose one only if it is the same fishing access point.</Text>
+      {nearbyQuery.data.map((choice) => <Pressable
+        accessibilityHint="Reuses this shared fishing spot"
+        accessibilityLabel={`${choice.name}, ${choice.distanceM} metres away`}
+        accessibilityRole="button"
+        key={choice.id}
+        onPress={() => reuseSpot(choice)}
+        style={({ pressed }) => [styles.nearbyChoice, pressed && styles.pressed]}
+      >
+        <View style={styles.nearbyIcon}>
+          <Ionicons color={colors.primaryDark} name="location-outline" size={18} />
+        </View>
+        <View style={styles.nearbyCopy}>
+          <Text numberOfLines={1} style={styles.nearbyName}>{choice.name}</Text>
+          <Text style={styles.nearbyMeta}>
+            {choice.distanceM} m away · {choice.tripCount} {choice.tripCount === 1 ? 'trip' : 'trips'}
+          </Text>
+        </View>
+        <Text style={styles.reuseText}>Use</Text>
+      </Pressable>)}
+    </View> : null}
     <Button title="Use my current location" variant="secondary" onPress={() => void locate()} />
     <View style={[styles.coordinateRow, compact && styles.stackGrid]}>
-      <Field label="Latitude" value={latitude == null ? '' : String(latitude)} onChangeText={(value) => { const n = Number(value); setLatitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" containerStyle={[styles.coordinateField, compact && styles.fullWidth]} />
-      <Field label="Longitude" value={longitude == null ? '' : String(longitude)} onChangeText={(value) => { const n = Number(value); setLongitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" containerStyle={[styles.coordinateField, compact && styles.fullWidth]} />
+      <Field label="Latitude" value={latitude == null ? '' : String(latitude)} onChangeText={(value) => { const n = Number(value); setSelectedSpot(null); setLatitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" containerStyle={[styles.coordinateField, compact && styles.fullWidth]} />
+      <Field label="Longitude" value={longitude == null ? '' : String(longitude)} onChangeText={(value) => { const n = Number(value); setSelectedSpot(null); setLongitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" containerStyle={[styles.coordinateField, compact && styles.fullWidth]} />
     </View>
 
     <SectionTitle number="3" title="How did you fish?" />
@@ -512,6 +587,33 @@ const styles = StyleSheet.create({
   modeTextSelected: { color: colors.primaryDark },
   coordinateRow: { flexDirection: 'row', gap: spacing.sm },
   coordinateField: { flex: 1 },
+  selectedSpotBanner: {
+    minHeight: 58, padding: spacing.md, borderRadius: radii.md,
+    backgroundColor: colors.primaryFaint, flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+  },
+  selectedSpotCopy: { flex: 1, gap: 1 },
+  selectedSpotTitle: { ...type.overline, color: colors.primaryDark },
+  selectedSpotBody: { ...type.callout, color: colors.ink },
+  detachText: { ...type.callout, fontWeight: '700', color: colors.primaryDark },
+  nearbySpots: {
+    padding: spacing.md, borderRadius: radii.md, borderWidth: 1,
+    borderColor: colors.borderSoft, backgroundColor: colors.surface, gap: spacing.xs,
+  },
+  nearbyTitle: { ...type.subhead, color: colors.ink },
+  nearbyHint: { ...type.caption, color: colors.muted, marginBottom: spacing.xs },
+  nearbyChoice: {
+    minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+    paddingVertical: spacing.sm, borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.borderSoft,
+  },
+  nearbyIcon: {
+    width: 34, height: 34, borderRadius: radii.sm, backgroundColor: colors.primaryFaint,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  nearbyCopy: { flex: 1, gap: 1 },
+  nearbyName: { ...type.bodyStrong, color: colors.ink },
+  nearbyMeta: { ...type.caption, color: colors.muted },
+  reuseText: { ...type.callout, fontWeight: '800', color: colors.primaryDark },
   weatherSection: { marginBottom: spacing.xs },
   weatherFieldHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginBottom: spacing.md },
   weatherSymbols: { width: 50, height: 44, position: 'relative', justifyContent: 'flex-start' },

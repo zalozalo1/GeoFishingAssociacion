@@ -84,6 +84,20 @@ test('an unrelated edit preserves every other write field', () => {
   assert.equal(dto.equipment, '2.4 m spinning rod');
 });
 
+test('an explicitly selected shared spot sends both concurrency fields', () => {
+  const dto = serializeTripInput({
+    ...input,
+    spotId: '55555555-5555-4555-8555-555555555555',
+    spotVersion: 7,
+  });
+  assert.equal(dto.spot_id, '55555555-5555-4555-8555-555555555555');
+  assert.equal(dto.spot_version, 7);
+  assert.throws(
+    () => serializeTripInput({ ...input, spotId: '55555555-5555-4555-8555-555555555555' }),
+    /selected together/i,
+  );
+});
+
 test('a trip without a bait is rejected before it reaches the network', () => {
   assert.throws(() => serializeTripInput({ ...input, baits: ['  '] }), /at least one bait/i);
   assert.throws(
@@ -165,7 +179,7 @@ test('ambiguous create recovery rejects a difference in every canonical write fi
     notes: 'Different notes',
     started_at: '2026-08-20T07:59:00.000Z',
     finished_at: '2026-08-20T10:01:00.000Z',
-  } satisfies Record<keyof TripWriteDto, TripWriteDto[keyof TripWriteDto]>;
+  } satisfies Partial<Record<keyof TripWriteDto, TripWriteDto[keyof TripWriteDto]>>;
 
   for (const [field, value] of Object.entries(mismatches)) {
     const mismatchedTrip = { ...recoveredTrip, [field]: value };
@@ -186,6 +200,15 @@ test('trip page response maps counts, cover photo, cursor, and nullable finish t
     user_id: author.id,
     author,
     spot_name: 'Rioni bend',
+    spot_id: '55555555-5555-4555-8555-555555555555',
+    spot_version: 3,
+    spot: {
+      id: '55555555-5555-4555-8555-555555555555',
+      name: 'Canonical Rioni access',
+      latitude: 42.152,
+      longitude: 42.717,
+      version: 3,
+    },
     fishing_mode: 'shore',
     latitude: 42.151,
     longitude: 42.716,
@@ -232,6 +255,14 @@ test('trip page response maps counts, cover photo, cursor, and nullable finish t
   assert.equal(result.items[0]?.reactionCount, 4);
   assert.equal(result.items[0]?.commentCount, 2);
   assert.equal(result.items[0]?.viewerReaction, 'fish');
+  assert.equal(result.items[0]?.spotName, 'Rioni bend');
+  assert.deepEqual(result.items[0]?.spot, {
+    id: '55555555-5555-4555-8555-555555555555',
+    name: 'Canonical Rioni access',
+    latitude: 42.152,
+    longitude: 42.717,
+    version: 3,
+  });
 });
 
 test('a video cover is reported as one so a feed card badges it instead of decoding it', () => {

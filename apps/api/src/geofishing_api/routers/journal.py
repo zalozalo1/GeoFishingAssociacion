@@ -4,12 +4,14 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile, status
+from fastapi.responses import RedirectResponse
 
 from geofishing_api.dependencies import CurrentUser, ServicesDep
 from geofishing_api.maintenance import delete_or_defer
 from geofishing_api.repositories import (
     MAX_MEMBER_PAGE,
     MAX_PHOTOS_PER_TRIP,
+    MAX_SPOT_POINTS,
     MAX_TRIP_POINTS,
     MapBounds,
 )
@@ -17,6 +19,9 @@ from geofishing_api.schemas.journal import (
     DeleteTripResponse,
     JournalOverviewResponse,
     MemberListResponse,
+    NearbySpotListResponse,
+    SpotPointListResponse,
+    SpotSummaryResponse,
     TripCreateRequest,
     TripDetailResponse,
     TripListResponse,
@@ -106,9 +111,14 @@ async def list_trips(
     # The feed is shared by every active member. `author=me` narrows it back to the
     # caller's own trips, which is what the journal screen's "Mine" view requests.
     author: str | None = Query(default=None, max_length=64),
+    spot_id: UUID | None = Query(default=None),
 ) -> TripListResponse:
     rows = await services.journal.list_trips(
-        user["id"], resolve_author(author, user), limit, decode_cursor(cursor)
+        user["id"],
+        resolve_author(author, user),
+        limit,
+        decode_cursor(cursor),
+        str(spot_id) if spot_id else None,
     )
     has_more = len(rows) > limit
     selected = rows[:limit]
@@ -163,6 +173,49 @@ async def trip_points(
     return TripPointListResponse.model_validate({"items": items, "truncated": truncated})
 
 
+@router.get("/spots/nearby", response_model=NearbySpotListResponse)
+async def nearby_spots(
+    _: CurrentUser,
+    services: ServicesDep,
+    latitude: float = Query(ge=-90, le=90),
+    longitude: float = Query(ge=-180, le=180),
+    radius_m: int = Query(default=250, ge=1, le=1000),
+    limit: int = Query(default=8, ge=1, le=20),
+) -> NearbySpotListResponse:
+    return NearbySpotListResponse.model_validate(
+        {"items": await services.spots.nearby(latitude, longitude, radius_m, limit)}
+    )
+
+
+@router.get("/spots/points", response_model=SpotPointListResponse)
+async def spot_points(
+    user: CurrentUser,
+    services: ServicesDep,
+    north: float | None = Query(default=None, ge=-90, le=90),
+    south: float | None = Query(default=None, ge=-90, le=90),
+    east: float | None = Query(default=None, ge=-180, le=180),
+    west: float | None = Query(default=None, ge=-180, le=180),
+    limit: int = Query(default=MAX_SPOT_POINTS, ge=1, le=MAX_SPOT_POINTS),
+) -> SpotPointListResponse:
+    services.map_reads.enforce(user["id"])
+    items, truncated = await services.spots.points(
+        resolve_bounds(north, south, east, west), limit
+    )
+    return SpotPointListResponse.model_validate({"items": items, "truncated": truncated})
+
+
+@router.get("/spots/{spot_id}", response_model=SpotSummaryResponse)
+async def spot_details(
+    spot_id: UUID, _: CurrentUser, services: ServicesDep
+) -> SpotSummaryResponse | RedirectResponse:
+    spot, redirect_id = await services.spots.resolve_public(str(spot_id))
+    if spot is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Fishing spot not found")
+    if redirect_id is not None:
+        return RedirectResponse(f"/api/v1/spots/{redirect_id}", status_code=308)
+    return SpotSummaryResponse.model_validate(spot)
+
+
 @router.get("/trips/{trip_id}", response_model=TripDetailResponse)
 async def trip_details(
     trip_id: UUID, user: CurrentUser, services: ServicesDep
@@ -178,6 +231,10 @@ async def create_trip(
     body: TripCreateRequest, user: CurrentUser, services: ServicesDep
 ) -> TripResponse:
     outcome, trip = await services.journal.create_trip(body, user["id"])
+    if outcome == "spot_conflict":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Fishing spot changed; choose the spot again"
+        )
     if outcome == "conflict" or trip is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "Trip ID is already in use")
     if outcome == "mismatch":
@@ -199,6 +256,10 @@ async def update_trip(
     if outcome == "forbidden":
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, "Only the trip owner can edit this trip"
+        )
+    if outcome == "spot_conflict":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Fishing spot changed; choose the spot again"
         )
     if outcome == "not_found" or trip is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Trip not found")
@@ -310,7 +371,7 @@ async def put_photo(
         )
     if len(body) > max_bytes:
         raise HTTPException(
-            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status.HTTP_413_CONTENT_TOO_LARGE,
             "Video is too large" if is_video else "Photo is too large",
         )
 

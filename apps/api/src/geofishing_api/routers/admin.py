@@ -1,13 +1,94 @@
+from uuid import UUID
+
 from fastapi import APIRouter, HTTPException, Query, status
 
 from geofishing_api.dependencies import CurrentAdmin, ServicesDep
 from geofishing_api.emails import approval_email, rejection_email, send_best_effort
 from geofishing_api.enums import UserStatus
 from geofishing_api.routers.auth import user_response
-from geofishing_api.schemas import AdminStats, UserListResponse, UserStatusResponse
+from geofishing_api.schemas import (
+    AdminSpotListResponse,
+    AdminSpotMergeRequest,
+    AdminSpotMergeResponse,
+    AdminSpotResponse,
+    AdminSpotUpdateRequest,
+    AdminStats,
+    UserListResponse,
+    UserStatusResponse,
+)
 from geofishing_api.time import isoformat, utc_now
 
 router = APIRouter(prefix="/admin", tags=["Administration"])
+
+
+@router.get("/spots", response_model=AdminSpotListResponse)
+async def spots(
+    _: CurrentAdmin,
+    services: ServicesDep,
+    search: str | None = Query(default=None, max_length=200),
+    include_merged: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> AdminSpotListResponse:
+    rows, total = await services.spots.list_admin(search, include_merged, limit, offset)
+    return AdminSpotListResponse(
+        items=[AdminSpotResponse.model_validate(row) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.put("/spots/{spot_id}", response_model=AdminSpotResponse)
+async def update_spot(
+    spot_id: UUID,
+    body: AdminSpotUpdateRequest,
+    _: CurrentAdmin,
+    services: ServicesDep,
+) -> AdminSpotResponse:
+    outcome, spot = await services.spots.update_admin(
+        str(spot_id),
+        body.name,
+        body.latitude,
+        body.longitude,
+        body.version,
+        isoformat(utc_now()),
+    )
+    if outcome == "not_found" or spot is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Fishing spot not found")
+    if outcome == "conflict":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Fishing spot changed; current version is {spot['version']}",
+        )
+    return AdminSpotResponse.model_validate(spot)
+
+
+@router.post("/spots/{source_id}/merge", response_model=AdminSpotMergeResponse)
+async def merge_spot(
+    source_id: UUID,
+    body: AdminSpotMergeRequest,
+    _: CurrentAdmin,
+    services: ServicesDep,
+) -> AdminSpotMergeResponse:
+    if source_id == body.target_id:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Choose a different target")
+    outcome, target, moved = await services.spots.merge_admin(
+        str(source_id),
+        str(body.target_id),
+        body.source_version,
+        body.target_version,
+        isoformat(utc_now()),
+    )
+    if outcome == "not_found" or target is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Fishing spot not found")
+    if outcome == "conflict":
+        raise HTTPException(status.HTTP_409_CONFLICT, "A fishing spot changed; reload and retry")
+    return AdminSpotMergeResponse(
+        source_id=source_id,
+        target=AdminSpotResponse.model_validate(target),
+        moved_trip_count=moved,
+    )
 
 
 @router.get("/stats", response_model=AdminStats)
