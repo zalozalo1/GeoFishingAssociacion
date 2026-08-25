@@ -92,11 +92,7 @@ export default function MapScreen() {
   return <SafeAreaView edges={['top']} style={styles.safe}>
     <View style={styles.header}>
       <View style={styles.headerCopy}>
-        <Text style={styles.title}>{t('Spot map')}</Text>
-        <Text style={styles.subtitle}>
-          {countLabel(spots.length, 'spot', language)} {t('in view')}
-          {page?.truncated ? ` · ${t('zoom in for more')}` : ''}
-        </Text>
+        <Text style={styles.title}>{t('Map')}</Text>
       </View>
       <Pressable
         accessibilityLabel={t('Refresh fishing spots')}
@@ -223,7 +219,6 @@ const styles = StyleSheet.create({
   },
   headerCopy: { flex: 1, gap: 1 },
   title: { ...type.title, color: colors.ink },
-  subtitle: { ...type.caption, color: colors.muted },
   refresh: {
     width: layout.touch, height: layout.touch, borderRadius: radii.pill,
     backgroundColor: colors.primaryFaint, alignItems: 'center', justifyContent: 'center',

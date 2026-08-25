@@ -43,8 +43,7 @@ export default function LoginScreen() {
           </View>
         </View>
 
-        <Text style={styles.title}>{t('Welcome back')}</Text>
-        <Text style={styles.subtitle}>{t("Sign in to open your fishing journal and the club's shared trips.")}</Text>
+        <Text style={styles.title}>{t('Sign in to your account')}</Text>
 
         <View style={styles.form}>
           <Field
@@ -63,18 +62,17 @@ export default function LoginScreen() {
             label={t('Password')}
             onChangeText={setPassword}
             secureTextEntry={!reveal}
+            trailing={<Pressable
+              accessibilityLabel={t(reveal ? 'Hide password' : 'Show password')}
+              accessibilityRole="button"
+              accessibilityState={{ selected: reveal }}
+              hitSlop={8}
+              onPress={() => setReveal((value) => !value)}
+            >
+              <Ionicons color={colors.muted} name={reveal ? 'eye-off-outline' : 'eye-outline'} size={20} />
+            </Pressable>}
             value={password}
           />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ selected: reveal }}
-            hitSlop={8}
-            onPress={() => setReveal((value) => !value)}
-            style={styles.reveal}
-          >
-            <Ionicons color={colors.muted} name={reveal ? 'eye-off-outline' : 'eye-outline'} size={16} />
-            <Text style={styles.revealText}>{t(reveal ? 'Hide password' : 'Show password')}</Text>
-          </Pressable>
 
           {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
 
@@ -110,10 +108,7 @@ const styles = StyleSheet.create({
   brandName: { ...type.subhead, color: colors.ink },
   brandMeta: { ...type.caption, color: colors.muted },
   title: { ...type.display, fontSize: 34, lineHeight: 40, color: colors.ink },
-  subtitle: { ...type.body, color: colors.muted, marginTop: spacing.sm, marginBottom: spacing.xl },
   form: { gap: spacing.xs },
-  reveal: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', minHeight: 36 },
-  revealText: { ...type.caption, fontWeight: '600', color: colors.muted },
   error: { ...type.callout, color: colors.danger, marginVertical: spacing.sm },
   footer: { ...type.callout, textAlign: 'center', color: colors.muted, marginTop: spacing.xl },
   link: { color: colors.primary, fontWeight: '700' },

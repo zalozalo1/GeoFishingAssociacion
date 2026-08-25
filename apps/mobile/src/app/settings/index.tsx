@@ -91,7 +91,6 @@ export default function Settings() {
           tone="brand"
         />
         <SettingsRow
-          description={t('How the association reaches you')}
           icon="mail-outline"
           label={t('Email')}
           value={user.email}
@@ -108,7 +107,6 @@ export default function Settings() {
       </SettingsGroup>
 
       <SettingsGroup
-        hint={t('Stored on this device. They change how trips read here, never what is saved.')}
         title={t('Preferences')}
       >
         <SettingsChoice
@@ -142,7 +140,7 @@ export default function Settings() {
         <SettingsChoice
           description={t('Which view your profile opens on')}
           icon="albums-outline"
-          label={t('Profile view')}
+          label={t('Profile style')}
           last
           onChange={(value) => preferences.setPreference('profileView', value)}
           options={VIEW_OPTIONS.map((option) => ({ ...option, label: t(option.labelKey) }))}

@@ -13,7 +13,7 @@ export const BAIT_OPTIONS: BaitOption[] = [
   { id: 'corn', label: 'Sweet corn', image: require('../../assets/images/baits/corn.png') },
   { id: 'minnow', label: 'Minnow', image: require('../../assets/images/baits/minnow.png') },
   { id: 'spinner', label: 'Spinner', image: require('../../assets/images/baits/spinner.png') },
-  { id: 'green-worm', label: 'Green worm', image: require('../../assets/images/baits/soft-plastic.png') },
+  { id: 'green-worm', label: 'Green worm', image: require('../../assets/images/baits/green-worm.png') },
   { id: 'soft-plastic', label: 'Soft plastic', image: require('../../assets/images/baits/soft-plastic.png') },
   { id: 'fly', label: 'Fly', image: require('../../assets/images/baits/fly.png') },
   { id: 'other', label: 'Other', image: null },

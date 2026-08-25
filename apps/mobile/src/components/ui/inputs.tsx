@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useState, type ComponentProps } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { colors, radii, spacing, type } from '@/constants/theme';
@@ -14,6 +14,8 @@ interface FieldProps extends ComponentProps<typeof TextInput> {
   /** Shows a live character count once the value approaches `maxLength`. */
   showCount?: boolean;
   containerStyle?: ComponentProps<typeof View>['style'];
+  labelStyle?: ComponentProps<typeof Text>['style'];
+  trailing?: ReactNode;
 }
 
 /**
@@ -22,14 +24,14 @@ interface FieldProps extends ComponentProps<typeof TextInput> {
  * The border reports state in one place: focus, error, and rest are visually distinct, so
  * a member never has to read the helper text to know something is wrong.
  */
-export function Field({ label, hint, error, icon, showCount, containerStyle, ...props }: FieldProps) {
+export function Field({ label, hint, error, icon, showCount, containerStyle, labelStyle, trailing, ...props }: FieldProps) {
   const [focused, setFocused] = useState(false);
   const length = props.value?.length ?? 0;
   const nearLimit = Boolean(showCount && props.maxLength && length > props.maxLength * 0.8);
 
   return <View style={[styles.fieldWrap, containerStyle]}>
     <View style={styles.labelRow}>
-      <Text style={styles.label}>{label}</Text>
+      <Text style={[styles.label, labelStyle]}>{label}</Text>
       {nearLimit ? <Text style={styles.count}>{length}/{props.maxLength}</Text> : null}
     </View>
     <View style={[
@@ -48,6 +50,7 @@ export function Field({ label, hint, error, icon, showCount, containerStyle, ...
         onFocus={(event) => { setFocused(true); props.onFocus?.(event); }}
         style={[styles.input, props.multiline && styles.multiline, props.style]}
       />
+      {trailing}
     </View>
     {error
       ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>

@@ -58,7 +58,7 @@ function RootNavigator() {
       </Stack.Protected>
       <Stack.Protected guard={user?.status === 'active'}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="trip/log" options={{ title: t('New fishing trip'), presentation: 'modal' }} />
+        <Stack.Screen name="trip/log" options={{ title: t('How did you fish?'), presentation: 'modal' }} />
         <Stack.Screen name="trip/edit" options={{ title: t('Edit fishing trip'), presentation: 'modal' }} />
         <Stack.Screen name="trip/[id]" options={{ title: t('Trip') }} />
         <Stack.Screen name="spot/[id]" options={{ title: t('Fishing spot') }} />

@@ -58,7 +58,6 @@ export default function Trips() {
   return <SafeAreaView edges={['top']} style={styles.safe}>
     <View style={styles.header}>
       <Text style={styles.title}>{t('Journal')}</Text>
-      <Text style={styles.subtitle}>{t("Every member's trips, newest first")}</Text>
     </View>
 
     <FlatList
@@ -121,7 +120,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   title: { ...type.display, color: colors.ink },
-  subtitle: { ...type.callout, color: colors.muted },
   content: { width: '100%', maxWidth: layout.maxWidth, alignSelf: 'center', paddingBottom: 96, flexGrow: 1 },
   separator: { height: spacing.sm },
   inlineError: { paddingHorizontal: spacing.lg, paddingTop: spacing.md },

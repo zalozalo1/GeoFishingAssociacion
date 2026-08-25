@@ -50,9 +50,6 @@ export function BaitPicker({ value, onChange }: { value: string[]; onChange: (va
   return <View style={styles.wrap}>
     <View style={styles.labelRow}>
       <Text style={styles.label}>{t('Choose your baits')}</Text>
-      <Text style={styles.hint}>{value.length
-        ? t('%{selected}/%{max} selected', { selected: value.length, max: MAX_BAITS })
-        : t('Tap all you used')}</Text>
     </View>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.options}>
       {BAIT_OPTIONS.map((option) => {
@@ -134,7 +131,6 @@ const styles = StyleSheet.create({
   wrap: { marginBottom: spacing.md, gap: spacing.sm },
   labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   label: { ...type.callout, fontWeight: '700', color: colors.inkSoft },
-  hint: { ...type.caption, color: colors.faint },
   options: { gap: spacing.sm, paddingRight: spacing.xl },
   option: { width: 86, gap: 6, alignItems: 'center', padding: spacing.xs, borderRadius: radii.md },
   selected: { backgroundColor: colors.primaryFaint },

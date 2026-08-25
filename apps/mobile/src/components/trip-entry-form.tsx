@@ -12,7 +12,7 @@ import { BaitPicker } from '@/components/bait-picker';
 import { CompanionsPicker } from '@/components/companions-picker';
 import { SpotSearchField } from '@/components/spot-search-field';
 import { Button, Field } from '@/components/ui';
-import { colors, layout, radii, spacing, type } from '@/constants/theme';
+import { colors, radii, spacing, type } from '@/constants/theme';
 import {
   useNearbySpotsQuery,
   useSaveTripMutation,
@@ -30,7 +30,7 @@ import {
   recordVideoDraft,
   type MediaDraft,
 } from '@/services/media';
-import { getWeatherSuggestion, type WeatherSuggestion } from '@/services/weather';
+import { getWeatherSuggestion } from '@/services/weather';
 import { useAuthStore } from '@/stores/auth-store';
 import { usePreference } from '@/stores/preferences-store';
 import type { Author, FishingMode, NearbySpot, Trip } from '@/types/models';
@@ -43,15 +43,6 @@ const WEATHER_PRESETS = [
   { value: 'Cloudy', icon: 'cloudy-outline' },
   { value: 'Rainy', icon: 'rainy-outline' },
 ] as const;
-
-function weatherIcon(summary: string): keyof typeof Ionicons.glyphMap {
-  const normalized = summary.toLowerCase();
-  if (normalized.includes('rain') || normalized.includes('drizzle')) return 'rainy-outline';
-  if (normalized.includes('snow')) return 'snow-outline';
-  if (normalized.includes('cloud') || normalized.includes('overcast') || normalized.includes('fog')) return 'cloudy-outline';
-  if (normalized.includes('clear') || normalized.includes('sun')) return 'sunny-outline';
-  return 'partly-sunny-outline';
-}
 
 function ModeChoice({ value, onChange }: { value: FishingMode; onChange: (mode: FishingMode) => void }) {
   const { t } = useTranslation();
@@ -115,16 +106,8 @@ function StarRating({ value, onChange }: { value: number | null; onChange: (rati
   </View>;
 }
 
-function WeatherMetric({ icon, value, label }: { icon: keyof typeof Ionicons.glyphMap; value: string; label: string }) {
-  return <View style={styles.weatherMetric}>
-    <Ionicons name={icon} size={18} color={colors.primaryDark} />
-    <Text style={styles.weatherMetricValue}>{value}</Text>
-    <Text style={styles.weatherMetricLabel}>{label}</Text>
-  </View>;
-}
-
 export function TripEntryForm({ trip }: { trip?: Trip }) {
-  const { language, locale, t } = useTranslation();
+  const { language, t } = useTranslation();
   const user = useAuthStore((state) => state.user);
   const network = useNetInfo();
   const { fontScale, width } = useWindowDimensions();
@@ -163,8 +146,6 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
   const [startedAt, setStartedAt] = useState(trip ? new Date(trip.startedAt) : new Date(now.getTime() - 2 * 60 * 60 * 1000));
   const [endedAt, setEndedAt] = useState(trip ? new Date(trip.endedAt) : now);
   const [showMore, setShowMore] = useState(true);
-  const [weather, setWeather] = useState<WeatherSuggestion | null>(null);
-  const [weatherAccepted, setWeatherAccepted] = useState(false);
   const [weatherBusy, setWeatherBusy] = useState(false);
   const [setupPhoto, setSetupPhoto] = useState<MediaDraft | null>(null);
   const [tripMedia, setTripMedia] = useState<MediaDraft[]>([]);
@@ -187,7 +168,7 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
   }, [latitude, longitude, selectedSpot]);
 
   const invalidateSuggestedWeather = () => {
-    setWeather(null); setWeatherAccepted(false); setWeatherSource(null); setWeatherObservedAt(null);
+    setWeatherSource(null); setWeatherObservedAt(null);
   };
 
   const setCoordinates = ({ latitude: nextLat, longitude: nextLng }: { latitude: number; longitude: number }) => {
@@ -216,7 +197,7 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
   const selectSpot = (place: PlaceResult) => setCoordinates(place);
 
   const setManualWeather = (value: string) => {
-    setWeatherSummary(value); setWeatherAccepted(false); setWeatherSource(null); setWeatherObservedAt(null);
+    setWeatherSummary(value); setWeatherSource(null); setWeatherObservedAt(null);
   };
 
   const locate = async () => {
@@ -238,25 +219,18 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
     setWeatherBusy(true);
     try {
       const suggestion = await getWeatherSuggestion(latitude, longitude, startedAt);
-      setWeather(suggestion); setWeatherAccepted(false);
+      setPressure(String(Math.round(suggestion.airPressureHpa)));
+      setAirTemperature(String(Math.round(suggestion.temperatureC)));
+      setWindSpeed(String(Math.round(suggestion.windSpeedKph)));
+      setWeatherSummary(suggestion.weatherSummary);
+      setWeatherSource(suggestion.source);
+      setWeatherObservedAt(suggestion.observedAt);
     } catch (error) {
       Alert.alert(
         t('Weather unavailable'),
         error instanceof Error ? error.message : t('You can enter pressure manually.'),
       );
     } finally { setWeatherBusy(false); }
-  };
-
-  const acceptWeather = () => {
-    if (weather) {
-      setPressure(String(Math.round(weather.airPressureHpa)));
-      setAirTemperature(String(Math.round(weather.temperatureC)));
-      setWindSpeed(String(Math.round(weather.windSpeedKph)));
-      setWeatherSummary(weather.weatherSummary);
-      setWeatherSource(weather.source);
-      setWeatherObservedAt(weather.observedAt);
-      setWeatherAccepted(true);
-    }
   };
 
   const addSetupPhoto = (source: 'camera' | 'library') => {
@@ -444,10 +418,6 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
   };
 
   if (!user) return null;
-  const translateWeather = (summary: string): string => {
-    const preset = WEATHER_PRESETS.find((item) => item.value === summary);
-    return preset ? t(preset.value) : summary;
-  };
   return <View style={styles.form}>
     <SectionTitle number="1" title={t('When did you fish?')} body={t('Choose the start and finish time for this trip.')} />
     <View style={[styles.dateGrid, compact && styles.stackGrid]}>
@@ -457,7 +427,7 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
       <DateRow compact={compact} label={t('End time')} value={endedAt} onChange={(date) => setEndedAt(new Date(endedAt.getFullYear(), endedAt.getMonth(), endedAt.getDate(), date.getHours(), date.getMinutes()))} mode="time" />
     </View>
 
-    <SectionTitle number="2" title={t('Where did you fish?')} body={t('Search the water by name, or tap the map to drop the pin exactly where you want it.')} />
+    <SectionTitle number="2" title={t('Where did you fish?')} />
     <SpotSearchField
       bias={latitude == null || longitude == null ? null : { latitude, longitude }}
       onChangeText={changeSpotName}
@@ -507,7 +477,7 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
         <Text style={styles.reuseText}>{t('Use')}</Text>
       </Pressable>)}
     </View> : null}
-    <Button title={t('Use my current location')} variant="secondary" onPress={() => void locate()} />
+    <Button size="sm" title={t('Use my current location')} variant="secondary" onPress={() => void locate()} />
     <View style={[styles.coordinateRow, compact && styles.stackGrid]}>
       <Field label={t('Latitude')} value={latitude == null ? '' : String(latitude)} onChangeText={(value) => { const n = Number(value); setSelectedSpot(null); setLatitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" containerStyle={[styles.coordinateField, compact && styles.fullWidth]} />
       <Field label={t('Longitude')} value={longitude == null ? '' : String(longitude)} onChangeText={(value) => { const n = Number(value); setSelectedSpot(null); setLongitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" containerStyle={[styles.coordinateField, compact && styles.fullWidth]} />
@@ -519,7 +489,7 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
     <Field label={t('Rod and setup')} value={equipment} onChangeText={setEquipment} placeholder={t('Rod, reel, line and rig…')} />
     <Pressable accessibilityRole="button" accessibilityLabel={t('Add a bait or setup photo')} onPress={chooseSetupPhoto} style={({ pressed }) => [styles.photoButton, pressed && styles.pressed]}>
       <View style={styles.photoButtonIcon}><Ionicons name="camera-outline" size={24} color={colors.primaryDark} /></View>
-      <View style={styles.photoButtonCopy}><Text style={styles.photoButtonTitle}>{t(setupPhoto ? 'Change bait or setup photo' : 'Add a bait or setup photo')}</Text><Text style={styles.photoButtonBody}>{t('Take a clear photo of the bait, rod, or rig.')}</Text></View>
+      <View style={styles.photoButtonCopy}><Text style={styles.photoButtonTitle}>{t(setupPhoto ? 'Change bait or setup photo' : 'Add a bait or setup photo')}</Text></View>
       <Ionicons name="chevron-forward" size={19} color={colors.muted} />
     </Pressable>
     {setupPhoto ? <View style={styles.setupPreview}>
@@ -539,30 +509,13 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
           <Text numberOfLines={2} style={[styles.weatherPresetText, weatherSummary === preset.value && styles.weatherPresetTextSelected]}>{t(preset.value)}</Text>
         </Pressable>)}
       </View>
-      <View style={styles.selectedWeather}>
-        <Ionicons name={weatherSummary ? weatherIcon(weatherSummary) : 'help-circle-outline'} size={21} color={weatherSummary ? colors.primaryDark : colors.muted} />
-        <View style={styles.selectedWeatherCopy}><Text style={styles.selectedWeatherLabel}>{t('Selected weather')}</Text><Text style={[styles.selectedWeatherValue, !weatherSummary && styles.selectedWeatherEmpty]}>{weatherSummary ? translateWeather(weatherSummary) : t('Not selected yet')}</Text></View>
-      </View>
-      {weatherSource ? <View style={styles.weatherProvenance}><Ionicons name="checkmark-circle" size={17} color={colors.primaryDark} /><Text style={styles.weatherProvenanceText}>{t('Historical weather from %{source}%{observedAt}', { source: weatherSource, observedAt: weatherObservedAt ? ` · ${new Date(weatherObservedAt).toLocaleString(locale)}` : '' })}</Text></View> : null}
     </View>
     <Button title={t(weatherBusy ? 'Checking conditions…' : 'Suggest from weather')} variant="secondary" busy={weatherBusy} onPress={() => void suggestWeather()} />
-    {weather ? <View style={styles.weatherCard}>
-      <View style={styles.weatherSuggestionTop}>
-        <View style={styles.weatherIcon}><Ionicons name={weatherIcon(weather.weatherSummary)} size={27} color={colors.primaryDark} /></View>
-        <View style={styles.weatherCopy}><Text style={styles.weatherTitle}>{translateWeather(weather.weatherSummary)}</Text><Text style={styles.source}>{t('Historical suggestion · %{date}', { date: new Date(weather.observedAt).toLocaleString(locale) })}</Text></View>
-        <Pressable accessibilityRole="button" accessibilityState={{ selected: weatherAccepted }} onPress={acceptWeather} style={[styles.useButton, weatherAccepted && styles.usedButton]}><Text style={styles.useText}>{t(weatherAccepted ? 'Added' : 'Use details')}</Text></Pressable>
-      </View>
-      <View style={styles.weatherMetrics}>
-        <WeatherMetric icon="thermometer-outline" value={`${Math.round(weather.temperatureC)}°`} label={t('Air')} />
-        <WeatherMetric icon="leaf-outline" value={`${Math.round(weather.windSpeedKph)}`} label={t('km/h wind')} />
-        <WeatherMetric icon="speedometer-outline" value={`${Math.round(weather.airPressureHpa)}`} label="hPa" />
-      </View>
-    </View> : null}
     <View style={[styles.conditionGrid, compact && styles.stackGrid]}>
-      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label={t('Air temperature °C')} value={airTemperature} onChangeText={setAirTemperature} keyboardType="decimal-pad" placeholder={t('e.g. 18')} />
-      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label={t('Wind speed km/h')} value={windSpeed} onChangeText={setWindSpeed} keyboardType="decimal-pad" placeholder={t('e.g. 12')} />
-      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label={t('Pressure hPa')} value={pressure} onChangeText={setPressure} keyboardType="decimal-pad" placeholder={t('e.g. 1013')} />
-      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label={t('Water temperature °C')} value={waterTemperature} onChangeText={setWaterTemperature} keyboardType="decimal-pad" placeholder={t('Optional')} />
+      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} labelStyle={styles.conditionLabel} label={t('Air temperature °C')} value={airTemperature} onChangeText={setAirTemperature} keyboardType="decimal-pad" placeholder={t('e.g. 18')} />
+      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} labelStyle={styles.conditionLabel} label={t('Wind speed km/h')} value={windSpeed} onChangeText={setWindSpeed} keyboardType="decimal-pad" placeholder={t('e.g. 12')} />
+      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} labelStyle={styles.conditionLabel} label={t('Pressure hPa')} value={pressure} onChangeText={setPressure} keyboardType="decimal-pad" placeholder={t('e.g. 1013')} />
+      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} labelStyle={styles.conditionLabel} label={t('Water temperature °C')} value={waterTemperature} onChangeText={setWaterTemperature} keyboardType="decimal-pad" placeholder={t('Optional')} />
     </View>
     <Field label={t('Weather description (optional)')} value={weatherDescription} onChangeText={setWeatherDescription} maxLength={1000} placeholder={t('Anything unusual—sudden wind, fog, changing conditions…')} multiline />
 
@@ -585,12 +538,12 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
     <>
       <SectionTitle number="5" title={t('Review the catching')} body={t('Rate how the catching went and leave a short description.')} />
       <StarRating value={catchRating} onChange={setCatchRating} />
-      <Field label={t('Description')} value={catchReview} onChangeText={setCatchReview} maxLength={2000} placeholder={t('What made the catching good, difficult, or memorable?')} multiline />
+      <Field label={t('Description')} value={catchReview} onChangeText={setCatchReview} maxLength={2000} placeholder={t('Describe this fishing trip—what made it interesting?')} multiline />
 
       <View style={styles.tripMediaHead}>
         <View style={styles.tripMediaCopy}>
-          <Text style={styles.tripMediaTitle}>{t('Trip media')}</Text>
-          <Text style={styles.tripMediaBody}>{t('Keep up to %{media} photos and videos with this trip. Videos can run up to %{seconds} seconds.', { media: MAX_TRIP_MEDIA, seconds: MAX_VIDEO_SECONDS })}</Text>
+          <Text style={styles.tripMediaTitle}>{t('Upload memories')}</Text>
+          <Text style={styles.tripMediaBody}>{t('You can upload up to %{media} photos; videos can be up to %{seconds} seconds.', { media: MAX_TRIP_MEDIA, seconds: MAX_VIDEO_SECONDS })}</Text>
         </View>
         {totalMediaCount ? <Text style={styles.mediaCount}>{totalMediaCount}/{MAX_TRIP_MEDIA}</Text> : null}
       </View>
@@ -676,52 +629,17 @@ const styles = StyleSheet.create({
   weatherFieldBody: { ...type.caption, color: colors.muted },
   weatherPresets: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md },
   weatherPreset: {
-    flexGrow: 1, flexBasis: '21%', minHeight: 74, paddingHorizontal: 4, paddingVertical: spacing.sm,
+    flexGrow: 0, flexBasis: '22%', minHeight: 74, paddingHorizontal: 4, paddingVertical: spacing.sm,
     borderRadius: radii.md, borderWidth: 1.5, borderColor: colors.borderSoft, backgroundColor: colors.surface,
     alignItems: 'center', justifyContent: 'center', gap: 5,
   },
   weatherPresetCompact: { flexBasis: '46%' },
   weatherPresetSelected: { borderColor: colors.primary, backgroundColor: colors.primaryFaint },
-  weatherPresetText: { ...type.caption, fontSize: 11, fontWeight: '600', color: colors.muted, textAlign: 'center' },
+  weatherPresetText: { ...type.caption, fontSize: 10, lineHeight: 13, fontWeight: '600', color: colors.muted, textAlign: 'center' },
   weatherPresetTextSelected: { color: colors.primaryDark },
-  selectedWeather: {
-    minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.md, borderRadius: radii.md, backgroundColor: colors.surfaceSunken,
-    marginBottom: spacing.sm,
-  },
-  selectedWeatherCopy: { flex: 1, gap: 2 },
-  selectedWeatherLabel: { ...type.overline, color: colors.muted },
-  selectedWeatherValue: { ...type.bodyStrong, fontWeight: '700', color: colors.ink },
-  selectedWeatherEmpty: { color: colors.faint, fontWeight: '500' },
-  weatherProvenance: {
-    flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, padding: spacing.md,
-    borderRadius: radii.md, backgroundColor: colors.primaryFaint,
-  },
-  weatherProvenanceText: { flex: 1, ...type.caption, fontWeight: '600', color: colors.primaryDark },
-  weatherCard: { borderRadius: radii.lg, backgroundColor: colors.primaryFaint, padding: spacing.lg, gap: spacing.md },
-  weatherSuggestionTop: { flexDirection: 'row', gap: spacing.md, alignItems: 'center' },
-  weatherIcon: {
-    width: 46, height: 46, borderRadius: radii.md, backgroundColor: colors.surface,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  weatherCopy: { flex: 1, gap: 2 },
-  weatherTitle: { ...type.subhead, color: colors.ink },
-  source: { ...type.caption, fontSize: 11, color: colors.muted },
-  weatherMetrics: { flexDirection: 'row', gap: spacing.sm },
-  weatherMetric: {
-    flex: 1, minHeight: 70, borderRadius: radii.md, backgroundColor: colors.surface,
-    alignItems: 'center', justifyContent: 'center', padding: spacing.xs, gap: 2,
-  },
-  weatherMetricValue: { ...type.bodyStrong, fontWeight: '700', color: colors.ink },
-  weatherMetricLabel: { ...type.caption, fontSize: 10, color: colors.muted, textAlign: 'center' },
-  useButton: {
-    minWidth: 88, minHeight: layout.touch, paddingHorizontal: spacing.md, borderRadius: radii.pill,
-    backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center',
-  },
-  useText: { ...type.callout, fontWeight: '800', color: colors.navyDeep },
-  usedButton: { backgroundColor: colors.primarySoft },
   conditionGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' },
   conditionField: { width: '48%' },
+  conditionLabel: { fontSize: 11, lineHeight: 14 },
   moreButton: {
     minHeight: 52, borderRadius: radii.md, backgroundColor: colors.surfaceSunken, paddingHorizontal: spacing.lg,
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',

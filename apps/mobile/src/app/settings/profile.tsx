@@ -112,10 +112,9 @@ export default function EditProfile() {
       <ProfileHeader onEditPhoto={() => setSlot('avatar')} user={user} />
 
       <SettingsScreenContent>
-        <SettingsGroup hint={t('Shown wherever you appear in the association journal.')} title={t('Images')}>
+        <SettingsGroup title={t('Images')}>
           <SettingsRow
             busy={busy}
-            description={t(user.avatar ? 'Tap to replace or remove' : 'Members see your initials')}
             icon="person-circle-outline"
             label={t(SLOT_LABEL.avatar)}
             onPress={() => setSlot('avatar')}
@@ -124,7 +123,6 @@ export default function EditProfile() {
           />
           <SettingsRow
             busy={busy}
-            description={t(user.cover ? 'Tap to replace or remove' : 'The club cover is used')}
             icon="image-outline"
             label={t(SLOT_LABEL.cover)}
             last
