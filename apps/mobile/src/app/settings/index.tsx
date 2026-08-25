@@ -11,6 +11,8 @@ import {
   type SegmentOption,
 } from '@/components/ui';
 import { colors, spacing, type } from '@/constants/theme';
+import { LANGUAGE_OPTIONS, type TranslationKey } from '@/i18n';
+import { useTranslation } from '@/i18n/use-translation';
 import { useAuthStore } from '@/stores/auth-store';
 import {
   usePreferencesStore,
@@ -19,22 +21,23 @@ import {
 } from '@/stores/preferences-store';
 import type { FishingMode } from '@/types/models';
 
-const UNIT_OPTIONS: readonly SegmentOption<UnitSystem>[] = [
-  { value: 'metric', label: 'Metric', icon: 'thermometer-outline' },
-  { value: 'imperial', label: 'Imperial', icon: 'speedometer-outline' },
+const UNIT_OPTIONS: readonly (SegmentOption<UnitSystem> & { labelKey: TranslationKey })[] = [
+  { value: 'metric', label: 'Metric', labelKey: 'Metric', icon: 'thermometer-outline' },
+  { value: 'imperial', label: 'Imperial', labelKey: 'Imperial', icon: 'speedometer-outline' },
 ];
 
-const MODE_OPTIONS: readonly SegmentOption<FishingMode>[] = [
-  { value: 'shore', label: 'Shore', icon: 'walk-outline' },
-  { value: 'boat', label: 'Boat', icon: 'boat-outline' },
+const MODE_OPTIONS: readonly (SegmentOption<FishingMode> & { labelKey: TranslationKey })[] = [
+  { value: 'shore', label: 'Shore', labelKey: 'Shore', icon: 'walk-outline' },
+  { value: 'boat', label: 'Boat', labelKey: 'Boat', icon: 'boat-outline' },
 ];
 
-const VIEW_OPTIONS: readonly SegmentOption<ProfileView>[] = [
-  { value: 'grid', label: 'Photos', icon: 'grid-outline' },
-  { value: 'list', label: 'Posts', icon: 'reorder-four-outline' },
+const VIEW_OPTIONS: readonly (SegmentOption<ProfileView> & { labelKey: TranslationKey })[] = [
+  { value: 'grid', label: 'Photos', labelKey: 'Photos', icon: 'grid-outline' },
+  { value: 'list', label: 'Posts', labelKey: 'Posts', icon: 'reorder-four-outline' },
 ];
 
 export default function Settings() {
+  const { t } = useTranslation();
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
   const refreshProfile = useAuthStore((state) => state.refreshProfile);
@@ -45,12 +48,12 @@ export default function Settings() {
   if (!user) return null;
 
   const signOut = () => Alert.alert(
-    'Sign out?',
-    'This device forgets your session and the journal cached on it. Your trips stay in the association journal.',
+    t('Sign out?'),
+    t('This device forgets your session and the journal cached on it. Your trips stay in the association journal.'),
     [
-      { text: 'Stay signed in', style: 'cancel' },
+      { text: t('Stay signed in'), style: 'cancel' },
       {
-        text: 'Sign out',
+        text: t('Sign out'),
         style: 'destructive',
         onPress: () => void logout().then(() => router.replace('/(auth)/login')),
       },
@@ -72,107 +75,121 @@ export default function Settings() {
     ]);
     setClearing(false);
     Alert.alert(
-      cleared.every(Boolean) ? 'Cached media cleared' : 'Cache partly cleared',
-      'Photos and clips download again the next time you open a trip.',
+      t(cleared.every(Boolean) ? 'Cached media cleared' : 'Cache partly cleared'),
+      t('Photos and clips download again the next time you open a trip.'),
     );
   };
 
   return <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
     <SettingsScreenContent>
-      <SettingsGroup title="Profile">
+      <SettingsGroup title={t('Profile')}>
         <SettingsRow
-          description="Name, bio, profile picture and cover image"
+          description={t('Name, bio, profile picture and cover image')}
           icon="person-circle-outline"
-          label="Edit profile"
+          label={t('Edit profile')}
           onPress={() => router.push('/settings/profile')}
           tone="brand"
         />
         <SettingsRow
-          description="How the association reaches you"
+          description={t('How the association reaches you')}
           icon="mail-outline"
-          label="Email"
+          label={t('Email')}
           value={user.email}
         />
         <SettingsRow
-          description={user.emailVerified ? 'Confirmed' : 'Not confirmed yet'}
+          description={t(user.emailVerified ? 'Confirmed' : 'Not confirmed yet')}
           icon={user.role === 'admin' ? 'shield-checkmark-outline' : 'ribbon-outline'}
-          label="Membership"
+          label={t('Membership')}
           last
-          value={user.role === 'admin' ? `${user.status} · admin` : user.status}
+          value={user.role === 'admin'
+            ? t('%{status} · admin', { status: t(user.status) })
+            : t(user.status)}
         />
       </SettingsGroup>
 
       <SettingsGroup
-        hint="Stored on this device. They change how trips read here, never what is saved."
-        title="Preferences"
+        hint={t('Stored on this device. They change how trips read here, never what is saved.')}
+        title={t('Preferences')}
       >
         <SettingsChoice
-          description="Temperature, wind and pressure across the journal"
+          description={t('App language on this device')}
+          icon="language-outline"
+          label={t('Language')}
+          onChange={(value) => preferences.setPreference('language', value)}
+          options={LANGUAGE_OPTIONS.map((option) => ({
+            value: option.value,
+            label: t(option.labelKey),
+            icon: option.value === 'ka' ? 'text-outline' : 'language-outline',
+          }))}
+          value={preferences.language}
+        />
+        <SettingsChoice
+          description={t('Temperature, wind and pressure across the journal')}
           icon="options-outline"
-          label="Units"
+          label={t('Units')}
           onChange={(value) => preferences.setPreference('units', value)}
-          options={UNIT_OPTIONS}
+          options={UNIT_OPTIONS.map((option) => ({ ...option, label: t(option.labelKey) }))}
           value={preferences.units}
         />
         <SettingsChoice
-          description="Pre-selected on a new trip; still changeable per trip"
+          description={t('Pre-selected on a new trip; still changeable per trip')}
           icon="fish-outline"
-          label="Usual fishing style"
+          label={t('Usual fishing style')}
           onChange={(value) => preferences.setPreference('defaultFishingMode', value)}
-          options={MODE_OPTIONS}
+          options={MODE_OPTIONS.map((option) => ({ ...option, label: t(option.labelKey) }))}
           value={preferences.defaultFishingMode}
         />
         <SettingsChoice
-          description="Which view your profile opens on"
+          description={t('Which view your profile opens on')}
           icon="albums-outline"
-          label="Profile view"
+          label={t('Profile view')}
           last
           onChange={(value) => preferences.setPreference('profileView', value)}
-          options={VIEW_OPTIONS}
+          options={VIEW_OPTIONS.map((option) => ({ ...option, label: t(option.labelKey) }))}
           value={preferences.profileView}
         />
       </SettingsGroup>
 
-      <SettingsGroup title="Account & storage">
+      <SettingsGroup title={t('Account & storage')}>
         <SettingsRow
           busy={busy}
-          description="Check your membership status with the association"
+          description={t('Check your membership status with the association')}
           icon="refresh-outline"
-          label="Refresh account"
+          label={t('Refresh account')}
           onPress={() => void refreshProfile()}
         />
         <SettingsRow
           busy={clearing}
-          description="Frees space; media downloads again when you need it"
+          description={t('Frees space; media downloads again when you need it')}
           icon="trash-bin-outline"
-          label="Clear cached media"
+          label={t('Clear cached media')}
           last
           onPress={() => void clearMediaCache()}
         />
       </SettingsGroup>
 
-      <SettingsGroup title="About">
+      <SettingsGroup title={t('About')}>
         <SettingsRow
-          description="Version, licences and how to reach the association"
+          description={t('Version, licences and how to reach the association')}
           icon="information-circle-outline"
-          label="About GeoFishing"
+          label={t('About GeoFishing')}
           last
           onPress={() => router.push('/settings/about')}
         />
       </SettingsGroup>
 
-      <SettingsGroup title="Session">
+      <SettingsGroup title={t('Session')}>
         <SettingsRow
-          description="Clears this device's session and cached journal"
+          description={t("Clears this device's session and cached journal")}
           icon="log-out-outline"
-          label="Sign out"
+          label={t('Sign out')}
           last
           onPress={signOut}
           tone="danger"
         />
       </SettingsGroup>
 
-      <Text style={styles.footer}>Signed in as {user.email}</Text>
+      <Text style={styles.footer}>{t('Signed in as %{email}', { email: user.email })}</Text>
     </SettingsScreenContent>
   </ScrollView>;
 }

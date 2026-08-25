@@ -27,6 +27,7 @@ import {
 import { colors, layout, spacing, type } from '@/constants/theme';
 import { useTripCardActions } from '@/hooks/use-trip-actions';
 import { useTripsQuery } from '@/hooks/use-trips';
+import { useTranslation } from '@/i18n/use-translation';
 import { useAuthStore } from '@/stores/auth-store';
 import { usePreference, type ProfileView } from '@/stores/preferences-store';
 import type { TripFeedItem } from '@/types/models';
@@ -40,6 +41,7 @@ const MODES: readonly SegmentOption<ProfileView>[] = [
 const GRID_GAP = 2;
 
 export default function Profile() {
+  const { language, t } = useTranslation();
   const user = useAuthStore((state) => state.user);
   const refreshProfile = useAuthStore((state) => state.refreshProfile);
   const busy = useAuthStore((state) => state.busy);
@@ -104,7 +106,10 @@ export default function Profile() {
         </View> : null}
 
         <View style={styles.modeRow}>
-          <SegmentedControl onChange={setMode} options={MODES} value={mode} />
+          <SegmentedControl onChange={setMode} options={MODES.map((option) => ({
+            ...option,
+            label: t(option.value === 'grid' ? 'Photos' : 'Posts'),
+          }))} value={mode} />
         </View>
       </View>}
       ListEmptyComponent={tripsQuery.isPending
@@ -113,9 +118,9 @@ export default function Profile() {
         </View>
         : <EmptyState
           icon="journal-outline"
-          title="No trips yet"
-          body="Save a fishing trip and it appears here, and on the club journal for every member."
-          action={<Button icon="add" title="Log a trip" onPress={() => router.push('/trip/log')} />}
+          title={t('No trips yet')}
+          body={t('Save a fishing trip and it appears here, and on the club journal for every member.')}
+          action={<Button icon="add" title={t('Log a trip')} onPress={() => router.push('/trip/log')} />}
         />}
       ListFooterComponent={tripsQuery.isFetchingNextPage
         ? <ActivityIndicator color={colors.primary} style={styles.footerLoader} />
@@ -125,7 +130,7 @@ export default function Profile() {
           </View>
           : null}
       renderItem={({ item }) => mode === 'grid'
-        ? <GridTile item={item} size={tile} onOpen={() => openTrip(item)} />
+        ? <GridTile item={item} language={language} size={tile} onOpen={() => openTrip(item)} />
         : <TripPostCard
           item={item}
           onDelete={confirmDelete}
@@ -145,9 +150,18 @@ export default function Profile() {
  * clip shows the same named tile as one with no media, badged with a camera. The clip
  * plays on the trip's own page.
  */
-function GridTile({ item, size, onOpen }: { item: TripFeedItem; size: number; onOpen: () => void }) {
+function GridTile({ item, language, size, onOpen }: {
+  item: TripFeedItem;
+  language: ReturnType<typeof useTranslation>['language'];
+  size: number;
+  onOpen: () => void;
+}) {
+  const { t } = useTranslation();
   return <Pressable
-    accessibilityLabel={`Trip at ${item.spotName}, ${shortDate(item.startedAt)}`}
+    accessibilityLabel={t('Trip at %{spot}, %{date}', {
+      spot: item.spotName,
+      date: shortDate(item.startedAt, language),
+    })}
     accessibilityRole="button"
     onPress={onOpen}
     style={({ pressed }) => [{ width: size, height: size }, styles.tile, pressed && styles.tilePressed]}

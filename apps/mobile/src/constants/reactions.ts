@@ -1,13 +1,14 @@
 import type { Ionicons } from '@expo/vector-icons';
 
 import { colors } from '@/constants/theme';
+import type { TranslationKey } from '@/i18n';
 import type { Reaction } from '@/types/models';
 
 export interface ReactionStyle {
   icon: keyof typeof Ionicons.glyphMap;
   outlineIcon: keyof typeof Ionicons.glyphMap;
   /** The word a member reads on the button once the reaction is theirs. */
-  label: string;
+  label: TranslationKey;
   /** The word used when counting other members: "3 nice catches". */
   plural: string;
   tint: string;

@@ -4,6 +4,7 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 
 import { BAIT_OPTIONS } from '@/constants/baits';
 import { colors, radii, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 import { MAX_BAITS } from '@/services/trip-contract';
 
 const PRESET_LABELS = new Set(
@@ -21,6 +22,7 @@ const sameBait = (left: string, right: string) => left.toLocaleLowerCase() === r
  * off the preset shelf added by name.
  */
 export function BaitPicker({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) {
+  const { t } = useTranslation();
   const [customDraft, setCustomDraft] = useState('');
   const customBaits = value.filter((bait) => !PRESET_LABELS.has(bait.toLocaleLowerCase()));
   const [otherOpen, setOtherOpen] = useState(customBaits.length > 0);
@@ -47,8 +49,10 @@ export function BaitPicker({ value, onChange }: { value: string[]; onChange: (va
 
   return <View style={styles.wrap}>
     <View style={styles.labelRow}>
-      <Text style={styles.label}>Choose your baits</Text>
-      <Text style={styles.hint}>{value.length ? `${value.length}/${MAX_BAITS} selected` : 'Tap all you used'}</Text>
+      <Text style={styles.label}>{t('Choose your baits')}</Text>
+      <Text style={styles.hint}>{value.length
+        ? t('%{selected}/%{max} selected', { selected: value.length, max: MAX_BAITS })
+        : t('Tap all you used')}</Text>
     </View>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.options}>
       {BAIT_OPTIONS.map((option) => {
@@ -56,7 +60,7 @@ export function BaitPicker({ value, onChange }: { value: string[]; onChange: (va
         const isSelected = isOther ? otherOpen || customBaits.length > 0 : value.some((bait) => sameBait(bait, option.label));
         const unavailable = !isSelected && full && !isOther;
         return <Pressable
-          accessibilityLabel={option.label}
+          accessibilityLabel={t(option.label)}
           accessibilityRole="checkbox"
           accessibilityState={{ checked: isSelected, disabled: unavailable }}
           disabled={unavailable}
@@ -75,7 +79,7 @@ export function BaitPicker({ value, onChange }: { value: string[]; onChange: (va
               : <Ionicons name="add" size={28} color={colors.primaryDark} />}
             {isSelected ? <View style={styles.check}><Ionicons name="checkmark" size={13} color={colors.white} /></View> : null}
           </View>
-          <Text numberOfLines={1} style={[styles.optionLabel, isSelected && styles.selectedLabel]}>{option.label}</Text>
+          <Text numberOfLines={1} style={[styles.optionLabel, isSelected && styles.selectedLabel]}>{t(option.label)}</Text>
         </Pressable>;
       })}
     </ScrollView>
@@ -84,7 +88,7 @@ export function BaitPicker({ value, onChange }: { value: string[]; onChange: (va
       {customBaits.map((bait) => <View key={bait} style={styles.customChip}>
         <Text numberOfLines={1} style={styles.customChipText}>{bait}</Text>
         <Pressable
-          accessibilityLabel={`Remove ${bait}`}
+          accessibilityLabel={t('Remove %{name}', { name: bait })}
           accessibilityRole="button"
           hitSlop={8}
           onPress={() => toggle(bait)}
@@ -96,19 +100,21 @@ export function BaitPicker({ value, onChange }: { value: string[]; onChange: (va
 
     {otherOpen ? <View style={styles.customRow}>
       <TextInput
-        accessibilityLabel="Other bait"
+        accessibilityLabel={t('Other bait')}
         autoCorrect={false}
         editable={!full}
         onChangeText={setCustomDraft}
         onSubmitEditing={addCustom}
-        placeholder={full ? `You can list ${MAX_BAITS} baits` : 'Type a bait and add it'}
+        placeholder={full
+          ? t('You can list %{max} baits', { max: MAX_BAITS })
+          : t('Type a bait and add it')}
         placeholderTextColor={colors.faint}
         returnKeyType="done"
         style={styles.customInput}
         value={customDraft}
       />
       <Pressable
-        accessibilityLabel="Add this bait"
+        accessibilityLabel={t('Add this bait')}
         accessibilityRole="button"
         disabled={!customDraft.trim() || full}
         onPress={addCustom}

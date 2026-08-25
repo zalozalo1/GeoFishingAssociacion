@@ -10,6 +10,7 @@
     "ios": {
       "bundleIdentifier": "ge.geofishing.association",
       "infoPlist": {
+        "CFBundleAllowMixedLocalizations": true,
         "NSLocationWhenInUseUsageDescription": "GeoFishing uses your location to save the fishing spot for a completed trip.",
         "NSPhotoLibraryUsageDescription": "GeoFishing lets you add photos and videos to completed fishing trips.",
         "NSCameraUsageDescription": "GeoFishing lets you take a setup photo or record a short clip for a completed fishing trip.",
@@ -57,8 +58,22 @@
         }
       ],
       "expo-video",
-      "@react-native-community/datetimepicker"
+      "@react-native-community/datetimepicker",
+      [
+        "expo-localization",
+        {
+          "supportedLocales": {
+            "ios": ["ka", "en", "ru"],
+            "android": ["ka", "en", "ru"]
+          }
+        }
+      ]
     ],
+    "locales": {
+      "ka": "./locales/ka.json",
+      "en": "./locales/en.json",
+      "ru": "./locales/ru.json"
+    },
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true

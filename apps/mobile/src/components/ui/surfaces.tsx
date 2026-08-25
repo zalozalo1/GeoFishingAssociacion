@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { colors, radii, shadow, spacing, tintForName, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -44,10 +45,11 @@ export function Avatar({ name, size = 42, ring = false, style }: {
   ring?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
+  const { t } = useTranslation();
   const initials = name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('') || 'A';
   const tint = tintForName(name || 'A');
   return <View
-    accessibilityLabel={`${name} avatar`}
+    accessibilityLabel={t('%{name} avatar', { name })}
     style={[
       styles.avatar,
       { width: size, height: size, borderRadius: size / 2, backgroundColor: tint.background },

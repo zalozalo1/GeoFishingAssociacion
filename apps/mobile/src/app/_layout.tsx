@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui';
 import { colors, radii, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 import { ServerStateProvider } from '@/services/query-client';
 import { useAuthStore } from '@/stores/auth-store';
 import { usePreferencesStore } from '@/stores/preferences-store';
@@ -23,20 +24,22 @@ function RootNavigator() {
   const busy = useAuthStore((state) => state.busy);
   const verificationError = useAuthStore((state) => state.verificationError);
   const hydratePreferences = usePreferencesStore((state) => state.hydrate);
+  const preferencesHydrated = usePreferencesStore((state) => state.hydrated);
+  const { t } = useTranslation();
   useEffect(() => { void bootstrap(); }, [bootstrap]);
   // Device preferences are not part of the session, so they load alongside it rather than
   // after it: they decide what the first screen renders, signed in or not.
   useEffect(() => { void hydratePreferences(); }, [hydratePreferences]);
 
-  if (!ready) return <View style={styles.gate}><ActivityIndicator size="large" color={colors.primary} /></View>;
+  if (!ready || !preferencesHydrated) return <View style={styles.gate}><ActivityIndicator size="large" color={colors.primary} /></View>;
   if (verificationError) return <SafeAreaView style={styles.gate}>
     <View style={styles.retryCard}>
       <View style={styles.retryIcon}><Text style={styles.retryGlyph}>!</Text></View>
-      <Text style={styles.retryTitle}>Connection needed</Text>
-      <Text style={styles.retryBody}>GeoFishing must verify your account before opening your journal.</Text>
+      <Text style={styles.retryTitle}>{t('Connection needed')}</Text>
+      <Text style={styles.retryBody}>{t('GeoFishing must verify your account before opening your journal.')}</Text>
       <Text accessibilityLiveRegion="polite" style={styles.retryError}>{verificationError}</Text>
-      <Button icon="refresh" title="Try again" busy={busy} onPress={() => void retryVerification()} />
-      <Button title="Sign out" variant="ghost" disabled={busy} onPress={() => void logout()} />
+      <Button icon="refresh" title={t('Try again')} busy={busy} onPress={() => void retryVerification()} />
+      <Button title={t('Sign out')} variant="ghost" disabled={busy} onPress={() => void logout()} />
     </View>
   </SafeAreaView>;
 
@@ -55,13 +58,13 @@ function RootNavigator() {
       </Stack.Protected>
       <Stack.Protected guard={user?.status === 'active'}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="trip/log" options={{ title: 'New fishing trip', presentation: 'modal' }} />
-        <Stack.Screen name="trip/edit" options={{ title: 'Edit fishing trip', presentation: 'modal' }} />
-        <Stack.Screen name="trip/[id]" options={{ title: 'Trip' }} />
-        <Stack.Screen name="spot/[id]" options={{ title: 'Fishing spot' }} />
-        <Stack.Screen name="settings/index" options={{ title: 'Settings' }} />
-        <Stack.Screen name="settings/profile" options={{ title: 'Edit profile' }} />
-        <Stack.Screen name="settings/about" options={{ title: 'About' }} />
+        <Stack.Screen name="trip/log" options={{ title: t('New fishing trip'), presentation: 'modal' }} />
+        <Stack.Screen name="trip/edit" options={{ title: t('Edit fishing trip'), presentation: 'modal' }} />
+        <Stack.Screen name="trip/[id]" options={{ title: t('Trip') }} />
+        <Stack.Screen name="spot/[id]" options={{ title: t('Fishing spot') }} />
+        <Stack.Screen name="settings/index" options={{ title: t('Settings') }} />
+        <Stack.Screen name="settings/profile" options={{ title: t('Edit profile') }} />
+        <Stack.Screen name="settings/about" options={{ title: t('About') }} />
       </Stack.Protected>
     </Stack>
   </>;

@@ -3,6 +3,7 @@ import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { SettingsGroup, SettingsRow, SettingsScreenContent } from '@/components/ui';
 import { colors, radii, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 import { apiUrl } from '@/services/api';
 
 const SUPPORT_EMAIL = 'info@geofishing.ge';
@@ -17,6 +18,7 @@ function apiHost(): string {
 }
 
 export default function About() {
+  const { t } = useTranslation();
   const version = Constants.expoConfig?.version ?? '1.0.0';
   const build = Constants.expoConfig?.runtimeVersion;
 
@@ -24,29 +26,28 @@ export default function About() {
     <SettingsScreenContent>
       <View style={styles.hero}>
         <View style={styles.heroBubble} />
-        <Text style={styles.heroTitle}>GeoFishing Associacion</Text>
+        <Text style={styles.heroTitle}>{t('GeoFishing Associacion')}</Text>
         <Text style={styles.heroBody}>
-          A shared journal of the association&apos;s fishing: where members fished, what they used
-          and how the day went.
+          {t("A shared journal of the association's fishing: where members fished, what they used and how the day went.")}
         </Text>
       </View>
 
-      <SettingsGroup title="This build">
-        <SettingsRow icon="pricetag-outline" label="Version" value={version} />
+      <SettingsGroup title={t('This build')}>
+        <SettingsRow icon="pricetag-outline" label={t('Version')} value={version} />
         <SettingsRow
           icon="server-outline"
-          label="Connected to"
+          label={t('Connected to')}
           last={!build}
           value={apiHost()}
         />
-        {build ? <SettingsRow icon="construct-outline" label="Runtime" last value={String(build)} /> : null}
+        {build ? <SettingsRow icon="construct-outline" label={t('Runtime')} last value={String(build)} /> : null}
       </SettingsGroup>
 
-      <SettingsGroup title="Get in touch">
+      <SettingsGroup title={t('Get in touch')}>
         <SettingsRow
-          description="Membership questions, or something wrong in the app"
+          description={t('Membership questions, or something wrong in the app')}
           icon="mail-outline"
-          label="Email the association"
+          label={t('Email the association')}
           last
           onPress={() => void Linking.openURL(`mailto:${SUPPORT_EMAIL}`)}
           value={SUPPORT_EMAIL}
@@ -54,8 +55,7 @@ export default function About() {
       </SettingsGroup>
 
       <Text style={styles.legal}>
-        Trips, photos and comments are visible to every approved member of the association.
-        Location is recorded only for the spots you choose to save.
+        {t('Trips, photos and comments are visible to every approved member of the association. Location is recorded only for the spots you choose to save.')}
       </Text>
     </SettingsScreenContent>
   </ScrollView>;

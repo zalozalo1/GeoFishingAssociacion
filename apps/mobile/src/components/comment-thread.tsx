@@ -6,8 +6,10 @@ import { AuthorAvatar } from '@/components/authenticated-avatar';
 import { BottomSheet, SheetAction } from '@/components/ui';
 import { colors, radii, spacing, type } from '@/constants/theme';
 import { useRepliesQuery } from '@/hooks/use-social';
+import { countLabel } from '@/i18n';
+import { useTranslation } from '@/i18n/use-translation';
 import type { Comment, CommentThread } from '@/types/models';
-import { plural, relativeTime } from '@/utils/format';
+import { relativeTime } from '@/utils/format';
 
 interface CommentRowProps {
   comment: Comment;
@@ -28,12 +30,13 @@ interface CommentRowProps {
  */
 export function CommentRow({ comment, canDelete, isReply = false, isOwn = false, onReply, onDelete }: CommentRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const { language, t } = useTranslation();
 
   return <View style={[styles.row, isReply && styles.replyRow]}>
     <AuthorAvatar author={comment.author} size={isReply ? 30 : 36} />
     <View style={styles.copy}>
       <Pressable
-        accessibilityHint="Long press for actions"
+        accessibilityHint={t('Long press for actions')}
         accessibilityLabel={`${comment.author.name}: ${comment.body}`}
         accessibilityRole="button"
         delayLongPress={280}
@@ -42,42 +45,44 @@ export function CommentRow({ comment, canDelete, isReply = false, isOwn = false,
       >
         <View style={styles.head}>
           <Text numberOfLines={1} style={styles.author}>{comment.author.name}</Text>
-          {isOwn ? <Text style={styles.youTag}>You</Text> : null}
+          {isOwn ? <Text style={styles.youTag}>{t('You')}</Text> : null}
         </View>
         <Text style={styles.body}>{comment.body}</Text>
       </Pressable>
 
       <View style={styles.actions}>
-        <Text style={styles.time}>{relativeTime(comment.createdAt)}</Text>
+        <Text style={styles.time}>{relativeTime(comment.createdAt, language)}</Text>
         {onReply ? <Pressable
-          accessibilityLabel={`Reply to ${comment.author.name}`}
+          accessibilityLabel={t('Reply to %{name}', { name: comment.author.name })}
           accessibilityRole="button"
           hitSlop={10}
           onPress={onReply}
         >
-          <Text style={styles.action}>Reply</Text>
+          <Text style={styles.action}>{t('Reply')}</Text>
         </Pressable> : null}
         {canDelete ? <Pressable
-          accessibilityLabel={`Actions for ${comment.author.name}'s comment`}
+          accessibilityLabel={t("Actions for %{name}'s comment", { name: comment.author.name })}
           accessibilityRole="button"
           hitSlop={10}
           onPress={() => setMenuOpen(true)}
         >
-          <Text style={styles.action}>More</Text>
+          <Text style={styles.action}>{t('More')}</Text>
         </Pressable> : null}
       </View>
     </View>
 
-    <BottomSheet onClose={() => setMenuOpen(false)} title="Comment" visible={menuOpen}>
+    <BottomSheet onClose={() => setMenuOpen(false)} title={t('Comment')} visible={menuOpen}>
       {onReply ? <SheetAction
         icon="arrow-undo-outline"
-        label="Reply"
+        label={t('Reply')}
         onPress={() => { setMenuOpen(false); onReply(); }}
       /> : null}
       {canDelete ? <SheetAction
         icon="trash-outline"
-        label="Delete comment"
-        description={comment.replyCount ? `Also removes ${plural(comment.replyCount, 'reply', 'replies')}` : 'This cannot be undone'}
+        label={t('Delete comment')}
+        description={comment.replyCount
+          ? t('Also removes %{replies}', { replies: countLabel(comment.replyCount, 'reply', language) })
+          : t('This cannot be undone')}
         tone="danger"
         onPress={() => { setMenuOpen(false); onDelete(); }}
       /> : null}
@@ -97,6 +102,7 @@ interface ThreadProps {
 /** A top-level comment with its replies, which load only when a member asks for them. */
 export function Thread({ thread, viewerId, tripOwnerId, isAdmin, onReply, onDelete }: ThreadProps) {
   const [expanded, setExpanded] = useState(false);
+  const { language, t } = useTranslation();
   const replies = useRepliesQuery(thread.comment.id, expanded);
   const canDelete = (comment: Comment) => (
     comment.author.id === viewerId || tripOwnerId === viewerId || isAdmin
@@ -136,7 +142,7 @@ export function Thread({ thread, viewerId, tripOwnerId, isAdmin, onReply, onDele
       : null}
 
     {hidden > 0 ? <Pressable
-      accessibilityLabel={`Show ${plural(hidden, 'more reply', 'more replies')}`}
+      accessibilityLabel={t('Show %{replies}', { replies: countLabel(hidden, 'moreReply', language) })}
       accessibilityRole="button"
       hitSlop={8}
       onPress={() => {
@@ -146,7 +152,9 @@ export function Thread({ thread, viewerId, tripOwnerId, isAdmin, onReply, onDele
       style={({ pressed }) => [styles.showMore, pressed && styles.showMorePressed]}
     >
       <Ionicons color={colors.primary} name="return-down-forward-outline" size={16} />
-      <Text style={styles.showMoreText}>{`Show ${plural(hidden, 'more reply', 'more replies')}`}</Text>
+      <Text style={styles.showMoreText}>
+        {t('Show %{replies}', { replies: countLabel(hidden, 'moreReply', language) })}
+      </Text>
     </Pressable> : null}
   </View>;
 }

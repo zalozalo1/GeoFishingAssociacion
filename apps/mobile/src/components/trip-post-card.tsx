@@ -11,9 +11,11 @@ import { ReactionSummarySheet } from '@/components/reaction-summary-sheet';
 import { BottomSheet, Chip, IconButton, SheetAction } from '@/components/ui';
 import { DEFAULT_REACTION, reactionStyles } from '@/constants/reactions';
 import { colors, radii, spacing, type } from '@/constants/theme';
+import { countLabel } from '@/i18n';
+import { useTranslation } from '@/i18n/use-translation';
 import { usePreference } from '@/stores/preferences-store';
 import type { Reaction, TripFeedItem } from '@/types/models';
-import { plural, relativeTime, shortDate } from '@/utils/format';
+import { relativeTime, shortDate } from '@/utils/format';
 import { pressureLabel } from '@/utils/units';
 
 /** iOS will not present a second modal while the first is still dismissing. */
@@ -54,6 +56,7 @@ function TripPostCardView({
   const [menuOpen, setMenuOpen] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const { language, t } = useTranslation();
   const isOwn = item.userId === viewerId;
   const lastTap = useRef(0);
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -103,23 +106,23 @@ function TripPostCardView({
       <View style={styles.headerCopy}>
         <View style={styles.nameRow}>
           <Text numberOfLines={1} style={styles.author}>{item.author.name}</Text>
-          {isOwn ? <View style={styles.youTag}><Text style={styles.youTagText}>You</Text></View> : null}
+          {isOwn ? <View style={styles.youTag}><Text style={styles.youTagText}>{t('You')}</Text></View> : null}
         </View>
         <Text numberOfLines={1} style={styles.meta}>
-          {item.spotName} · {relativeTime(item.startedAt)}
+          {item.spotName} · {relativeTime(item.startedAt, language)}
         </Text>
       </View>
       <IconButton
         icon="ellipsis-horizontal"
-        label={`More actions for the trip at ${item.spotName}`}
+        label={t('More actions for the trip at %{spot}', { spot: item.spotName })}
         onPress={() => setMenuOpen(true)}
         style={styles.menuButton}
       />
     </View>
 
     {item.coverPhotoId ? <Pressable
-      accessibilityHint="Double tap to react"
-      accessibilityLabel={`Open the trip at ${item.spotName}`}
+      accessibilityHint={t('Double tap to react')}
+      accessibilityLabel={t('Open the trip at %{spot}', { spot: item.spotName })}
       accessibilityRole="button"
       onPress={handlePhotoTap}
     >
@@ -127,14 +130,20 @@ function TripPostCardView({
           with a play badge, and tapping it opens the trip, where playback belongs. */}
       {item.coverMediaKind === 'video' ? <View style={[styles.media, styles.videoCover]}>
         <AuthenticatedVideo
-          accessibilityLabel={`Video from the trip at ${item.spotName} by ${item.author.name}`}
+          accessibilityLabel={t('Video from the trip at %{spot} by %{name}', {
+            spot: item.spotName,
+            name: item.author.name,
+          })}
           photoId={item.coverPhotoId}
           playable={false}
           style={StyleSheet.absoluteFill}
         />
         <MediaOverlay burstStyle={burstStyle} icon={reactionStyle.icon} item={item} />
       </View> : <AdaptivePhoto
-        accessibilityLabel={`Fishing trip at ${item.spotName} by ${item.author.name}`}
+        accessibilityLabel={t('Fishing trip at %{spot} by %{name}', {
+          spot: item.spotName,
+          name: item.author.name,
+        })}
         ownerId={item.userId}
         photoId={item.coverPhotoId}
         style={styles.media}
@@ -154,13 +163,16 @@ function TripPostCardView({
     />
 
     <Pressable
-      accessibilityHint="Opens the full trip"
-      accessibilityLabel={`Trip at ${item.spotName}`}
+      accessibilityHint={t('Opens the full trip')}
+      accessibilityLabel={t('Trip at %{spot}', { spot: item.spotName })}
       accessibilityRole="button"
       onPress={open}
       style={({ pressed }) => [styles.body, pressed && styles.bodyPressed]}
     >
-      {item.catchRating ? <View accessibilityLabel={`Rated ${item.catchRating} out of 5`} style={styles.stars}>
+      {item.catchRating ? <View
+        accessibilityLabel={t('Rated %{rating} out of 5', { rating: item.catchRating })}
+        style={styles.stars}
+      >
         {[1, 2, 3, 4, 5].map((star) => <Ionicons
           color={star <= item.catchRating! ? colors.accent : colors.border}
           key={star}
@@ -172,7 +184,9 @@ function TripPostCardView({
       {item.notes ? <Text numberOfLines={NOTE_PREVIEW_LINES} style={styles.notes}>{item.notes}</Text> : null}
 
       <View style={styles.chips}>
-        <Chip icon={item.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{item.fishingMode}</Chip>
+        <Chip icon={item.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>
+          {t(item.fishingMode === 'boat' ? 'Boat' : 'Shore')}
+        </Chip>
         {item.catchRating ? <Chip icon="star-outline" tone="brand">{item.catchRating}/5</Chip> : null}
         {item.airPressureHpa ? <Chip icon="speedometer-outline">{pressureLabel(item.airPressureHpa, units)}</Chip> : null}
       </View>
@@ -180,20 +194,22 @@ function TripPostCardView({
 
     <BottomSheet
       onClose={() => setMenuOpen(false)}
-      subtitle={`${item.spotName} · ${shortDate(item.startedAt)}`}
-      title={isOwn ? 'Your trip' : `${item.author.name}'s trip`}
+      subtitle={`${item.spotName} · ${shortDate(item.startedAt, language)}`}
+      title={isOwn ? t('Your trip') : t("%{name}'s trip", { name: item.author.name })}
       visible={menuOpen}
     >
       <SheetAction
         icon="open-outline"
-        label="Open trip"
-        description="Catches, conditions, photos and the map"
+        label={t('Open trip')}
+        description={t('Catches, conditions, photos and the map')}
         onPress={() => { setMenuOpen(false); open(); }}
       />
       <SheetAction
         icon="chatbubbles-outline"
-        label="Comments"
-        description={item.commentCount ? plural(item.commentCount, 'comment') : 'Start the conversation'}
+        label={t('Comments')}
+        description={item.commentCount
+          ? countLabel(item.commentCount, 'comment', language)
+          : t('Start the conversation')}
         onPress={() => {
           setMenuOpen(false);
           setTimeout(() => setCommentsOpen(true), SHEET_HANDOFF_MS);
@@ -202,14 +218,14 @@ function TripPostCardView({
       {isOwn ? <>
         <SheetAction
           icon="create-outline"
-          label="Edit trip"
-          description="Change any detail; photos stay in place"
+          label={t('Edit trip')}
+          description={t('Change any detail; photos stay in place')}
           onPress={() => { setMenuOpen(false); onEdit(item); }}
         />
         <SheetAction
           icon="trash-outline"
-          label="Delete trip"
-          description="Removes the trip, its photos and comments"
+          label={t('Delete trip')}
+          description={t('Removes the trip, its photos and comments')}
           tone="danger"
           onPress={() => { setMenuOpen(false); onDelete(item); }}
         />
@@ -254,6 +270,7 @@ function MediaOverlay({ burstStyle, icon, item }: {
   icon: keyof typeof Ionicons.glyphMap;
   item: TripFeedItem;
 }) {
+  const { t } = useTranslation();
   return <>
     <View style={styles.mediaOverlay}>
       {item.photoCount > 1 ? <View style={styles.mediaBadge}>
@@ -262,7 +279,7 @@ function MediaOverlay({ burstStyle, icon, item }: {
       </View> : null}
       {item.coverMediaKind === 'video' ? <View style={styles.mediaBadge}>
         <Ionicons color={colors.white} name="videocam" size={13} />
-        <Text style={styles.mediaBadgeText}>Video</Text>
+        <Text style={styles.mediaBadgeText}>{t('Video')}</Text>
       </View> : null}
     </View>
     <View pointerEvents="none" style={styles.burstLayer}>

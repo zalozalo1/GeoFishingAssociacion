@@ -9,11 +9,14 @@ import { Card, EmptyState, ErrorState, InlineError, LoadingState } from '@/compo
 import { colors, layout, shadow, spacing, type } from '@/constants/theme';
 import { useTripCardActions } from '@/hooks/use-trip-actions';
 import { useSpotQuery, useSpotTripsQuery } from '@/hooks/use-trips';
+import { countLabel } from '@/i18n';
+import { useTranslation } from '@/i18n/use-translation';
 import { useAuthStore } from '@/stores/auth-store';
 import type { TripFeedItem } from '@/types/models';
-import { plural, shortDate } from '@/utils/format';
+import { shortDate } from '@/utils/format';
 
 export default function SpotHistoryScreen() {
+  const { language, t } = useTranslation();
   const { id } = useLocalSearchParams<{ id: string }>();
   const user = useAuthStore((state) => state.user);
   const spotQuery = useSpotQuery(id, Boolean(user));
@@ -32,11 +35,11 @@ export default function SpotHistoryScreen() {
   );
 
   if (!user) return null;
-  if (spotQuery.isPending) return <LoadingState label="Loading fishing spot" />;
+  if (spotQuery.isPending) return <LoadingState label={t('Loading fishing spot')} />;
   if (spotQuery.isError || !spotQuery.data) return <ErrorState
-    body={spotQuery.error?.message ?? 'This spot is not publicly visible.'}
+    body={spotQuery.error?.message ?? t('This spot is not publicly visible.')}
     onRetry={() => void spotQuery.refetch()}
-    title="Spot unavailable"
+    title={t('Spot unavailable')}
   />;
 
   const spot = spotQuery.data;
@@ -49,10 +52,10 @@ export default function SpotHistoryScreen() {
       keyExtractor={(item) => item.id}
       ListHeaderComponent={<View style={styles.header}>
         <View style={styles.heading}>
-          <Text style={styles.eyebrow}>Association fishing spot</Text>
+          <Text style={styles.eyebrow}>{t('Association fishing spot')}</Text>
           <Text style={styles.title}>{spot.name}</Text>
           <Text style={styles.subtitle}>
-            {plural(spot.tripCount, 'visible trip')} · latest {shortDate(spot.latestTripAt)}
+            {countLabel(spot.tripCount, 'visibleTrip', language)} · {t('latest %{date}', { date: shortDate(spot.latestTripAt, language) })}
           </Text>
         </View>
         <View style={[styles.map, shadow.sm]}>
@@ -70,18 +73,18 @@ export default function SpotHistoryScreen() {
             {spot.latitude.toFixed(5)}, {spot.longitude.toFixed(5)}
           </Text>
         </Card>
-        <Text style={styles.historyTitle}>Trip history</Text>
+        <Text style={styles.historyTitle}>{t('Trip history')}</Text>
         {tripsQuery.isError ? <InlineError
           body={tripsQuery.error.message}
           onRetry={() => void tripsQuery.refetch()}
         /> : null}
       </View>}
       ListEmptyComponent={tripsQuery.isPending
-        ? <LoadingState label="Loading trip history" />
+        ? <LoadingState label={t('Loading trip history')} />
         : <EmptyState
-          body="This spot has no trips currently visible to members."
+          body={t('This spot has no trips currently visible to members.')}
           icon="fish-outline"
-          title="No visible trips"
+          title={t('No visible trips')}
         />}
       ListFooterComponent={tripsQuery.isFetchingNextPage
         ? <ActivityIndicator color={colors.primary} style={styles.footer} />

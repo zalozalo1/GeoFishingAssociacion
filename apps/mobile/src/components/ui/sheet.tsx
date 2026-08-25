@@ -13,6 +13,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -34,6 +35,7 @@ interface BottomSheetProps {
  * the grabber closes it without hunting for a button.
  */
 export function BottomSheet({ visible, onClose, title, subtitle, children, scrollable = true }: BottomSheetProps) {
+  const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const [progress] = useState(() => new Animated.Value(0));
   const [drag] = useState(() => new Animated.Value(0));
@@ -68,7 +70,7 @@ export function BottomSheet({ visible, onClose, title, subtitle, children, scrol
   return <Modal animationType="fade" onRequestClose={onClose} transparent visible>
     <View style={styles.root}>
       <Pressable
-        accessibilityLabel="Close"
+        accessibilityLabel={t('Close')}
         accessibilityRole="button"
         onPress={onClose}
         style={styles.backdrop}
@@ -90,7 +92,7 @@ export function BottomSheet({ visible, onClose, title, subtitle, children, scrol
             {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
           </View>
           <Pressable
-            accessibilityLabel="Close"
+            accessibilityLabel={t('Close')}
             accessibilityRole="button"
             hitSlop={10}
             onPress={onClose}

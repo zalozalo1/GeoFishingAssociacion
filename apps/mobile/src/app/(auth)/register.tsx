@@ -6,11 +6,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button, Field } from '@/components/ui';
 import { colors, radii, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 import { useAuthStore } from '@/stores/auth-store';
 
 const MIN_PASSWORD_LENGTH = 10;
 
 export default function RegisterScreen() {
+  const { t } = useTranslation();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -31,38 +33,35 @@ export default function RegisterScreen() {
   return <SafeAreaView style={styles.safe}>
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={styles.eyebrow}>Join the association</Text>
-        <Text style={styles.title}>Create account</Text>
-        <Text style={styles.subtitle}>
-          We email a six-digit code to confirm your address. An administrator then reviews your
-          registration before journal access is enabled.
-        </Text>
+        <Text style={styles.eyebrow}>{t('Join the association')}</Text>
+        <Text style={styles.title}>{t('Create account')}</Text>
+        <Text style={styles.subtitle}>{t('We email a six-digit code to confirm your address. An administrator then reviews your registration before journal access is enabled.')}</Text>
 
         <View style={styles.steps}>
-          <Step icon="mail-outline" label="Confirm email" />
+          <Step icon="mail-outline" label={t('Confirm email')} />
           <View style={styles.stepLine} />
-          <Step icon="shield-checkmark-outline" label="Admin review" />
+          <Step icon="shield-checkmark-outline" label={t('Admin review')} />
           <View style={styles.stepLine} />
-          <Step icon="boat-outline" label="Start logging" />
+          <Step icon="boat-outline" label={t('Start logging')} />
         </View>
 
-        <Field autoComplete="name" icon="person-outline" label="Full name" onChangeText={setName} value={name} />
+        <Field autoComplete="name" icon="person-outline" label={t('Full name')} onChangeText={setName} value={name} />
         <Field
           autoCapitalize="none"
           autoComplete="email"
           icon="mail-outline"
           keyboardType="email-address"
-          label="Email"
+          label={t('Email')}
           onChangeText={setEmail}
           value={email}
         />
         <Field
           autoComplete="new-password"
           error={password.length > 0 && password.length < MIN_PASSWORD_LENGTH
-            ? `Use at least ${MIN_PASSWORD_LENGTH} characters.` : undefined}
-          hint={password.length ? undefined : `At least ${MIN_PASSWORD_LENGTH} characters.`}
+            ? t('Use at least %{count} characters.', { count: MIN_PASSWORD_LENGTH }) : undefined}
+          hint={password.length ? undefined : t('At least %{count} characters.', { count: MIN_PASSWORD_LENGTH })}
           icon="lock-closed-outline"
-          label="Password"
+          label={t('Password')}
           onChangeText={setPassword}
           secureTextEntry
           value={password}
@@ -70,10 +69,10 @@ export default function RegisterScreen() {
 
         {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
 
-        <Button busy={busy} disabled={!valid} size="lg" title="Submit registration" onPress={() => void submit()} />
+        <Button busy={busy} disabled={!valid} size="lg" title={t('Submit registration')} onPress={() => void submit()} />
 
         <Text style={styles.footer}>
-          Already registered? <Link href="/(auth)/login" style={styles.link}>Sign in</Link>
+          {t('Already registered?')} <Link href="/(auth)/login" style={styles.link}>{t('Sign in')}</Link>
         </Text>
       </ScrollView>
     </KeyboardAvoidingView>

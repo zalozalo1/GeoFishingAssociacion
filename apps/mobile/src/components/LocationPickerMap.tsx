@@ -12,6 +12,7 @@ import { ExpandableMapFrame } from '@/components/ExpandableMapFrame';
 import { MapSearchBar } from '@/components/MapSearchBar';
 import { colors, radii, shadow, spacing, type } from '@/constants/theme';
 import { useUserLocation } from '@/hooks/use-user-location';
+import { useTranslation } from '@/i18n/use-translation';
 import type { PlaceResult } from '@/services/geocoding';
 
 const USER_LOCATION_ZOOM = 15.5;
@@ -36,6 +37,7 @@ export function LocationPickerMap({
   height = 260,
   editable = true,
 }: LocationPickerMapProps) {
+  const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const coordinate = useMemo(
     () => latitude == null || longitude == null ? null : { latitude, longitude },
@@ -44,11 +46,11 @@ export function LocationPickerMap({
   const markers = useMemo<OpenFreeMapMarker[]>(() => coordinate ? [{
     ...coordinate,
     id: 'selected-location',
-    label: editable ? 'Selected fishing spot. Drag to adjust it.' : 'Saved fishing spot.',
+    label: t(editable ? 'Selected fishing spot. Drag to adjust it.' : 'Saved fishing spot.'),
     color: colors.primary,
     draggable: editable,
     selected: true,
-  }] : [], [coordinate, editable]);
+  }] : [], [coordinate, editable, t]);
 
   return <ExpandableMapFrame
     expanded={expanded}
@@ -62,7 +64,7 @@ export function LocationPickerMap({
       markers={markers}
       onLocationChange={onLocationChange}
     />}
-    title={editable ? 'Choose fishing spot' : 'Fishing spot'}
+    title={t(editable ? 'Choose fishing spot' : 'Fishing spot')}
   />;
 }
 
@@ -74,6 +76,7 @@ function LocationMapCanvas({ compact, compactHeight, coordinate, editable, marke
   markers: OpenFreeMapMarker[];
   onLocationChange: (coords: LocationCoordinates) => void;
 }) {
+  const { t } = useTranslation();
   const mapRef = useRef<OpenFreeMapHandle>(null);
   // Leaving the screen shuts the position watcher down instead of holding the GPS open in the background.
   const userLocation = useUserLocation(useIsFocused());
@@ -92,12 +95,18 @@ function LocationMapCanvas({ compact, compactHeight, coordinate, editable, marke
         return;
       }
       if (outcome.kind === 'denied') {
-        Alert.alert('Location is off', 'Allow location access for GeoFishing to show where you are on the map.');
+        Alert.alert(
+          t('Location is off'),
+          t('Allow location access for GeoFishing to show where you are on the map.'),
+        );
         return;
       }
-      Alert.alert('Could not find you', 'Your device did not report a position. Try again with a clearer view of the sky.');
+      Alert.alert(
+        t('Could not find you'),
+        t('Your device did not report a position. Try again with a clearer view of the sky.'),
+      );
     })();
-  }, [userLocation]);
+  }, [t, userLocation]);
 
   const locating = userLocation.status === 'locating';
   const tracking = Boolean(userLocation.fix);
@@ -106,8 +115,8 @@ function LocationMapCanvas({ compact, compactHeight, coordinate, editable, marke
     <OpenFreeMapView
       ref={mapRef}
       accessibilityLabel={editable
-        ? 'Fishing spot map. Tap anywhere to choose a location.'
-        : 'Map showing the saved fishing spot.'}
+        ? t('Fishing spot map. Tap anywhere to choose a location.')
+        : t('Map showing the saved fishing spot.')}
       markers={markers}
       onMapPress={editable ? onLocationChange : undefined}
       onMarkerDragEnd={editable ? (_id, nextCoordinate) => onLocationChange(nextCoordinate) : undefined}
@@ -117,11 +126,11 @@ function LocationMapCanvas({ compact, compactHeight, coordinate, editable, marke
       bias={userLocation.fix ?? coordinate}
       maxResultsHeight={compact ? Math.max(110, compactHeight - 100) : 320}
       onSelectPlace={selectPlace}
-      placeholder="Search a lake, river or town"
+      placeholder={t('Search a lake, river or town')}
     /> : null}
     <Pressable
-      accessibilityHint="Centers the map on your current position"
-      accessibilityLabel="Show my location"
+      accessibilityHint={t('Centers the map on your current position')}
+      accessibilityLabel={t('Show my location')}
       accessibilityRole="button"
       accessibilityState={{ busy: locating }}
       hitSlop={8}
@@ -139,8 +148,8 @@ function LocationMapCanvas({ compact, compactHeight, coordinate, editable, marke
     <View pointerEvents="none" style={styles.hint}>
       <Ionicons color={colors.primaryDark} name="locate" size={16} />
       <Text style={styles.hintText}>{editable
-        ? coordinate ? 'Tap or drag the pin to adjust' : 'Tap the map to place your fishing spot'
-        : 'Saved fishing location'}</Text>
+        ? coordinate ? t('Tap or drag the pin to adjust') : t('Tap the map to place your fishing spot')
+        : t('Saved fishing location')}</Text>
     </View>
   </>;
 }

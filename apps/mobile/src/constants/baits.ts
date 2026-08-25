@@ -2,9 +2,11 @@ import type { ImageSourcePropType } from 'react-native';
 
 export interface BaitOption {
   id: string;
-  label: string;
+  label: BaitLabel;
   image: ImageSourcePropType | null;
 }
+
+export type BaitLabel = 'Worm' | 'Sweet corn' | 'Minnow' | 'Spinner' | 'Green worm' | 'Soft plastic' | 'Fly' | 'Other';
 
 export const BAIT_OPTIONS: BaitOption[] = [
   { id: 'worm', label: 'Worm', image: require('../../assets/images/baits/worm.png') },

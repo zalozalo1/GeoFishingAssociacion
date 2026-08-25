@@ -20,6 +20,8 @@ import { TripMap } from '@/components/TripMap';
 import { BottomSheet, InlineError, SheetAction } from '@/components/ui';
 import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme';
 import { spotKeys, useSpotPointsQuery } from '@/hooks/use-trips';
+import { countLabel } from '@/i18n';
+import { useTranslation } from '@/i18n/use-translation';
 import {
   normalizeViewport,
   viewportCovers,
@@ -29,10 +31,11 @@ import {
 } from '@/services/map-viewport';
 import { useAuthStore } from '@/stores/auth-store';
 import type { SpotPoint } from '@/types/models';
-import { plural, shortDate } from '@/utils/format';
+import { shortDate } from '@/utils/format';
 
 /** The club map is one card and one clustered map point per canonical fishing spot. */
 export default function MapScreen() {
+  const { language, t } = useTranslation();
   const user = useAuthStore((state) => state.user);
   const client = useQueryClient();
   const [viewport, setViewport] = useState<MapViewport | null>(null);
@@ -89,13 +92,14 @@ export default function MapScreen() {
   return <SafeAreaView edges={['top']} style={styles.safe}>
     <View style={styles.header}>
       <View style={styles.headerCopy}>
-        <Text style={styles.title}>Spot map</Text>
+        <Text style={styles.title}>{t('Spot map')}</Text>
         <Text style={styles.subtitle}>
-          {plural(spots.length, 'spot')} in view{page?.truncated ? ' · zoom in for more' : ''}
+          {countLabel(spots.length, 'spot', language)} {t('in view')}
+          {page?.truncated ? ` · ${t('zoom in for more')}` : ''}
         </Text>
       </View>
       <Pressable
-        accessibilityLabel="Refresh fishing spots"
+        accessibilityLabel={t('Refresh fishing spots')}
         accessibilityRole="button"
         accessibilityState={{ busy: spotsQuery.isRefetching }}
         disabled={spotsQuery.isRefetching}
@@ -125,7 +129,7 @@ export default function MapScreen() {
 
       {spotsQuery.isFetching ? <View pointerEvents="none" style={styles.loadingPill}>
         <ActivityIndicator color={colors.primaryDark} size="small" />
-        <Text style={styles.loadingPillText}>Loading spots</Text>
+        <Text style={styles.loadingPillText}>{t('Loading spots')}</Text>
       </View> : null}
 
       {spots.length ? <View pointerEvents="box-none" style={styles.carouselLayer}>
@@ -150,20 +154,22 @@ export default function MapScreen() {
       </View> : <View pointerEvents="none" style={styles.mapEmpty}>
         <Text style={styles.mapEmptyText}>
           {spotsQuery.isFetching
-            ? 'Looking for fishing spots here'
-            : 'No club spots in this part of the map yet — pan or zoom out to find more'}
+            ? t('Looking for fishing spots here')
+            : t('No club spots in this part of the map yet — pan or zoom out to find more')}
         </Text>
       </View>}
     </View>
 
     <BottomSheet
       onClose={() => setOverlappingSpots([])}
-      subtitle="These canonical locations share the same visible map position."
-      title="Spots here"
+      subtitle={t('These canonical locations share the same visible map position.')}
+      title={t('Spots here')}
       visible={overlappingSpots.length > 0}
     >
       {overlappingSpots.map((spot) => <SheetAction
-        description={`${plural(spot.tripCount, 'trip')} · latest ${shortDate(spot.latestTripAt)}`}
+        description={`${countLabel(spot.tripCount, 'trip', language)} · ${t('latest %{date}', {
+          date: shortDate(spot.latestTripAt, language),
+        })}`}
         icon="location-outline"
         key={spot.id}
         label={spot.name}
@@ -182,9 +188,10 @@ function SpotCard({ spot, width, selected, onOpen }: {
   selected: boolean;
   onOpen: () => void;
 }) {
+  const { language, t } = useTranslation();
   return <Pressable
-    accessibilityHint="Opens this spot's trip history"
-    accessibilityLabel={`${spot.name}, ${plural(spot.tripCount, 'trip')}`}
+    accessibilityHint={t("Opens this spot's trip history")}
+    accessibilityLabel={`${spot.name}, ${countLabel(spot.tripCount, 'trip', language)}`}
     accessibilityRole="button"
     accessibilityState={{ selected }}
     onPress={onOpen}
@@ -198,7 +205,9 @@ function SpotCard({ spot, width, selected, onOpen }: {
     <View style={styles.cardCopy}>
       <Text numberOfLines={1} style={styles.cardTitle}>{spot.name}</Text>
       <Text numberOfLines={1} style={styles.cardMeta}>
-        {plural(spot.tripCount, 'trip')} · latest {shortDate(spot.latestTripAt)}
+        {countLabel(spot.tripCount, 'trip', language)} · {t('latest %{date}', {
+          date: shortDate(spot.latestTripAt, language),
+        })}
       </Text>
     </View>
     <Ionicons color={colors.faint} name="chevron-forward" size={18} />

@@ -4,6 +4,7 @@ import { Keyboard, Modal, Pressable, StyleSheet, Text, View } from 'react-native
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { colors, radii, shadow, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 
 interface ExpandableMapFrameProps {
   height: number;
@@ -20,6 +21,7 @@ export function ExpandableMapFrame({
   onExpandedChange,
   renderMap,
 }: ExpandableMapFrameProps) {
+  const { t } = useTranslation();
   const close = () => onExpandedChange(false);
   const open = () => { Keyboard.dismiss(); onExpandedChange(true); };
 
@@ -27,8 +29,8 @@ export function ExpandableMapFrame({
     <View style={[styles.frame, { height }]}>
       {!expanded ? renderMap(false) : null}
       <Pressable
-        accessibilityHint="Opens a larger map with more room for gestures"
-        accessibilityLabel={`Expand ${title.toLowerCase()}`}
+        accessibilityHint={t('Opens a larger map with more room for gestures')}
+        accessibilityLabel={t('Expand %{title}', { title })}
         accessibilityRole="button"
         onPress={open}
         style={({ pressed }) => [styles.expandButton, pressed && styles.pressed]}
@@ -46,11 +48,11 @@ export function ExpandableMapFrame({
       <SafeAreaView accessibilityViewIsModal style={styles.modal}>
         <View style={styles.modalHeader}>
           <View style={styles.modalTitleCopy}>
-            <Text style={styles.modalEyebrow}>FULL-SCREEN MAP</Text>
+            <Text style={styles.modalEyebrow}>{t('FULL-SCREEN MAP')}</Text>
             <Text numberOfLines={1} style={styles.modalTitle}>{title}</Text>
           </View>
           <Pressable
-            accessibilityLabel="Close full-screen map"
+            accessibilityLabel={t('Close full-screen map')}
             accessibilityRole="button"
             onPress={close}
             style={({ pressed }) => [styles.closeButton, pressed && styles.pressed]}

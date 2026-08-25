@@ -4,6 +4,7 @@ import { Animated, Modal, Pressable, StyleSheet, Text, View } from 'react-native
 
 import { reactionStyles } from '@/constants/reactions';
 import { colors, radii, shadow, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 import { REACTIONS, type Reaction } from '@/types/models';
 
 const SLOT_WIDTH = 68;
@@ -99,9 +100,10 @@ export function PinnedReactionTray({ bounds, viewerReaction, onPick, onDismiss }
   onPick: (slot: number) => void;
   onDismiss: () => void;
 }) {
+  const { t } = useTranslation();
   return <Modal animationType="none" onRequestClose={onDismiss} statusBarTranslucent transparent visible>
     <Pressable
-      accessibilityLabel="Close reactions"
+      accessibilityLabel={t('Close reactions')}
       accessibilityRole="button"
       onPress={onDismiss}
       style={StyleSheet.absoluteFill}
@@ -131,6 +133,7 @@ function TraySlot({ reaction, active, selected, onPress }: {
   selected: boolean;
   onPress?: () => void;
 }) {
+  const { t } = useTranslation();
   const [lift] = useState(() => new Animated.Value(0));
   const style = reactionStyles[reaction];
 
@@ -159,7 +162,7 @@ function TraySlot({ reaction, active, selected, onPress }: {
       <Ionicons color={style.tint} name={style.icon} size={22} />
     </View>
     <Text numberOfLines={1} style={[styles.label, active && { color: style.tint, fontWeight: '800' }]}>
-      {style.label}
+      {t(style.label)}
     </Text>
   </Animated.View>;
 
@@ -167,7 +170,7 @@ function TraySlot({ reaction, active, selected, onPress }: {
   // drag and the tap alike.
   if (!onPress) return <View style={styles.slotBox}>{content}</View>;
   return <Pressable
-    accessibilityLabel={style.label}
+    accessibilityLabel={t(style.label)}
     accessibilityRole="menuitem"
     accessibilityState={{ selected }}
     onPress={onPress}

@@ -3,6 +3,7 @@ import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from 'r
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 
 import { colors, radii, spacing } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 import type { MapViewport } from '@/services/map-viewport';
 
 /** The window the camera settled on, as the map itself measured it. */
@@ -863,6 +864,7 @@ export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProp
   onClusterLeaves,
   onViewportChange,
 }, forwardedRef) {
+  const { t } = useTranslation();
   const webViewRef = useRef<WebView>(null);
   const readyRef = useRef(false);
   const markersRef = useRef(markers);
@@ -991,18 +993,18 @@ export const OpenFreeMapView = forwardRef<OpenFreeMapHandle, OpenFreeMapViewProp
     />
     {phase === 'loading' ? <View pointerEvents="none" style={styles.statusOverlay}>
       <ActivityIndicator color={colors.primary} size="small" />
-      <Text style={styles.statusText}>Loading map...</Text>
+      <Text style={styles.statusText}>{t('Loading map…')}</Text>
     </View> : null}
     {phase === 'error' ? <View style={styles.statusOverlay}>
-      <Text style={styles.errorTitle}>Map unavailable</Text>
-      <Text style={styles.statusText}>Check your internet connection and try again.</Text>
+      <Text style={styles.errorTitle}>{t('Map unavailable')}</Text>
+      <Text style={styles.statusText}>{t('Check your internet connection and try again.')}</Text>
       <Pressable
-        accessibilityLabel="Retry loading map"
+        accessibilityLabel={t('Retry loading map')}
         accessibilityRole="button"
         onPress={retry}
         style={({ pressed }) => [styles.retryButton, pressed && styles.retryPressed]}
       >
-        <Text style={styles.retryText}>Try again</Text>
+        <Text style={styles.retryText}>{t('Try again')}</Text>
       </Pressable>
     </View> : null}
   </View>;

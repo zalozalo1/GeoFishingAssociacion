@@ -3,17 +3,19 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { TripEntryForm } from '@/components/trip-entry-form';
 import { colors, layout, radii, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 
 export default function LogFinishedTripScreen() {
+  const { t } = useTranslation();
   return <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
     <View style={styles.hero}>
       <View style={styles.sun} />
       <View style={styles.waterOne} />
       <View style={styles.waterTwo} />
       <View style={styles.badge}><Ionicons color={colors.navyDeep} name="journal" size={22} /></View>
-      <Text style={styles.eyebrow}>Fishing trip</Text>
-      <Text style={styles.title}>A good day is worth remembering.</Text>
-      <Text style={styles.subtitle}>Keep the place, conditions, setup and story together in your journal.</Text>
+      <Text style={styles.eyebrow}>{t('Fishing trip')}</Text>
+      <Text style={styles.title}>{t('A good day is worth remembering.')}</Text>
+      <Text style={styles.subtitle}>{t('Keep the place, conditions, setup and story together in your journal.')}</Text>
     </View>
     <TripEntryForm />
   </ScrollView>;

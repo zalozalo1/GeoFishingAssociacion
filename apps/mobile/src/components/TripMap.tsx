@@ -15,6 +15,8 @@ import { ExpandableMapFrame } from '@/components/ExpandableMapFrame';
 import { MapSearchBar } from '@/components/MapSearchBar';
 import { colors, radii, shadow, spacing } from '@/constants/theme';
 import { useUserLocation } from '@/hooks/use-user-location';
+import { countLabel } from '@/i18n';
+import { useTranslation } from '@/i18n/use-translation';
 import type { PlaceResult } from '@/services/geocoding';
 import type { SpotPoint } from '@/types/models';
 
@@ -45,6 +47,7 @@ export function TripMap({
   spots, selectedSpotId, onSelectSpot, onOverlappingSpots,
   height = 370, fill = false, onViewportChange,
 }: TripMapProps) {
+  const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const [place, setPlace] = useState<PlaceResult | null>(null);
   const locatedSpots = useMemo(() => spots.filter(hasValidCoordinates), [spots]);
@@ -79,7 +82,7 @@ export function TripMap({
       place={place}
       selectedSpotId={selectedSpotId}
     />}
-    title="Saved fishing spots"
+    title={t('Saved fishing spots')}
   />;
 }
 
@@ -98,6 +101,7 @@ function TripMapCanvas({
   onOverlappingSpots: (spots: SpotPoint[]) => void;
   onViewportChange?: (viewport: MapViewportReport) => void;
 }) {
+  const { language, t } = useTranslation();
   const mapRef = useRef<OpenFreeMapHandle>(null);
   // Leaving the tab shuts the position watcher down instead of holding the GPS open in the background.
   const userLocation = useUserLocation(useIsFocused());
@@ -118,8 +122,8 @@ function TripMapCanvas({
     id: spot.id,
     latitude: spot.latitude,
     longitude: spot.longitude,
-    label: `${spot.name}, ${spot.tripCount} ${spot.tripCount === 1 ? 'trip' : 'trips'}`,
-  })), [locatedSpots]);
+    label: `${spot.name}, ${countLabel(spot.tripCount, 'trip', language)}`,
+  })), [language, locatedSpots]);
 
   const focusCoordinates = useCallback((coordinates: MapCoordinate[], singleMarkerZoom?: number) => {
     mapRef.current?.focusCoordinates(coordinates, singleMarkerZoom);
@@ -164,12 +168,18 @@ function TripMapCanvas({
         return;
       }
       if (outcome.kind === 'denied') {
-        Alert.alert('Location is off', 'Allow location access for GeoFishing to show where you are on the map.');
+        Alert.alert(
+          t('Location is off'),
+          t('Allow location access for GeoFishing to show where you are on the map.'),
+        );
         return;
       }
-      Alert.alert('Could not find you', 'Your device did not report a position. Try again with a clearer view of the sky.');
+      Alert.alert(
+        t('Could not find you'),
+        t('Your device did not report a position. Try again with a clearer view of the sky.'),
+      );
     })();
-  }, [focusCoordinates, userLocation]);
+  }, [focusCoordinates, t, userLocation]);
 
   // Only a searched place moves the camera on its own. Refitting whenever the spot list
   // changes would fight a map that loads by region: each fit moves the camera, which loads
@@ -195,7 +205,9 @@ function TripMapCanvas({
   return <View style={styles.map}>
     <OpenFreeMapView
       ref={mapRef}
-      accessibilityLabel={`Map with ${locatedSpots.length} saved fishing ${locatedSpots.length === 1 ? 'spot' : 'spots'}`}
+      accessibilityLabel={t('Map with %{spots}', {
+        spots: countLabel(locatedSpots.length, 'spot', language),
+      })}
       clusterPoints={clusterPoints}
       markers={markers}
       onClusterLeaves={selectLeaves}
@@ -209,8 +221,8 @@ function TripMapCanvas({
       onSelectPlace={onSelectPlace}
     />
     <Pressable
-      accessibilityHint="Centers the map on your current position"
-      accessibilityLabel="Show my location"
+      accessibilityHint={t('Centers the map on your current position')}
+      accessibilityLabel={t('Show my location')}
       accessibilityRole="button"
       accessibilityState={{ busy: locating }}
       hitSlop={8}
@@ -223,8 +235,8 @@ function TripMapCanvas({
     </Pressable>
     {locatedSpots.length ? <View style={[styles.controls, { bottom: bottomInset }]}>
       <Pressable
-        accessibilityHint="Shows every saved fishing spot"
-        accessibilityLabel="Fit all fishing spots"
+        accessibilityHint={t('Shows every saved fishing spot')}
+        accessibilityLabel={t('Fit all fishing spots')}
         accessibilityRole="button"
         hitSlop={8}
         onPress={fitAll}
@@ -233,8 +245,8 @@ function TripMapCanvas({
         <Ionicons color={colors.primaryDark} name="scan" size={21} />
       </Pressable>
       <Pressable
-        accessibilityHint={selectedSpotId ? 'Centers the selected fishing spot' : 'Centers all fishing spots'}
-        accessibilityLabel="Recenter map"
+        accessibilityHint={t(selectedSpotId ? 'Centers the selected fishing spot' : 'Centers all fishing spots')}
+        accessibilityLabel={t('Recenter map')}
         accessibilityRole="button"
         hitSlop={8}
         onPress={recenter}

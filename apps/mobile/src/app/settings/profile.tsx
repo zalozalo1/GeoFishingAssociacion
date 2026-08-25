@@ -13,6 +13,7 @@ import {
   SheetAction,
 } from '@/components/ui';
 import { colors, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 import { MediaPickError, pickProfileImageDraft } from '@/services/media';
 import { MAX_BIO_LENGTH } from '@/services/profile-api';
 import { useAuthStore } from '@/stores/auth-store';
@@ -20,12 +21,18 @@ import type { ProfileImageKind } from '@/types/models';
 
 const MAX_NAME_LENGTH = 100;
 
-const SLOT_LABEL: Record<ProfileImageKind, string> = {
+const SLOT_LABEL = {
   avatar: 'Profile picture',
   cover: 'Cover image',
-};
+} as const satisfies Record<ProfileImageKind, string>;
+
+const SLOT_NOUN = {
+  avatar: 'profile picture',
+  cover: 'cover image',
+} as const satisfies Record<ProfileImageKind, string>;
 
 export default function EditProfile() {
+  const { t } = useTranslation();
   const user = useAuthStore((state) => state.user);
   const saveProfile = useAuthStore((state) => state.saveProfile);
   const saveProfileImage = useAuthStore((state) => state.saveProfileImage);
@@ -40,7 +47,7 @@ export default function EditProfile() {
 
   const trimmedName = name.trim();
   const trimmedBio = bio.trim();
-  const nameError = trimmedName ? undefined : 'Your name cannot be empty';
+  const nameError = trimmedName ? undefined : t('Your name cannot be empty');
   // Only what actually changed is sent, so a save is a no-op rather than a write when a
   // member opens the screen, reads it and leaves.
   const changed = trimmedName !== user.name || trimmedBio !== user.bio;
@@ -54,7 +61,7 @@ export default function EditProfile() {
       });
       router.back();
     } catch (error) {
-      Alert.alert('Could not save', error instanceof Error ? error.message : 'Please try again.');
+      Alert.alert(t('Could not save'), error instanceof Error ? error.message : t('Please try again.'));
     }
   };
 
@@ -66,10 +73,10 @@ export default function EditProfile() {
       await saveProfileImage(kind, draft);
     } catch (error) {
       Alert.alert(
-        `Could not update your ${SLOT_LABEL[kind].toLowerCase()}`,
+        t('Could not update your %{image}', { image: t(SLOT_NOUN[kind]) }),
         error instanceof MediaPickError || error instanceof Error
           ? error.message
-          : 'Please try again.',
+          : t('Please try again.'),
       );
     }
   };
@@ -77,18 +84,18 @@ export default function EditProfile() {
   const removeImage = (kind: ProfileImageKind) => {
     setSlot(null);
     Alert.alert(
-      `Remove your ${SLOT_LABEL[kind].toLowerCase()}?`,
+      t('Remove your %{image}?', { image: t(SLOT_NOUN[kind]) }),
       kind === 'avatar'
-        ? 'Members will see your initials instead.'
-        : 'The default cover comes back in its place.',
+        ? t('Members will see your initials instead.')
+        : t('The default cover comes back in its place.'),
       [
-        { text: 'Keep it', style: 'cancel' },
+        { text: t('Keep it'), style: 'cancel' },
         {
-          text: 'Remove',
+          text: t('Remove'),
           style: 'destructive',
           onPress: () => void removeProfileImage(kind).catch((error: unknown) => Alert.alert(
-            'Could not remove it',
-            error instanceof Error ? error.message : 'Please try again.',
+            t('Could not remove it'),
+            error instanceof Error ? error.message : t('Please try again.'),
           )),
         },
       ],
@@ -105,48 +112,48 @@ export default function EditProfile() {
       <ProfileHeader onEditPhoto={() => setSlot('avatar')} user={user} />
 
       <SettingsScreenContent>
-        <SettingsGroup hint="Shown wherever you appear in the association journal." title="Images">
+        <SettingsGroup hint={t('Shown wherever you appear in the association journal.')} title={t('Images')}>
           <SettingsRow
             busy={busy}
-            description={user.avatar ? 'Tap to replace or remove' : 'Members see your initials'}
+            description={t(user.avatar ? 'Tap to replace or remove' : 'Members see your initials')}
             icon="person-circle-outline"
-            label={SLOT_LABEL.avatar}
+            label={t(SLOT_LABEL.avatar)}
             onPress={() => setSlot('avatar')}
             tone="brand"
-            value={user.avatar ? 'Set' : 'Not set'}
+            value={t(user.avatar ? 'Set' : 'Not set')}
           />
           <SettingsRow
             busy={busy}
-            description={user.cover ? 'Tap to replace or remove' : 'The club cover is used'}
+            description={t(user.cover ? 'Tap to replace or remove' : 'The club cover is used')}
             icon="image-outline"
-            label={SLOT_LABEL.cover}
+            label={t(SLOT_LABEL.cover)}
             last
             onPress={() => setSlot('cover')}
             tone="brand"
-            value={user.cover ? 'Set' : 'Not set'}
+            value={t(user.cover ? 'Set' : 'Not set')}
           />
         </SettingsGroup>
 
         <View style={styles.form}>
-          <Text style={styles.formTitle}>About you</Text>
+          <Text style={styles.formTitle}>{t('About you')}</Text>
           <Field
             autoCapitalize="words"
             error={name.length > 0 ? nameError : undefined}
-            hint="How the association journal names you on every trip"
+            hint={t('How the association journal names you on every trip')}
             icon="person-outline"
-            label="Display name"
+            label={t('Display name')}
             maxLength={MAX_NAME_LENGTH}
             onChangeText={setName}
             showCount
             value={name}
           />
           <Field
-            hint="A line or two about the fishing you do"
-            label="Bio"
+            hint={t('A line or two about the fishing you do')}
+            label={t('Bio')}
             maxLength={MAX_BIO_LENGTH}
             multiline
             onChangeText={setBio}
-            placeholder="Feeder angler. Mostly the Mtkvari, early mornings."
+            placeholder={t('Feeder angler. Mostly the Mtkvari, early mornings.')}
             showCount
             value={bio}
           />
@@ -155,7 +162,7 @@ export default function EditProfile() {
             disabled={Boolean(nameError) || !changed}
             icon="checkmark"
             onPress={() => void save()}
-            title={changed ? 'Save changes' : 'Saved'}
+            title={t(changed ? 'Save changes' : 'Saved')}
           />
         </View>
       </SettingsScreenContent>
@@ -164,27 +171,27 @@ export default function EditProfile() {
     <BottomSheet
       onClose={() => setSlot(null)}
       subtitle={slot === 'cover'
-        ? 'A wide image sits behind your name'
-        : 'A square image, shown wherever you are named'}
-      title={slot ? SLOT_LABEL[slot] : ''}
+        ? t('A wide image sits behind your name')
+        : t('A square image, shown wherever you are named')}
+      title={slot ? t(SLOT_LABEL[slot]) : ''}
       visible={slot !== null}
     >
       <SheetAction
-        description="Frame it as you take it"
+        description={t('Frame it as you take it')}
         icon="camera-outline"
-        label="Take a photo"
+        label={t('Take a photo')}
         onPress={() => { if (slot) void pickImage(slot, 'camera'); }}
       />
       <SheetAction
-        description="Crop it to fit before it uploads"
+        description={t('Crop it to fit before it uploads')}
         icon="images-outline"
-        label="Choose from library"
+        label={t('Choose from library')}
         onPress={() => { if (slot) void pickImage(slot, 'library'); }}
       />
       {slot && user[slot] ? <SheetAction
-        description={slot === 'avatar' ? 'Go back to your initials' : 'Go back to the club cover'}
+        description={t(slot === 'avatar' ? 'Go back to your initials' : 'Go back to the club cover')}
         icon="trash-outline"
-        label="Remove current image"
+        label={t('Remove current image')}
         tone="danger"
         onPress={() => removeImage(slot)}
       /> : null}

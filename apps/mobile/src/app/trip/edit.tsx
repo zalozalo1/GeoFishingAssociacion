@@ -6,17 +6,19 @@ import { TripEntryForm } from '@/components/trip-entry-form';
 import { ErrorState, InlineError, LoadingState } from '@/components/ui';
 import { colors, layout, radii, spacing, type } from '@/constants/theme';
 import { useTripDetailsQuery } from '@/hooks/use-trips';
+import { useTranslation } from '@/i18n/use-translation';
 import { useAuthStore } from '@/stores/auth-store';
 import { shortDate } from '@/utils/format';
 
 export default function EditFishingTripScreen() {
+  const { language, t } = useTranslation();
   const { id } = useLocalSearchParams<{ id: string }>();
   const user = useAuthStore((state) => state.user);
   const tripQuery = useTripDetailsQuery(id, Boolean(user));
   if (!user) return null;
-  if (tripQuery.isPending) return <View style={styles.gate}><LoadingState label="Loading fishing trip" /></View>;
+  if (tripQuery.isPending) return <View style={styles.gate}><LoadingState label={t('Loading fishing trip')} /></View>;
   if (tripQuery.isError && !tripQuery.data) return <View style={styles.gate}>
-    <ErrorState title="Trip unavailable" body={tripQuery.error.message} onRetry={() => void tripQuery.refetch()} />
+    <ErrorState title={t('Trip unavailable')} body={tripQuery.error.message} onRetry={() => void tripQuery.refetch()} />
   </View>;
   const trip = tripQuery.data.trip;
 
@@ -24,9 +26,9 @@ export default function EditFishingTripScreen() {
     {tripQuery.isError ? <InlineError body={tripQuery.error.message} onRetry={() => void tripQuery.refetch()} /> : null}
     <View style={styles.hero}>
       <View style={styles.icon}><Ionicons color={colors.navyDeep} name="create" size={24} /></View>
-      <Text style={styles.eyebrow}>Editing · {shortDate(trip.startedAt)}</Text>
+      <Text style={styles.eyebrow}>{t('Editing · %{date}', { date: shortDate(trip.startedAt, language) })}</Text>
       <Text numberOfLines={2} style={styles.title}>{trip.spotName}</Text>
-      <Text style={styles.subtitle}>Update any detail below. Existing photos and trip history stay in place.</Text>
+      <Text style={styles.subtitle}>{t('Update any detail below. Existing photos and trip history stay in place.')}</Text>
     </View>
     <TripEntryForm trip={trip} />
   </ScrollView>;

@@ -3,6 +3,7 @@ import { Redirect, Tabs } from 'expo-router';
 import { Platform, StyleSheet } from 'react-native';
 
 import { colors, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 import { useAuthStore } from '@/stores/auth-store';
 
 /** Solid glyphs mark the tab you are on; outlines mark the ones you are not. */
@@ -14,6 +15,7 @@ const icons: Record<string, { active: keyof typeof Ionicons.glyphMap; idle: keyo
 };
 
 export default function TabsLayout() {
+  const { t } = useTranslation();
   const user = useAuthStore((state) => state.user);
   if (user?.status !== 'active') return <Redirect href={user ? '/(auth)/pending' : '/(auth)/login'} />;
 
@@ -35,10 +37,10 @@ export default function TabsLayout() {
       },
     })}
   >
-    <Tabs.Screen name="index" options={{ title: 'Home' }} />
-    <Tabs.Screen name="trips" options={{ title: 'Journal' }} />
-    <Tabs.Screen name="map" options={{ title: 'Map' }} />
-    <Tabs.Screen name="profile" options={{ title: 'Profile' }} />
+    <Tabs.Screen name="index" options={{ title: t('Home') }} />
+    <Tabs.Screen name="trips" options={{ title: t('Journal') }} />
+    <Tabs.Screen name="map" options={{ title: t('Map') }} />
+    <Tabs.Screen name="profile" options={{ title: t('Profile') }} />
   </Tabs>;
 }
 

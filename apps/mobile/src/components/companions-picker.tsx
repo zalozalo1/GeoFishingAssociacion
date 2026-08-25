@@ -5,6 +5,7 @@ import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, T
 import { AuthorAvatar } from '@/components/authenticated-avatar';
 import { colors, radii, shadow, spacing, type } from '@/constants/theme';
 import { useMemberSearchQuery } from '@/hooks/use-members';
+import { useTranslation } from '@/i18n/use-translation';
 import { MAX_PARTICIPANT_MEMBERS } from '@/services/trip-contract';
 import type { Author } from '@/types/models';
 
@@ -31,6 +32,7 @@ const guestList = (value: string): string[] => value.split(',').map((name) => na
 export function CompanionsPicker({
   members, onChangeMembers, guests, onChangeGuests, viewerId,
 }: CompanionsPickerProps) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const membersQuery = useMemberSearchQuery(query, searching);
@@ -71,7 +73,7 @@ export function CompanionsPicker({
 
   return <View style={styles.wrap}>
     <View style={styles.labelRow}>
-      <Text style={styles.label}>Fishing with</Text>
+      <Text style={styles.label}>{t('Fishing with')}</Text>
       {members.length ? <Text style={styles.count}>{members.length}/{MAX_PARTICIPANT_MEMBERS}</Text> : null}
     </View>
 
@@ -80,7 +82,7 @@ export function CompanionsPicker({
         <AuthorAvatar author={member} size={22} />
         <Text numberOfLines={1} style={styles.memberChipText}>{member.name}</Text>
         <Pressable
-          accessibilityLabel={`Remove ${member.name}`}
+          accessibilityLabel={t('Remove %{name}', { name: member.name })}
           accessibilityRole="button"
           hitSlop={8}
           onPress={() => remove(member.id)}
@@ -92,7 +94,7 @@ export function CompanionsPicker({
         <Ionicons color={colors.muted} name="person-outline" size={14} />
         <Text numberOfLines={1} style={styles.guestChipText}>{guest}</Text>
         <Pressable
-          accessibilityLabel={`Remove ${guest}`}
+          accessibilityLabel={t('Remove %{name}', { name: guest })}
           accessibilityRole="button"
           hitSlop={8}
           onPress={() => removeGuest(guest)}
@@ -105,13 +107,15 @@ export function CompanionsPicker({
     <View style={[styles.inputShell, searching && styles.inputShellFocused, full && styles.inputShellDisabled]}>
       <Ionicons color={searching ? colors.primary : colors.faint} name="people-outline" size={19} />
       <TextInput
-        accessibilityHint="Search members by name, or type a guest's name and add them"
-        accessibilityLabel="Search members to tag"
+        accessibilityHint={t("Search members by name, or type a guest's name and add them")}
+        accessibilityLabel={t('Search members to tag')}
         autoCorrect={false}
         editable={!full}
         onChangeText={setQuery}
         onFocus={() => setSearching(true)}
-        placeholder={full ? `You can tag ${MAX_PARTICIPANT_MEMBERS} members` : 'Search members, or type a guest name'}
+        placeholder={full
+          ? t('You can tag %{max} members', { max: MAX_PARTICIPANT_MEMBERS })
+          : t('Search members, or type a guest name')}
         placeholderTextColor={colors.faint}
         returnKeyType="done"
         style={styles.input}
@@ -124,12 +128,12 @@ export function CompanionsPicker({
       {membersQuery.isError ? <View style={styles.message}>
         <Ionicons color={colors.danger} name="alert-circle-outline" size={17} />
         <Text style={styles.messageText}>
-          {membersQuery.error.message} You can still add a guest by name.
+          {membersQuery.error.message} {t('You can still add a guest by name.')}
         </Text>
       </View> : null}
       <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={styles.resultScroll}>
         {matches.map((member, index) => <Pressable
-          accessibilityHint="Tags this member as a companion on the trip"
+          accessibilityHint={t('Tags this member as a companion on the trip')}
           accessibilityLabel={member.name}
           accessibilityRole="button"
           key={member.id}
@@ -142,19 +146,19 @@ export function CompanionsPicker({
         </Pressable>)}
         {noMatches && !query.trim() ? <View style={styles.message}>
           <Ionicons color={colors.muted} name="people-outline" size={17} />
-          <Text style={styles.messageText}>No other members yet.</Text>
+          <Text style={styles.messageText}>{t('No other members yet.')}</Text>
         </View> : null}
       </ScrollView>
       {query.trim() ? <Pressable
-        accessibilityHint="Records this name on the trip without linking it to a member profile"
-        accessibilityLabel={`Add ${query.trim()} as a guest`}
+        accessibilityHint={t('Records this name on the trip without linking it to a member profile')}
+        accessibilityLabel={t('Add %{name} as a guest', { name: query.trim() })}
         accessibilityRole="button"
         onPress={addGuest}
         style={({ pressed }) => [styles.guestAction, pressed && styles.resultPressed]}
       >
         <Ionicons color={colors.primaryDark} name="person-add-outline" size={18} />
         <Text numberOfLines={1} style={styles.guestActionText}>
-          Add “{query.trim()}” as a guest
+          {t('Add “%{name}” as a guest', { name: query.trim() })}
         </Text>
       </Pressable> : null}
     </View> : null}

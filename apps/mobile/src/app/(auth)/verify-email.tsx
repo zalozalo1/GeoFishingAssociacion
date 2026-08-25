@@ -5,19 +5,21 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui';
 import { colors, radii, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 import { useAuthStore } from '@/stores/auth-store';
 
 const CODE_LENGTH = 6;
 const RESEND_SECONDS = 60;
 
 export default function VerifyEmailScreen() {
+  const { t } = useTranslation();
   const params = useLocalSearchParams<{ email?: string; emailSent?: string }>();
   const { user, verifyEmail, resendVerification, busy, error, clearError, logout } = useAuthStore();
   const email = (params.email ?? user?.email ?? '').trim().toLowerCase();
   const [code, setCode] = useState('');
   const [notice, setNotice] = useState(
     params.emailSent === 'false'
-      ? 'We could not send the email just now. Tap "Send a new code" to try again.'
+      ? t('We could not send the email just now. Tap "Send a new code" to try again.')
       : '',
   );
   // Registration has just mailed a code, so hold the resend. Arriving from a failed
@@ -63,15 +65,14 @@ export default function VerifyEmailScreen() {
   return <SafeAreaView style={styles.safe}>
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={styles.eyebrow}>Step 1 of 2</Text>
-        <Text style={styles.title}>Confirm your email</Text>
-        <Text style={styles.subtitle}>
-          We sent a {CODE_LENGTH}-digit code to{email ? ' ' : ' your email address'}
-          {email ? <Text style={styles.email}>{email}</Text> : null}. Enter it below to prove the
-          address is yours.
-        </Text>
+        <Text style={styles.eyebrow}>{t('Step 1 of 2')}</Text>
+        <Text style={styles.title}>{t('Confirm your email')}</Text>
+        <Text style={styles.subtitle}>{t('We sent a %{count}-digit code to %{email}. Enter it below to prove the address is yours.', {
+          count: CODE_LENGTH,
+          email: email || t('your email address'),
+        })}</Text>
 
-        <Pressable accessibilityRole="button" accessibilityLabel="Enter verification code"
+        <Pressable accessibilityRole="button" accessibilityLabel={t('Enter verification code')}
           onPress={() => inputRef.current?.focus()} style={styles.boxes}>
           {digits.map((digit, index) => (
             <View key={index} style={[styles.box, index === code.length && styles.boxActive]}>
@@ -80,7 +81,7 @@ export default function VerifyEmailScreen() {
           ))}
         </Pressable>
         <TextInput ref={inputRef} value={code} onChangeText={onChangeCode} autoFocus
-          accessibilityLabel="Verification code" keyboardType="number-pad" textContentType="oneTimeCode"
+          accessibilityLabel={t('Verification code')} keyboardType="number-pad" textContentType="oneTimeCode"
           autoComplete="one-time-code" maxLength={CODE_LENGTH} style={styles.hiddenInput}
           onSubmitEditing={() => void submit(code)} />
 
@@ -88,18 +89,18 @@ export default function VerifyEmailScreen() {
         {notice && !error ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
 
         <View style={styles.actions}>
-          <Button title="Confirm email" size="lg" busy={busy} disabled={code.length !== CODE_LENGTH}
+          <Button title={t('Confirm email')} size="lg" busy={busy} disabled={code.length !== CODE_LENGTH}
             onPress={() => void submit(code)} />
           <Button variant="secondary" disabled={cooldown > 0 || busy}
-            title={cooldown > 0 ? `Send a new code in ${cooldown}s` : 'Send a new code'}
+            title={cooldown > 0 ? t('Send a new code in %{seconds}s', { seconds: cooldown }) : t('Send a new code')}
             onPress={() => void resend()} />
         </View>
 
         <Text style={styles.footer}>
-          Wrong address?{' '}
+          {t('Wrong address?')}{' '}
           <Text accessibilityRole="link" style={styles.link}
             onPress={async () => { await logout(); router.replace('/(auth)/register'); }}>
-            Start over
+            {t('Start over')}
           </Text>
         </Text>
       </ScrollView>

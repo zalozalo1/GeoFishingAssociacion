@@ -3,6 +3,7 @@ import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { AuthenticatedImage } from '@/components/authenticated-image';
 import { Avatar } from '@/components/ui';
 import { colors } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 import type { Author, ProfileImage } from '@/types/models';
 
 /**
@@ -21,10 +22,11 @@ export function AuthenticatedAvatar({ name, ownerId, image, size = 42, ring = fa
   ring?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
+  const { t } = useTranslation();
   if (!image) return <Avatar name={name} ring={ring} size={size} style={style} />;
 
   return <View
-    accessibilityLabel={`${name} profile picture`}
+    accessibilityLabel={t('%{name} profile picture', { name })}
     style={[
       styles.frame,
       { width: size, height: size, borderRadius: size / 2 },

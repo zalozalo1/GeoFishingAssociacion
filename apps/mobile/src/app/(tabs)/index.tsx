@@ -24,12 +24,14 @@ import {
 } from '@/components/ui';
 import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme';
 import { useJournalOverviewQuery } from '@/hooks/use-trips';
+import { countLabel, type TranslationKey } from '@/i18n';
+import { useTranslation } from '@/i18n/use-translation';
 import { useAuthStore } from '@/stores/auth-store';
-import { plural, relativeTime, shortDate } from '@/utils/format';
+import { relativeTime, shortDate } from '@/utils/format';
 
 const hero = require('../../../assets/images/fisherman-hero.jpg');
 
-function greeting(): string {
+function greeting(): TranslationKey {
   const hour = new Date().getHours();
   if (hour < 5) return 'Still up';
   if (hour < 12) return 'Good morning';
@@ -42,6 +44,7 @@ function daysSince(iso: string): number {
 }
 
 export default function Home() {
+  const { language, t } = useTranslation();
   const user = useAuthStore((state) => state.user);
   const overview = useJournalOverviewQuery(Boolean(user));
   const { width } = useWindowDimensions();
@@ -68,12 +71,12 @@ export default function Home() {
 
       <View style={styles.topbar}>
         <View style={styles.topbarCopy}>
-          <Text style={styles.greeting}>{greeting()}</Text>
+          <Text style={styles.greeting}>{t(greeting())}</Text>
           <Text numberOfLines={1} style={styles.name}>{user.name.split(' ')[0]}</Text>
         </View>
         <Pressable
-          accessibilityHint="Opens your profile"
-          accessibilityLabel="Your profile"
+          accessibilityHint={t('Opens your profile')}
+          accessibilityLabel={t('Your profile')}
           accessibilityRole="button"
           onPress={() => router.push('/(tabs)/profile')}
           style={({ pressed }) => [pressed && styles.pressed]}
@@ -83,8 +86,8 @@ export default function Home() {
       </View>
 
       <Pressable
-        accessibilityHint="Saves a completed fishing trip to your journal"
-        accessibilityLabel="Log a fishing trip"
+        accessibilityHint={t('Saves a completed fishing trip to your journal')}
+        accessibilityLabel={t('Log a fishing trip')}
         accessibilityRole="button"
         onPress={() => router.push('/trip/log')}
         style={({ pressed }) => [pressed && styles.pressedCard]}
@@ -96,9 +99,9 @@ export default function Home() {
         >
           <View style={styles.scrim} />
           <View style={styles.heroCopy}>
-            <Text style={styles.heroEyebrow}>Your journal</Text>
-            <Text style={styles.heroTitle}>Log a fishing trip</Text>
-            <Text style={styles.heroBody}>The place, the conditions, the setup and the story — kept together.</Text>
+            <Text style={styles.heroEyebrow}>{t('Your journal')}</Text>
+            <Text style={styles.heroTitle}>{t('Log a fishing trip')}</Text>
+            <Text style={styles.heroBody}>{t('The place, the conditions, the setup and the story — kept together.')}</Text>
           </View>
           <View style={styles.heroButton}>
             <Ionicons color={colors.white} name="add" size={26} />
@@ -106,28 +109,28 @@ export default function Home() {
         </ImageBackground>
       </Pressable>
 
-      <SectionHeader hint="Saved to your account" title="Your season" style={styles.sectionSpaced} />
+      <SectionHeader hint={t('Saved to your account')} title={t('Your season')} style={styles.sectionSpaced} />
       {overview.isPending ? <View style={styles.stats}>
         {[0, 1].map((tile) => <Skeleton height={108} key={tile} radius={radii.lg} style={styles.statSkeleton} />)}
       </View> : <View style={styles.stats}>
-        <StatTile icon="map-outline" label="trips saved" value={overview.data.totalTrips} />
+        <StatTile icon="map-outline" label={t('trips saved')} value={overview.data.totalTrips} />
         <StatTile
           icon="time-outline"
-          label={recent ? 'days since your last trip' : 'no trips yet'}
+          label={t(recent ? 'days since your last trip' : 'no trips yet')}
           tone="accent"
           value={recent ? daysSince(recent.startedAt) : '—'}
         />
       </View>}
 
       <SectionHeader
-        hint={recent ? shortDate(recent.startedAt) : undefined}
-        title="Latest trip"
+        hint={recent ? shortDate(recent.startedAt, language) : undefined}
+        title={t('Latest trip')}
         style={styles.sectionSpaced}
       />
       {overview.isPending ? <Skeleton height={104} radius={radii.lg} />
         : recent ? <Pressable
-          accessibilityHint="Opens the trip"
-          accessibilityLabel={`Latest trip at ${recent.spotName}`}
+          accessibilityHint={t('Opens the trip')}
+          accessibilityLabel={t('Latest trip at %{spot}', { spot: recent.spotName })}
           accessibilityRole="button"
           onPress={() => router.push(`/trip/${recent.id}`)}
           style={({ pressed }) => [styles.recent, shadow.sm, pressed && styles.pressedCard]}
@@ -149,30 +152,30 @@ export default function Home() {
             </View>}
           <View style={styles.recentCopy}>
             <Text numberOfLines={1} style={styles.recentTitle}>{recent.spotName}</Text>
-            <Text style={styles.recentMeta}>{relativeTime(recent.startedAt)}</Text>
+            <Text style={styles.recentMeta}>{relativeTime(recent.startedAt, language)}</Text>
             <View style={styles.recentChips}>
-              <Chip icon={recent.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{recent.fishingMode}</Chip>
-              {recent.photoCount ? <Chip icon="images-outline" tone="brand">{plural(recent.photoCount, 'item')}</Chip> : null}
+              <Chip icon={recent.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{t(recent.fishingMode === 'boat' ? 'Boat' : 'Shore')}</Chip>
+              {recent.photoCount ? <Chip icon="images-outline" tone="brand">{countLabel(recent.photoCount, 'item', language)}</Chip> : null}
             </View>
           </View>
           <Ionicons color={colors.faint} name="chevron-forward" size={20} />
         </Pressable> : <View style={styles.emptyRecent}>
-          <Text style={styles.emptyTitle}>No trips yet</Text>
-          <Text style={styles.emptyBody}>Your first saved trip appears here, and on the club journal.</Text>
+          <Text style={styles.emptyTitle}>{t('No trips yet')}</Text>
+          <Text style={styles.emptyBody}>{t('Your first saved trip appears here, and on the club journal.')}</Text>
         </View>}
 
       <View style={[styles.shortcuts, wide && styles.shortcutsWide]}>
         <Shortcut
-          body="Every member's trips, newest first"
+          body={t("Every member's trips, newest first")}
           icon="book-outline"
           onPress={() => router.push('/(tabs)/trips')}
-          title="Club journal"
+          title={t('Club journal')}
         />
         <Shortcut
-          body="Where the club has been fishing"
+          body={t('Where the club has been fishing')}
           icon="map-outline"
           onPress={() => router.push('/(tabs)/map')}
-          title="Spot map"
+          title={t('Spot map')}
         />
       </View>
     </ScrollView>

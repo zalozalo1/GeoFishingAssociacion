@@ -6,6 +6,7 @@ import { AuthenticatedAvatar } from '@/components/authenticated-avatar';
 import { AuthenticatedImage } from '@/components/authenticated-image';
 import { Badge, IconButton } from '@/components/ui';
 import { colors, radii, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 import type { User } from '@/types/models';
 
 /** How much of the avatar hangs below the cover. Half of it, so the circle straddles the seam. */
@@ -31,6 +32,7 @@ export function ProfileHeader({ user, onOpenSettings, onEditPhoto, style }: {
   onEditPhoto?: () => void;
   style?: StyleProp<ViewStyle>;
 }) {
+  const { t } = useTranslation();
   const [bioExpanded, setBioExpanded] = useState(false);
   const bio = user.bio.trim();
 
@@ -38,7 +40,7 @@ export function ProfileHeader({ user, onOpenSettings, onEditPhoto, style }: {
     <View style={styles.cover}>
       {user.cover
         ? <AuthenticatedImage
-          accessibilityLabel={`${user.name} cover image`}
+          accessibilityLabel={t('%{name} cover image', { name: user.name })}
           ownerId={user.id}
           photoId={user.cover.mediaId}
           style={StyleSheet.absoluteFill}
@@ -51,7 +53,7 @@ export function ProfileHeader({ user, onOpenSettings, onEditPhoto, style }: {
       {onOpenSettings ? <IconButton
         color={colors.white}
         icon="settings-outline"
-        label="Settings"
+        label={t('Settings')}
         onPress={onOpenSettings}
         style={styles.settingsButton}
         tone="plain"
@@ -60,8 +62,8 @@ export function ProfileHeader({ user, onOpenSettings, onEditPhoto, style }: {
 
     <View style={styles.identity}>
       <Pressable
-        accessibilityHint={onEditPhoto ? 'Opens your profile images' : undefined}
-        accessibilityLabel={`${user.name} profile picture`}
+        accessibilityHint={onEditPhoto ? t('Opens your profile images') : undefined}
+        accessibilityLabel={t('%{name} profile picture', { name: user.name })}
         accessibilityRole={onEditPhoto ? 'button' : 'image'}
         disabled={!onEditPhoto}
         onPress={onEditPhoto}
@@ -83,12 +85,12 @@ export function ProfileHeader({ user, onOpenSettings, onEditPhoto, style }: {
       <Text numberOfLines={1} style={styles.email}>{user.email}</Text>
 
       <View style={styles.badges}>
-        <Badge tone={user.status === 'active' ? 'success' : 'accent'}>{user.status}</Badge>
-        {user.role === 'admin' ? <Badge tone="brand">admin</Badge> : null}
+        <Badge tone={user.status === 'active' ? 'success' : 'accent'}>{t(user.status)}</Badge>
+        {user.role === 'admin' ? <Badge tone="brand">{t('admin')}</Badge> : null}
       </View>
 
       {bio ? <Pressable
-        accessibilityLabel={`Biography: ${bio}`}
+        accessibilityLabel={t('Biography: %{bio}', { bio })}
         accessibilityRole="button"
         onPress={() => setBioExpanded((expanded) => !expanded)}
       >

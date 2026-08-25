@@ -5,6 +5,8 @@ import { BottomSheet, InlineError, Skeleton } from '@/components/ui';
 import { reactionStyles } from '@/constants/reactions';
 import { colors, radii, spacing, type } from '@/constants/theme';
 import { useReactionSummaryQuery } from '@/hooks/use-social';
+import { countLabel } from '@/i18n';
+import { useTranslation } from '@/i18n/use-translation';
 import { REACTIONS, type Reaction } from '@/types/models';
 
 interface ReactionSummarySheetProps {
@@ -26,14 +28,17 @@ interface ReactionSummarySheetProps {
 export function ReactionSummarySheet({
   tripId, spotName, visible, viewerReaction, onClose, onReact,
 }: ReactionSummarySheetProps) {
+  const { language, t } = useTranslation();
   const summaryQuery = useReactionSummaryQuery(tripId, visible);
   const counts = summaryQuery.data?.counts.filter((entry) => entry.count > 0) ?? [];
   const total = summaryQuery.data?.total ?? 0;
 
   return <BottomSheet
     onClose={onClose}
-    subtitle={total ? `${total} ${total === 1 ? 'member' : 'members'} reacted to ${spotName}` : spotName}
-    title="Reactions"
+    subtitle={total
+      ? t('%{members} reacted to %{spot}', { members: countLabel(total, 'member', language), spot: spotName })
+      : spotName}
+    title={t('Reactions')}
     visible={visible}
   >
     {summaryQuery.isPending ? <View style={styles.loading}>
@@ -51,13 +56,17 @@ export function ReactionSummarySheet({
       {counts.length ? counts.map((entry) => {
         const style = reactionStyles[entry.reaction];
         const share = total ? Math.round((entry.count / total) * 100) : 0;
-        return <View accessibilityLabel={`${entry.count} ${style.plural}`} key={entry.reaction} style={styles.row}>
+        return <View
+          accessibilityLabel={`${countLabel(entry.count, 'reaction', language)} · ${t(style.label)}`}
+          key={entry.reaction}
+          style={styles.row}
+        >
           <View style={[styles.rowIcon, { backgroundColor: style.soft }]}>
             <Ionicons color={style.tint} name={style.icon} size={19} />
           </View>
           <View style={styles.rowCopy}>
             <View style={styles.rowHead}>
-              <Text style={styles.rowLabel}>{style.label}</Text>
+              <Text style={styles.rowLabel}>{t(style.label)}</Text>
               <Text style={styles.rowCount}>{entry.count}</Text>
             </View>
             <View style={styles.track}>
@@ -65,17 +74,17 @@ export function ReactionSummarySheet({
             </View>
           </View>
         </View>;
-      }) : <Text style={styles.empty}>No reactions yet. Be the first.</Text>}
+      }) : <Text style={styles.empty}>{t('No reactions yet. Be the first.')}</Text>}
     </View> : null}
 
     <View style={styles.picker}>
-      <Text style={styles.pickerTitle}>Your reaction</Text>
+      <Text style={styles.pickerTitle}>{t('Your reaction')}</Text>
       <View style={styles.pickerRow}>
         {REACTIONS.map((reaction) => {
           const style = reactionStyles[reaction];
           const selected = viewerReaction === reaction;
           return <Pressable
-            accessibilityLabel={style.label}
+            accessibilityLabel={t(style.label)}
             accessibilityRole="button"
             accessibilityState={{ selected }}
             key={reaction}
@@ -91,7 +100,7 @@ export function ReactionSummarySheet({
               name={selected ? style.icon : style.outlineIcon}
               size={22}
             />
-            <Text numberOfLines={1} style={[styles.optionLabel, selected && { color: style.tint }]}>{style.label}</Text>
+            <Text numberOfLines={1} style={[styles.optionLabel, selected && { color: style.tint }]}>{t(style.label)}</Text>
           </Pressable>;
         })}
       </View>
@@ -100,7 +109,7 @@ export function ReactionSummarySheet({
         onPress={() => onReact(null)}
         style={({ pressed }) => [styles.clear, pressed && styles.optionPressed]}
       >
-        <Text style={styles.clearText}>Remove my reaction</Text>
+        <Text style={styles.clearText}>{t('Remove my reaction')}</Text>
       </Pressable> : null}
     </View>
   </BottomSheet>;

@@ -4,6 +4,7 @@ import { useMemo, useState, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { colors, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 import { apiUrl } from '@/services/api';
 import { getAccessTokenSnapshot, subscribeToAccessToken } from '@/services/token-storage';
 
@@ -70,16 +71,17 @@ function VideoPoster({ accessibilityLabel, onPress, style }: {
   onPress?: () => void;
   style?: StyleProp<ViewStyle>;
 }) {
+  const { t } = useTranslation();
   const content = <View style={styles.posterInner}>
     <View style={styles.playBadge}><Ionicons color={colors.white} name="play" size={26} /></View>
-    <Text style={styles.posterText}>Video</Text>
+    <Text style={styles.posterText}>{t('Video')}</Text>
   </View>;
 
   if (!onPress) {
     return <View accessibilityLabel={accessibilityLabel} style={[styles.poster, style]}>{content}</View>;
   }
   return <Pressable
-    accessibilityHint="Plays this video"
+    accessibilityHint={t('Plays this video')}
     accessibilityLabel={accessibilityLabel}
     accessibilityRole="button"
     onPress={onPress}

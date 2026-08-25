@@ -21,6 +21,8 @@ import {
 } from '@/components/reaction-tray';
 import { DEFAULT_REACTION, reactionLabel, reactionStyles } from '@/constants/reactions';
 import { colors, layout, radii, spacing, type } from '@/constants/theme';
+import { countLabel, type AppLanguage, type Translate } from '@/i18n';
+import { useTranslation } from '@/i18n/use-translation';
 import { REACTIONS, type Reaction, type ReactionCount } from '@/types/models';
 
 export { reactionLabel };
@@ -64,6 +66,7 @@ type TrayMode = 'closed' | 'drag' | 'pinned';
 export function ReactionBar({
   reactionCount, commentCount, viewerReaction, summary, onReact, onOpenComments, onOpenBreakdown,
 }: ReactionBarProps) {
+  const { language, t } = useTranslation();
   const [trayMode, setTrayMode] = useState<TrayMode>('closed');
   const [bounds, setBounds] = useState<TrayBounds | null>(null);
   const [hovered, setHovered] = useState<number | null>(null);
@@ -102,10 +105,10 @@ export function ReactionBar({
 
   const apply = useCallback((reaction: Reaction | null) => {
     AccessibilityInfo.announceForAccessibility(
-      reaction ? `${reactionLabel(reaction)} added` : 'Reaction removed',
+      reaction ? t('%{reaction} added', { reaction: t(reactionStyles[reaction].label) }) : t('Reaction removed'),
     );
     onReactRef.current(reaction);
-  }, []);
+  }, [t]);
 
   const closeTray = useCallback(() => {
     aimingRef.current = false;
@@ -201,32 +204,32 @@ export function ReactionBar({
   return <View style={styles.wrap}>
     {hasSummary ? <View style={styles.summaryRow}>
       {reactionCount > 0 ? <Pressable
-        accessibilityHint="Shows how the club reacted"
-        accessibilityLabel={`${reactionCount} ${reactionCount === 1 ? 'reaction' : 'reactions'}`}
+        accessibilityHint={t('Shows how the club reacted')}
+        accessibilityLabel={countLabel(reactionCount, 'reaction', language)}
         accessibilityRole="button"
         hitSlop={8}
         onPress={onOpenBreakdown}
         style={({ pressed }) => [styles.summaryLeft, pressed && styles.dim]}
       >
         <ReactionGlyphs summary={summary} viewerReaction={viewerReaction} />
-        <Text style={styles.summaryText}>{summaryLabel(reactionCount, viewerReaction)}</Text>
+        <Text style={styles.summaryText}>{summaryLabel(reactionCount, viewerReaction, t, language)}</Text>
       </Pressable> : <View />}
       {commentCount > 0 ? <Pressable
-        accessibilityLabel={`${commentCount} ${commentCount === 1 ? 'comment' : 'comments'}`}
+        accessibilityLabel={countLabel(commentCount, 'comment', language)}
         accessibilityRole="button"
         hitSlop={8}
         onPress={onOpenComments}
         style={({ pressed }) => [pressed && styles.dim]}
       >
-        <Text style={styles.summaryText}>{commentCount} {commentCount === 1 ? 'comment' : 'comments'}</Text>
+        <Text style={styles.summaryText}>{countLabel(commentCount, 'comment', language)}</Text>
       </Pressable> : null}
     </View> : null}
 
     <View collapsable={false} ref={actionsRef} style={styles.actions}>
       <View
-        accessibilityActions={[{ name: 'longpress', label: 'Choose a reaction' }]}
-        accessibilityHint="Hold and slide to choose another reaction"
-        accessibilityLabel={active ? `${active.label}, added` : 'React'}
+        accessibilityActions={[{ name: 'longpress', label: t('Choose a reaction') }]}
+        accessibilityHint={t('Hold and slide to choose another reaction')}
+        accessibilityLabel={active ? t('%{reaction}, added', { reaction: t(active.label) }) : t('React')}
         accessibilityRole="button"
         accessibilityState={{ selected: Boolean(viewerReaction) }}
         onAccessibilityAction={(event) => {
@@ -252,18 +255,18 @@ export function ReactionBar({
           />
         </Animated.View>
         <Text numberOfLines={1} style={[styles.actionLabel, active ? { color: active.tint } : null]}>
-          {active ? active.label : 'React'}
+          {active ? t(active.label) : t('React')}
         </Text>
       </View>
 
       <Pressable
-        accessibilityLabel="Comment"
+        accessibilityLabel={t('Comment')}
         accessibilityRole="button"
         onPress={onOpenComments}
         style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
       >
         <Ionicons color={colors.muted} name="chatbubble-outline" size={20} />
-        <Text numberOfLines={1} style={styles.actionLabel}>Comment</Text>
+        <Text numberOfLines={1} style={styles.actionLabel}>{t('Comment')}</Text>
       </Pressable>
 
       {trayMode === 'drag' ? <ReactionTray hovered={hovered} viewerReaction={viewerReaction} /> : null}
@@ -294,9 +297,11 @@ function ReactionGlyphs({ summary, viewerReaction }: { summary?: ReactionCount[]
   </View>;
 }
 
-function summaryLabel(count: number, viewerReaction: Reaction | null): string {
+function summaryLabel(count: number, viewerReaction: Reaction | null, t: Translate, language: AppLanguage): string {
   if (!viewerReaction) return String(count);
-  return count === 1 ? 'You' : `You and ${count - 1} ${count === 2 ? 'other' : 'others'}`;
+  return count === 1
+    ? t('You')
+    : t('You and %{others}', { others: countLabel(count - 1, 'other', language) });
 }
 
 const styles = StyleSheet.create({

@@ -41,12 +41,14 @@ import {
 import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme';
 import { useSetReactionMutation } from '@/hooks/use-social';
 import { useDeleteTripMutation, useTripDetailsQuery } from '@/hooks/use-trips';
+import { countLabel } from '@/i18n';
+import { useTranslation } from '@/i18n/use-translation';
 import { useAuthStore } from '@/stores/auth-store';
 import { usePreference } from '@/stores/preferences-store';
 import { pressureLabel, temperatureLabel, windLabel } from '@/utils/units';
 import type { Author, PhotoRecord, Reaction } from '@/types/models';
 import { mediaKindOf } from '@/types/models';
-import { clockTime, durationLabel, longDate, plural, shortDate } from '@/utils/format';
+import { clockTime, durationLabel, longDate, shortDate } from '@/utils/format';
 
 /** iOS will not present a second modal while the first is still dismissing. */
 const SHEET_HANDOFF_MS = 240;
@@ -54,6 +56,7 @@ const SHEET_HANDOFF_MS = 240;
 const fallback = require('../../../assets/images/fisherman-hero.jpg');
 
 export default function Detail() {
+  const { language, t } = useTranslation();
   const { id } = useLocalSearchParams<{ id: string }>();
   const units = usePreference('units');
   const user = useAuthStore((state) => state.user);
@@ -67,9 +70,9 @@ export default function Detail() {
   const mediaWidth = Math.min(width, layout.wideMaxWidth);
 
   if (!user) return null;
-  if (detailsQuery.isPending) return <LoadingState label="Loading trip details" />;
+  if (detailsQuery.isPending) return <LoadingState label={t('Loading trip details')} />;
   if (detailsQuery.isError && !detailsQuery.data) return <ErrorState
-    title="Trip unavailable"
+    title={t('Trip unavailable')}
     body={detailsQuery.error.message}
     onRetry={() => void detailsQuery.refetch()}
   />;
@@ -77,25 +80,27 @@ export default function Detail() {
   const details = detailsQuery.data;
   const { trip } = details;
   const isOwn = trip.userId === user.id;
-  const duration = durationLabel(trip.startedAt, trip.endedAt);
+  const duration = durationLabel(trip.startedAt, trip.endedAt, language);
 
   const react = async (reaction: Reaction | null) => {
     try {
       await reactionMutation.mutateAsync({ tripId: trip.id, reaction, previous: trip.viewerReaction });
     } catch (error) {
-      Alert.alert('Could not save your reaction', error instanceof Error ? error.message : 'Try again');
+      Alert.alert(t('Could not save your reaction'), error instanceof Error ? error.message : t('Try again'));
     }
   };
 
   const confirmDelete = () => Alert.alert(
-    `Delete ${trip.spotName}?`,
-    `This removes the trip, ${plural(details.photos.length, 'media item')} and every comment on it.`,
-    [{ text: 'Keep trip', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => {
+    t('Delete %{spot}?', { spot: trip.spotName }),
+    t('This removes the trip, %{media} and every comment on it.', {
+      media: countLabel(details.photos.length, 'mediaItem', language),
+    }),
+    [{ text: t('Keep trip'), style: 'cancel' }, { text: t('Delete'), style: 'destructive', onPress: async () => {
       try {
         await deleteMutation.mutateAsync({ id: trip.id, version: trip.version, photoCount: trip.photoCount });
         router.replace('/(tabs)/trips');
       } catch (error) {
-        Alert.alert('Could not delete trip', error instanceof Error ? error.message : 'Try again');
+        Alert.alert(t('Could not delete trip'), error instanceof Error ? error.message : t('Try again'));
       }
     } }],
   );
@@ -125,25 +130,25 @@ export default function Detail() {
           <View style={styles.authorCopy}>
             <View style={styles.nameRow}>
               <Text numberOfLines={1} style={styles.author}>{trip.author.name}</Text>
-              {isOwn ? <View style={styles.youTag}><Text style={styles.youTagText}>You</Text></View> : null}
+              {isOwn ? <View style={styles.youTag}><Text style={styles.youTagText}>{t('You')}</Text></View> : null}
             </View>
-            <Text numberOfLines={1} style={styles.authorMeta}>{longDate(trip.startedAt)}</Text>
+            <Text numberOfLines={1} style={styles.authorMeta}>{longDate(trip.startedAt, language)}</Text>
           </View>
           <IconButton
             icon="ellipsis-horizontal"
-            label="Trip actions"
+            label={t('Trip actions')}
             onPress={() => setMenuOpen(true)}
           />
         </View>
 
         <Text style={styles.spot}>{trip.spotName}</Text>
         <View style={styles.headlineChips}>
-          <Chip icon="time-outline">{duration} on the water</Chip>
-          <Chip icon={trip.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{trip.fishingMode}</Chip>
-          <Chip icon="calendar-outline">{clockTime(trip.startedAt)} – {clockTime(trip.endedAt)}</Chip>
+          <Chip icon="time-outline">{duration} {t('on the water')}</Chip>
+          <Chip icon={trip.fishingMode === 'boat' ? 'boat-outline' : 'walk-outline'}>{t(trip.fishingMode === 'boat' ? 'Boat' : 'Shore')}</Chip>
+          <Chip icon="calendar-outline">{clockTime(trip.startedAt, language)} – {clockTime(trip.endedAt, language)}</Chip>
         </View>
 
-        {trip.catchRating ? <View accessibilityLabel={`Rated ${trip.catchRating} out of 5`} style={styles.stars}>
+        {trip.catchRating ? <View accessibilityLabel={t('Rated %{rating} out of 5', { rating: trip.catchRating })} style={styles.stars}>
           {[1, 2, 3, 4, 5].map((star) => <Ionicons
             color={star <= trip.catchRating! ? colors.accent : colors.border}
             key={star}
@@ -171,20 +176,20 @@ export default function Detail() {
       </Card> : null}
 
       <View style={styles.metrics}>
-        <Metric icon="images-outline" label="media" value={details.photos.length} />
-        <Metric icon="chatbubble-outline" label="comments" value={trip.commentCount} />
-        <Metric icon="heart-outline" label="reactions" value={trip.reactionCount} />
+        <Metric icon="images-outline" label={t('media')} value={details.photos.length} />
+        <Metric icon="chatbubble-outline" label={t('comments')} value={trip.commentCount} />
+        <Metric icon="heart-outline" label={t('reactions')} value={trip.reactionCount} />
       </View>
 
-      <SectionHeader style={styles.section} title="Trip setup" />
+      <SectionHeader style={styles.section} title={t('Trip setup')} />
       <Card style={styles.block}>
-        <InfoRow icon="options-outline" label="Rod and setup" value={trip.equipment} />
+        <InfoRow icon="options-outline" label={t('Rod and setup')} value={trip.equipment} />
         {trip.baits.length ? <InfoRow
           icon="bug-outline"
-          label={trip.baits.length === 1 ? 'Bait' : 'Baits'}
+          label={t(trip.baits.length === 1 ? 'Bait' : 'Baits')}
           value={trip.baits.join(', ')}
         /> : null}
-        {trip.targetSpecies ? <InfoRow icon="locate-outline" label="Target species" value={trip.targetSpecies} /> : null}
+        {trip.targetSpecies ? <InfoRow icon="locate-outline" label={t('Target species')} value={trip.targetSpecies} /> : null}
         {trip.participantMembers.length || trip.participants ? <CompanionsRow
           guests={trip.participants}
           members={trip.participantMembers}
@@ -193,30 +198,30 @@ export default function Detail() {
 
       {hasConditions || trip.weatherDescription ? <>
         <SectionHeader
-          hint={trip.weatherSource ? `Suggested by ${trip.weatherSource}` : undefined}
+          hint={trip.weatherSource ? t('Suggested by %{source}', { source: trip.weatherSource }) : undefined}
           style={styles.section}
-          title="Conditions"
+          title={t('Conditions')}
         />
         {hasConditions ? <View style={styles.conditions}>
           {trip.airTemperatureC != null
-            ? <Condition icon="thermometer-outline" label="Air" value={temperatureLabel(trip.airTemperatureC, units)} /> : null}
+            ? <Condition icon="thermometer-outline" label={t('Air')} value={temperatureLabel(trip.airTemperatureC, units)} /> : null}
           {trip.waterTemperature != null
-            ? <Condition icon="water-outline" label="Water" value={temperatureLabel(trip.waterTemperature, units)} /> : null}
+            ? <Condition icon="water-outline" label={t('Water')} value={temperatureLabel(trip.waterTemperature, units)} /> : null}
           {trip.windSpeedKph != null
-            ? <Condition icon="navigate-outline" label="Wind" value={windLabel(trip.windSpeedKph, units)} /> : null}
+            ? <Condition icon="navigate-outline" label={t('Wind')} value={windLabel(trip.windSpeedKph, units)} /> : null}
           {trip.airPressureHpa
-            ? <Condition icon="speedometer-outline" label="Pressure" value={pressureLabel(trip.airPressureHpa, units)} /> : null}
+            ? <Condition icon="speedometer-outline" label={t('Pressure')} value={pressureLabel(trip.airPressureHpa, units)} /> : null}
           {trip.weatherSummary
-            ? <Condition icon="partly-sunny-outline" label="Weather" value={trip.weatherSummary} /> : null}
+            ? <Condition icon="partly-sunny-outline" label={t('Weather')} value={trip.weatherSummary} /> : null}
         </View> : null}
         {trip.weatherDescription ? <Card style={styles.block} variant="flat">
-          <Text style={styles.blockLabel}>In their words</Text>
+          <Text style={styles.blockLabel}>{t('In their words')}</Text>
           <Text style={styles.notes}>{trip.weatherDescription}</Text>
         </Card> : null}
       </> : null}
 
       {trip.catchReview ? <>
-        <SectionHeader style={styles.section} title="Catch review" />
+        <SectionHeader style={styles.section} title={t('Catch review')} />
         <Card style={styles.block} variant="flat">
           <Text style={styles.notes}>{trip.catchReview}</Text>
         </Card>
@@ -225,7 +230,7 @@ export default function Detail() {
       <SectionHeader
         hint={`${trip.latitude.toFixed(5)}, ${trip.longitude.toFixed(5)}`}
         style={styles.section}
-        title="Fishing spot"
+        title={t('Fishing spot')}
       />
       <View style={[styles.map, shadow.sm]}>
         <LocationPickerMap
@@ -237,8 +242,8 @@ export default function Detail() {
         />
       </View>
       {trip.spot ? <Pressable
-        accessibilityHint="Shows all visible trips linked to the current canonical spot"
-        accessibilityLabel={`View history for ${trip.spot.name}`}
+        accessibilityHint={t('Shows all visible trips linked to the current canonical spot')}
+        accessibilityLabel={t('View history for %{spot}', { spot: trip.spot.name })}
         accessibilityRole="button"
         onPress={() => router.push({ pathname: '/spot/[id]', params: { id: trip.spot!.id } })}
         style={({ pressed }) => [styles.commentsLink, pressed && styles.pressed]}
@@ -247,17 +252,15 @@ export default function Detail() {
           <Ionicons color={colors.primaryDark} name="map-outline" size={20} />
         </View>
         <View style={styles.commentsCopy}>
-          <Text style={styles.commentsTitle}>View spot history</Text>
-          <Text style={styles.commentsBody}>
-            Current canonical spot: {trip.spot.name}
-          </Text>
+          <Text style={styles.commentsTitle}>{t('View spot history')}</Text>
+          <Text style={styles.commentsBody}>{t('Current canonical spot: %{spot}', { spot: trip.spot.name })}</Text>
         </View>
         <Ionicons color={colors.faint} name="chevron-forward" size={18} />
       </Pressable> : null}
 
-      <SectionHeader style={styles.section} title="Comments" />
+      <SectionHeader style={styles.section} title={t('Comments')} />
       <Pressable
-        accessibilityLabel="Open comments"
+        accessibilityLabel={t('Open comments')}
         accessibilityRole="button"
         onPress={() => setCommentsOpen(true)}
         style={({ pressed }) => [styles.commentsLink, pressed && styles.pressed]}
@@ -267,29 +270,31 @@ export default function Detail() {
         </View>
         <View style={styles.commentsCopy}>
           <Text style={styles.commentsTitle}>
-            {trip.commentCount ? `Read ${plural(trip.commentCount, 'comment')}` : 'Be the first to comment'}
+            {trip.commentCount
+              ? t('Read %{comments}', { comments: countLabel(trip.commentCount, 'comment', language) })
+              : t('Be the first to comment')}
           </Text>
-          <Text style={styles.commentsBody}>Ask about the bait, the water, or say it was a good day.</Text>
+          <Text style={styles.commentsBody}>{t('Ask about the bait, the water, or say it was a good day.')}</Text>
         </View>
         <Ionicons color={colors.faint} name="chevron-forward" size={18} />
       </Pressable>
 
       {trip.weatherSource ? <Text style={styles.sourceNote}>
-        Weather suggested by {trip.weatherSource}
-        {trip.weatherObservedAt ? ` · observed ${shortDate(trip.weatherObservedAt)}` : ''}
+        {t('Weather suggested by %{source}', { source: trip.weatherSource })}
+        {trip.weatherObservedAt ? ` · ${t('observed %{date}', { date: shortDate(trip.weatherObservedAt, language) })}` : ''}
       </Text> : null}
     </ScrollView>
 
     <BottomSheet
       onClose={() => setMenuOpen(false)}
-      subtitle={`${trip.spotName} · ${shortDate(trip.startedAt)}`}
-      title={isOwn ? 'Your trip' : `${trip.author.name}'s trip`}
+      subtitle={`${trip.spotName} · ${shortDate(trip.startedAt, language)}`}
+      title={isOwn ? t('Your trip') : t("%{name}'s trip", { name: trip.author.name })}
       visible={menuOpen}
     >
       <SheetAction
         icon="chatbubbles-outline"
-        label="Comments"
-        description={trip.commentCount ? plural(trip.commentCount, 'comment') : 'Start the conversation'}
+        label={t('Comments')}
+        description={trip.commentCount ? countLabel(trip.commentCount, 'comment', language) : t('Start the conversation')}
         onPress={() => {
           setMenuOpen(false);
           setTimeout(() => setCommentsOpen(true), SHEET_HANDOFF_MS);
@@ -298,8 +303,8 @@ export default function Detail() {
       {isOwn ? <>
         <SheetAction
           icon="create-outline"
-          label="Edit trip"
-          description="Change any detail; photos stay in place"
+          label={t('Edit trip')}
+          description={t('Change any detail; photos stay in place')}
           onPress={() => {
             setMenuOpen(false);
             router.push({ pathname: '/trip/edit', params: { id: trip.id } });
@@ -307,8 +312,8 @@ export default function Detail() {
         />
         <SheetAction
           icon="trash-outline"
-          label="Delete trip"
-          description="Removes the trip, its photos and comments"
+          label={t('Delete trip')}
+          description={t('Removes the trip, its photos and comments')}
           tone="danger"
           onPress={() => { setMenuOpen(false); confirmDelete(); }}
         />
@@ -357,6 +362,7 @@ function Gallery({ photos, ownerId, spotName, width }: {
   spotName: string;
   width: number;
 }) {
+  const { t } = useTranslation();
   const [index, setIndex] = useState(0);
   const [ratios, setRatios] = useState<Record<string, number>>(() => {
     const known: Record<string, number> = {};
@@ -398,12 +404,16 @@ function Gallery({ photos, ownerId, spotName, width }: {
       snapToInterval={width}
       renderItem={({ item, index: position }) => (mediaKindOf(item.contentType) === 'video'
         ? <AuthenticatedVideo
-          accessibilityLabel={`Video ${position + 1} of ${photos.length} from the trip at ${spotName}`}
+          accessibilityLabel={t('Video %{position} of %{total} from the trip at %{spot}', {
+            position: position + 1, total: photos.length, spot: spotName,
+          })}
           photoId={item.id}
           style={{ width, height }}
         />
         : <AuthenticatedImage
-          accessibilityLabel={`Photo ${position + 1} of ${photos.length} from the trip at ${spotName}`}
+          accessibilityLabel={t('Photo %{position} of %{total} from the trip at %{spot}', {
+            position: position + 1, total: photos.length, spot: spotName,
+          })}
           contentFit="contain"
           onLoad={remember(item)}
           ownerId={ownerId}
@@ -440,10 +450,11 @@ function Metric({ icon, value, label }: { icon: keyof typeof Ionicons.glyphMap; 
 
 /** Tagged members read as their profiles; guests stay as the plain names they were saved as. */
 function CompanionsRow({ members, guests }: { members: Author[]; guests: string }) {
+  const { t } = useTranslation();
   return <View style={styles.infoRow}>
     <Ionicons color={colors.primary} name="people-outline" size={18} style={styles.infoIcon} />
     <View style={styles.infoCopy}>
-      <Text style={styles.infoLabel}>Fishing with</Text>
+      <Text style={styles.infoLabel}>{t('Fishing with')}</Text>
       {members.length ? <View style={styles.companions}>
         {members.map((member) => <View key={member.id} style={styles.companion}>
           <AuthorAvatar author={member} size={22} />

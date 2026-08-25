@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Animated, Easing, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { colors, radii, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 
 import { Button } from './buttons';
 
@@ -61,7 +62,8 @@ export function PostSkeleton() {
 }
 
 export function FeedSkeleton({ count = 3 }: { count?: number }) {
-  return <View accessibilityLabel="Loading trips" accessibilityRole="progressbar" style={styles.feedSkeleton}>
+  const { t } = useTranslation();
+  return <View accessibilityLabel={t('Loading trips')} accessibilityRole="progressbar" style={styles.feedSkeleton}>
     {Array.from({ length: count }, (_, index) => <PostSkeleton key={index} />)}
   </View>;
 }
@@ -80,39 +82,43 @@ export function EmptyState({ icon = 'sparkles-outline', title, body, action }: {
   </View>;
 }
 
-export function LoadingState({ label = 'Loading' }: { label?: string }) {
-  return <View accessibilityLabel={label} accessibilityRole="progressbar" style={styles.state}>
+export function LoadingState({ label }: { label?: string }) {
+  const { t } = useTranslation();
+  const resolvedLabel = label ?? t('Loading');
+  return <View accessibilityLabel={resolvedLabel} accessibilityRole="progressbar" style={styles.state}>
     <ActivityIndicator color={colors.primary} size="large" />
-    <Text style={styles.stateBody}>{label}</Text>
+    <Text style={styles.stateBody}>{resolvedLabel}</Text>
   </View>;
 }
 
-export function ErrorState({ title = 'Could not load', body, onRetry }: {
+export function ErrorState({ title, body, onRetry }: {
   title?: string;
   body: string;
   onRetry: () => void;
 }) {
+  const { t } = useTranslation();
   return <View style={styles.state}>
     <View style={[styles.stateIcon, styles.stateIconDanger]}>
       <Ionicons color={colors.danger} name="cloud-offline-outline" size={30} />
     </View>
-    <Text accessibilityLiveRegion="polite" style={styles.stateTitle}>{title}</Text>
+    <Text accessibilityLiveRegion="polite" style={styles.stateTitle}>{title ?? t('Could not load')}</Text>
     <Text style={styles.stateBody}>{body}</Text>
     <View style={styles.stateAction}>
-      <Button icon="refresh" title="Try again" variant="secondary" onPress={onRetry} />
+      <Button icon="refresh" title={t('Try again')} variant="secondary" onPress={onRetry} />
     </View>
   </View>;
 }
 
 /** A non-blocking banner: the screen already has content, this refresh simply failed. */
 export function InlineError({ body, onRetry }: { body: string; onRetry: () => void }) {
+  const { t } = useTranslation();
   return <View accessibilityRole="alert" style={styles.inlineError}>
     <Ionicons color={colors.danger} name="alert-circle" size={19} />
     <View style={styles.inlineCopy}>
-      <Text style={styles.inlineTitle}>Could not refresh</Text>
+      <Text style={styles.inlineTitle}>{t('Could not refresh')}</Text>
       <Text style={styles.inlineBody}>{body}</Text>
     </View>
-    <Button size="sm" title="Retry" variant="ghost" onPress={onRetry} />
+    <Button size="sm" title={t('Retry')} variant="ghost" onPress={onRetry} />
   </View>;
 }
 

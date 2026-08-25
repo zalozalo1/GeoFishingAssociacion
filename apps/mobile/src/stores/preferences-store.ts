@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 
+import { DEFAULT_LANGUAGE, type AppLanguage } from '@/i18n';
 import type { FishingMode } from '@/types/models';
 
 /**
@@ -17,6 +18,7 @@ export type UnitSystem = 'metric' | 'imperial';
 export type ProfileView = 'grid' | 'list';
 
 export interface Preferences {
+  language: AppLanguage;
   units: UnitSystem;
   /** Pre-selected when a new trip is started; still changeable per trip. */
   defaultFishingMode: FishingMode;
@@ -24,6 +26,9 @@ export interface Preferences {
 }
 
 export const DEFAULT_PREFERENCES: Preferences = {
+  // The association operates in Georgia, so Georgian is deterministic on first launch.
+  // A member can explicitly choose English or Russian without the phone locale overriding it.
+  language: DEFAULT_LANGUAGE,
   // Georgia is metric, and every stored measurement already is: imperial is a rendering
   // choice for visiting members, never a change to what the API is sent.
   units: 'metric',
@@ -59,6 +64,9 @@ export function mergeStoredPreferences(raw: string | null): Preferences {
   if (!stored || typeof stored !== 'object') return DEFAULT_PREFERENCES;
   const values = stored as Record<string, unknown>;
   return {
+    language: values.language === 'ru' || values.language === 'en'
+      ? values.language
+      : DEFAULT_PREFERENCES.language,
     units: values.units === 'imperial' ? 'imperial' : DEFAULT_PREFERENCES.units,
     defaultFishingMode: values.defaultFishingMode === 'boat'
       ? 'boat'

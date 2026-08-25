@@ -6,10 +6,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button, Field } from '@/components/ui';
 import { colors, radii, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 import { ApiError } from '@/services/api-error';
 import { useAuthStore } from '@/stores/auth-store';
 
 export default function LoginScreen() {
+  const { t } = useTranslation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [reveal, setReveal] = useState(false);
@@ -36,13 +38,13 @@ export default function LoginScreen() {
         <View style={styles.brand}>
           <View style={styles.mark}><Ionicons color={colors.white} name="fish" size={24} /></View>
           <View>
-            <Text style={styles.brandName}>GeoFishing</Text>
-            <Text style={styles.brandMeta}>Association journal</Text>
+            <Text style={styles.brandName}>{t('GeoFishing')}</Text>
+            <Text style={styles.brandMeta}>{t('Association journal')}</Text>
           </View>
         </View>
 
-        <Text style={styles.title}>Welcome back</Text>
-        <Text style={styles.subtitle}>Sign in to open your fishing journal and the club&apos;s shared trips.</Text>
+        <Text style={styles.title}>{t('Welcome back')}</Text>
+        <Text style={styles.subtitle}>{t("Sign in to open your fishing journal and the club's shared trips.")}</Text>
 
         <View style={styles.form}>
           <Field
@@ -50,15 +52,15 @@ export default function LoginScreen() {
             autoComplete="email"
             icon="mail-outline"
             keyboardType="email-address"
-            label="Email"
+            label={t('Email')}
             onChangeText={setEmail}
-            placeholder="you@example.com"
+            placeholder={t('you@example.com')}
             value={email}
           />
           <Field
             autoComplete="current-password"
             icon="lock-closed-outline"
-            label="Password"
+            label={t('Password')}
             onChangeText={setPassword}
             secureTextEntry={!reveal}
             value={password}
@@ -71,7 +73,7 @@ export default function LoginScreen() {
             style={styles.reveal}
           >
             <Ionicons color={colors.muted} name={reveal ? 'eye-off-outline' : 'eye-outline'} size={16} />
-            <Text style={styles.revealText}>{reveal ? 'Hide password' : 'Show password'}</Text>
+            <Text style={styles.revealText}>{t(reveal ? 'Hide password' : 'Show password')}</Text>
           </Pressable>
 
           {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
@@ -80,13 +82,13 @@ export default function LoginScreen() {
             busy={busy}
             disabled={!email.trim() || !password}
             size="lg"
-            title="Sign in"
+            title={t('Sign in')}
             onPress={() => void submit()}
           />
         </View>
 
         <Text style={styles.footer}>
-          New to the association? <Link href="/(auth)/register" style={styles.link}>Create an account</Link>
+          {t('New to the association?')} <Link href="/(auth)/register" style={styles.link}>{t('Create an account')}</Link>
         </Text>
       </ScrollView>
     </KeyboardAvoidingView>

@@ -18,6 +18,8 @@ import {
   useSaveTripMutation,
   useUploadTripMediaMutation,
 } from '@/hooks/use-trips';
+import { countLabel } from '@/i18n';
+import { useTranslation } from '@/i18n/use-translation';
 import type { PlaceResult } from '@/services/geocoding';
 import {
   MAX_TRIP_MEDIA,
@@ -52,13 +54,14 @@ function weatherIcon(summary: string): keyof typeof Ionicons.glyphMap {
 }
 
 function ModeChoice({ value, onChange }: { value: FishingMode; onChange: (mode: FishingMode) => void }) {
+  const { t } = useTranslation();
   return <View style={styles.choiceRow} accessibilityRole="radiogroup">
     {([{ value: 'shore', icon: 'walk', label: 'From shore' }, { value: 'boat', icon: 'boat', label: 'From boat' }] as const).map((item) => {
       const selected = item.value === value;
       return <Pressable key={item.value} accessibilityRole="radio" accessibilityState={{ selected }}
         onPress={() => onChange(item.value)} style={[styles.modeChoice, selected && styles.modeSelected]}>
         <Ionicons name={item.icon} size={23} color={selected ? colors.primaryDark : colors.muted} />
-        <Text style={[styles.modeText, selected && styles.modeTextSelected]}>{item.label}</Text>
+        <Text style={[styles.modeText, selected && styles.modeTextSelected]}>{t(item.label)}</Text>
       </Pressable>;
     })}
   </View>;
@@ -72,15 +75,18 @@ function SectionTitle({ number, title, body }: { number: string; title: string; 
 }
 
 function DateRow({ label, value, onChange, mode, compact }: { label: string; value: Date; onChange: (date: Date) => void; mode: 'date' | 'time'; compact: boolean }) {
+  const { locale } = useTranslation();
   const [visible, setVisible] = useState(false);
-  const display = mode === 'date' ? value.toLocaleDateString() : value.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const display = mode === 'date'
+    ? value.toLocaleDateString(locale)
+    : value.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
   return <View style={[styles.dateWrap, compact && styles.fullWidth]}>
     <Text style={styles.smallLabel}>{label}</Text>
     <Pressable accessibilityRole="button" onPress={() => setVisible(true)} style={styles.dateButton}>
       <Ionicons name={mode === 'date' ? 'calendar-outline' : 'time-outline'} size={19} color={colors.primaryDark} />
       <Text style={styles.dateText}>{display}</Text>
     </Pressable>
-    {visible ? <DateTimePicker value={value} mode={mode} maximumDate={new Date()} onChange={(_, date) => {
+    {visible ? <DateTimePicker value={value} mode={mode} locale={locale} maximumDate={new Date()} onChange={(_, date) => {
       setVisible(false);
       if (date) onChange(date);
     }} /> : null}
@@ -88,12 +94,13 @@ function DateRow({ label, value, onChange, mode, compact }: { label: string; val
 }
 
 function StarRating({ value, onChange }: { value: number | null; onChange: (rating: number) => void }) {
+  const { language, t } = useTranslation();
   return <View style={styles.ratingWrap}>
-    <View accessibilityRole="radiogroup" accessibilityLabel="Catch rating" style={styles.stars}>
+    <View accessibilityRole="radiogroup" accessibilityLabel={t('Catch rating')} style={styles.stars}>
       {[1, 2, 3, 4, 5].map((rating) => <Pressable
         key={rating}
         accessibilityRole="radio"
-        accessibilityLabel={`${rating} star${rating === 1 ? '' : 's'}`}
+        accessibilityLabel={countLabel(rating, 'star', language)}
         accessibilityState={{ selected: value === rating }}
         hitSlop={4}
         onPress={() => onChange(rating)}
@@ -102,7 +109,9 @@ function StarRating({ value, onChange }: { value: number | null; onChange: (rati
         <Ionicons name={value != null && rating <= value ? 'star' : 'star-outline'} size={34} color={colors.accent} />
       </Pressable>)}
     </View>
-    <Text style={styles.ratingLabel}>{value ? `${value} out of 5` : 'Tap a star to rate the catch'}</Text>
+    <Text style={styles.ratingLabel}>{value
+      ? t('%{value} out of 5', { value })
+      : t('Tap a star to rate the catch')}</Text>
   </View>;
 }
 
@@ -115,6 +124,7 @@ function WeatherMetric({ icon, value, label }: { icon: keyof typeof Ionicons.gly
 }
 
 export function TripEntryForm({ trip }: { trip?: Trip }) {
+  const { language, locale, t } = useTranslation();
   const user = useAuthStore((state) => state.user);
   const network = useNetInfo();
   const { fontScale, width } = useWindowDimensions();
@@ -212,20 +222,28 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
   const locate = async () => {
     try {
       const permission = await Location.requestForegroundPermissionsAsync();
-      if (!permission.granted) return Alert.alert('Location needed', 'Tap the map or enter coordinates manually instead.');
+      if (!permission.granted) return Alert.alert(
+        t('Location needed'),
+        t('Tap the map or enter coordinates manually instead.'),
+      );
       const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       setCoordinates(location.coords);
-    } catch { Alert.alert('Could not find you', 'Tap a place on the map or enter its coordinates.'); }
+    } catch {
+      Alert.alert(t('Could not find you'), t('Tap a place on the map or enter its coordinates.'));
+    }
   };
 
   const suggestWeather = async () => {
-    if (latitude == null || longitude == null) return Alert.alert('Choose a location first');
+    if (latitude == null || longitude == null) return Alert.alert(t('Choose a location first'));
     setWeatherBusy(true);
     try {
       const suggestion = await getWeatherSuggestion(latitude, longitude, startedAt);
       setWeather(suggestion); setWeatherAccepted(false);
     } catch (error) {
-      Alert.alert('Weather unavailable', error instanceof Error ? error.message : 'You can enter pressure manually.');
+      Alert.alert(
+        t('Weather unavailable'),
+        error instanceof Error ? error.message : t('You can enter pressure manually.'),
+      );
     } finally { setWeatherBusy(false); }
   };
 
@@ -245,31 +263,37 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
     void (async () => {
       try {
         if (!setupPhoto && totalMediaCount >= MAX_TRIP_MEDIA) {
-          Alert.alert('Media limit reached', `A trip can hold up to ${MAX_TRIP_MEDIA} photos and videos.`);
+          Alert.alert(
+            t('Media limit reached'),
+            t('A trip can hold up to %{max} photos and videos.', { max: MAX_TRIP_MEDIA }),
+          );
           return;
         }
         const photo = await pickPhotoDraft(source);
         if (photo) setSetupPhoto(photo);
       } catch (error) {
-        Alert.alert('Could not add photo', error instanceof Error ? error.message : 'Try again');
+        Alert.alert(t('Could not add photo'), error instanceof Error ? error.message : t('Try again'));
       }
     })();
   };
 
   const chooseSetupPhoto = () => Alert.alert(
-    'Bait or setup photo',
-    'Take a new photo or choose one from your library.',
+    t('Bait or setup photo'),
+    t('Take a new photo or choose one from your library.'),
     [
-      { text: 'Take photo', onPress: () => addSetupPhoto('camera') },
-      { text: 'Choose photo', onPress: () => addSetupPhoto('library') },
-      { text: 'Cancel', style: 'cancel' },
+      { text: t('Take a photo'), onPress: () => addSetupPhoto('camera') },
+      { text: t('Choose from library'), onPress: () => addSetupPhoto('library') },
+      { text: t('Cancel'), style: 'cancel' },
     ],
   );
 
   const remainingMediaSlots = () => {
     const remaining = MAX_TRIP_MEDIA - totalMediaCount;
     if (remaining <= 0) {
-      Alert.alert('Media limit reached', `A trip can hold up to ${MAX_TRIP_MEDIA} photos and videos.`);
+      Alert.alert(
+        t('Media limit reached'),
+        t('A trip can hold up to %{max} photos and videos.', { max: MAX_TRIP_MEDIA }),
+      );
       return 0;
     }
     return remaining;
@@ -289,9 +313,9 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
       keepNewMedia(drafts);
       // A clip the API would refuse is reported here rather than after a long upload, and
       // the rest of the selection is kept instead of being discarded with it.
-      if (rejected.length) Alert.alert('Some items were not added', [...new Set(rejected)].join('\n\n'));
+      if (rejected.length) Alert.alert(t('Some items were not added'), [...new Set(rejected)].join('\n\n'));
     } catch (error) {
-      Alert.alert('Could not add media', error instanceof Error ? error.message : 'Try again');
+      Alert.alert(t('Could not add media'), error instanceof Error ? error.message : t('Try again'));
     }
   };
 
@@ -301,37 +325,45 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
       const clip = await recordVideoDraft();
       if (clip) keepNewMedia([clip]);
     } catch (error) {
-      const message = error instanceof MediaPickError || error instanceof Error ? error.message : 'Try again';
-      Alert.alert('Could not add the video', message);
+      const message = error instanceof MediaPickError || error instanceof Error ? error.message : t('Try again');
+      Alert.alert(t('Could not add the video'), message);
     }
   };
 
   const chooseTripMedia = () => Alert.alert(
-    'Add media',
-    `Choose photos and videos from your library, or record a clip of up to ${MAX_VIDEO_SECONDS} seconds.`,
+    t('Add media'),
+    t('Choose photos and videos from your library, or record a clip of up to %{seconds} seconds.', {
+      seconds: MAX_VIDEO_SECONDS,
+    }),
     [
-      { text: 'Choose from library', onPress: () => void addTripMedia() },
-      { text: 'Record a video', onPress: () => void recordTripVideo() },
-      { text: 'Cancel', style: 'cancel' },
+      { text: t('Choose from library'), onPress: () => void addTripMedia() },
+      { text: t('Record a video'), onPress: () => void recordTripVideo() },
+      { text: t('Cancel'), style: 'cancel' },
     ],
   );
 
   const submit = async () => {
     if (!user) return;
     if (connectionUnavailable) {
-      return Alert.alert('Connection required', 'Reconnect to save this trip to your account. Your entries and selected photos will stay in this form.');
+      return Alert.alert(
+        t('Connection required'),
+        t('Reconnect to save this trip to your account. Your entries and selected photos will stay in this form.'),
+      );
     }
     if (!spot.trim() || !equipment.trim() || !baits.length || latitude == null || longitude == null) {
-      return Alert.alert('A few details are missing', 'Add a spot, setup, at least one bait, and a location to save this trip.');
+      return Alert.alert(
+        t('A few details are missing'),
+        t('Add a spot, setup, at least one bait, and a location to save this trip.'),
+      );
     }
     const pressureValue = pressure ? Number(pressure) : null;
-    if (pressure && !Number.isFinite(pressureValue)) return Alert.alert('Check the pressure', 'Enter pressure in hPa, for example 1013.');
+    if (pressure && !Number.isFinite(pressureValue)) return Alert.alert(t('Check the pressure'), t('Enter pressure in hPa, for example 1013.'));
     const waterTemperatureValue = waterTemperature ? Number(waterTemperature) : null;
-    if (waterTemperature && !Number.isFinite(waterTemperatureValue)) return Alert.alert('Check the water temperature', 'Enter a number in °C, for example 14.');
+    if (waterTemperature && !Number.isFinite(waterTemperatureValue)) return Alert.alert(t('Check the water temperature'), t('Enter a number in °C, for example 14.'));
     const airTemperatureValue = airTemperature ? Number(airTemperature) : null;
-    if (airTemperature && !Number.isFinite(airTemperatureValue)) return Alert.alert('Check the air temperature', 'Enter a number in °C, for example 18.');
+    if (airTemperature && !Number.isFinite(airTemperatureValue)) return Alert.alert(t('Check the air temperature'), t('Enter a number in °C, for example 18.'));
     const windSpeedValue = windSpeed ? Number(windSpeed) : null;
-    if (windSpeed && !Number.isFinite(windSpeedValue)) return Alert.alert('Check the wind speed', 'Enter a number in km/h, for example 12.');
+    if (windSpeed && !Number.isFinite(windSpeedValue)) return Alert.alert(t('Check the wind speed'), t('Enter a number in km/h, for example 12.'));
     try {
       const common = {
         spotName: spot,
@@ -380,37 +412,52 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
           const guidance: string[] = [];
           if (permanentFailures.length) {
             const messages = [...new Set(permanentFailures.map((failure) => failure.message))].slice(0, 2).join(' ');
-            guidance.push(`${permanentFailures.length} could not be accepted: ${messages} Remove the affected selection or refresh the trip and review its current photos.`);
+            guidance.push(t('%{count} could not be accepted: %{messages} Remove the affected selection or refresh the trip and review its current photos.', {
+              count: countLabel(permanentFailures.length, 'item', language),
+              messages,
+            }));
           }
           if (transportFailures.length) {
-            guidance.push(`${transportFailures.length} upload${transportFailures.length === 1 ? '' : 's'} lost the connection. Reconnect and tap Save again.`);
+            guidance.push(t('%{uploads} lost the connection. Reconnect and tap Save again.', {
+              uploads: countLabel(transportFailures.length, 'upload', language),
+            }));
           }
           if (serverFailures.length) {
-            guidance.push(`${serverFailures.length} upload${serverFailures.length === 1 ? '' : 's'} hit a temporary server problem. Tap Save again shortly.`);
+            guidance.push(t('%{uploads} hit a temporary server problem. Tap Save again shortly.', {
+              uploads: countLabel(serverFailures.length, 'upload', language),
+            }));
           }
           Alert.alert(
-            'Trip saved; some media needs attention',
-            `${guidance.join('\n\n')} Anything that did not upload stays selected in this form.`,
+            t('Trip saved; some media needs attention'),
+            t('%{guidance} Anything that did not upload stays selected in this form.', {
+              guidance: guidance.join('\n\n'),
+            }),
           );
           return;
         }
       }
       if (trip) router.back();
       else router.replace(`/trip/${savedTrip.id}`);
-    } catch (error) { Alert.alert('Could not save trip', error instanceof Error ? error.message : 'Try again'); }
+    } catch (error) {
+      Alert.alert(t('Could not save trip'), error instanceof Error ? error.message : t('Try again'));
+    }
   };
 
   if (!user) return null;
+  const translateWeather = (summary: string): string => {
+    const preset = WEATHER_PRESETS.find((item) => item.value === summary);
+    return preset ? t(preset.value) : summary;
+  };
   return <View style={styles.form}>
-    <SectionTitle number="1" title="When did you fish?" body="Choose the start and finish time for this trip." />
+    <SectionTitle number="1" title={t('When did you fish?')} body={t('Choose the start and finish time for this trip.')} />
     <View style={[styles.dateGrid, compact && styles.stackGrid]}>
-      <DateRow compact={compact} label="Start date" value={startedAt} onChange={(date) => { setStartedAt(new Date(date.getFullYear(), date.getMonth(), date.getDate(), startedAt.getHours(), startedAt.getMinutes())); invalidateSuggestedWeather(); }} mode="date" />
-      <DateRow compact={compact} label="Start time" value={startedAt} onChange={(date) => { setStartedAt(new Date(startedAt.getFullYear(), startedAt.getMonth(), startedAt.getDate(), date.getHours(), date.getMinutes())); invalidateSuggestedWeather(); }} mode="time" />
-      <DateRow compact={compact} label="End date" value={endedAt} onChange={(date) => setEndedAt(new Date(date.getFullYear(), date.getMonth(), date.getDate(), endedAt.getHours(), endedAt.getMinutes()))} mode="date" />
-      <DateRow compact={compact} label="End time" value={endedAt} onChange={(date) => setEndedAt(new Date(endedAt.getFullYear(), endedAt.getMonth(), endedAt.getDate(), date.getHours(), date.getMinutes()))} mode="time" />
+      <DateRow compact={compact} label={t('Start date')} value={startedAt} onChange={(date) => { setStartedAt(new Date(date.getFullYear(), date.getMonth(), date.getDate(), startedAt.getHours(), startedAt.getMinutes())); invalidateSuggestedWeather(); }} mode="date" />
+      <DateRow compact={compact} label={t('Start time')} value={startedAt} onChange={(date) => { setStartedAt(new Date(startedAt.getFullYear(), startedAt.getMonth(), startedAt.getDate(), date.getHours(), date.getMinutes())); invalidateSuggestedWeather(); }} mode="time" />
+      <DateRow compact={compact} label={t('End date')} value={endedAt} onChange={(date) => setEndedAt(new Date(date.getFullYear(), date.getMonth(), date.getDate(), endedAt.getHours(), endedAt.getMinutes()))} mode="date" />
+      <DateRow compact={compact} label={t('End time')} value={endedAt} onChange={(date) => setEndedAt(new Date(endedAt.getFullYear(), endedAt.getMonth(), endedAt.getDate(), date.getHours(), date.getMinutes()))} mode="time" />
     </View>
 
-    <SectionTitle number="2" title="Where did you fish?" body="Search the water by name, or tap the map to drop the pin exactly where you want it." />
+    <SectionTitle number="2" title={t('Where did you fish?')} body={t('Search the water by name, or tap the map to drop the pin exactly where you want it.')} />
     <SpotSearchField
       bias={latitude == null || longitude == null ? null : { latitude, longitude }}
       onChangeText={changeSpotName}
@@ -421,22 +468,25 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
     {selectedSpot ? <View style={styles.selectedSpotBanner}>
       <Ionicons color={colors.primaryDark} name="checkmark-circle" size={20} />
       <View style={styles.selectedSpotCopy}>
-        <Text style={styles.selectedSpotTitle}>Using shared spot</Text>
+        <Text style={styles.selectedSpotTitle}>{t('Using shared spot')}</Text>
         <Text style={styles.selectedSpotBody}>{selectedSpot.name}</Text>
       </View>
       <Pressable
-        accessibilityLabel="Create a distinct spot instead"
+        accessibilityLabel={t('Create a distinct spot instead')}
         accessibilityRole="button"
         onPress={() => setSelectedSpot(null)}
       >
-        <Text style={styles.detachText}>Detach</Text>
+        <Text style={styles.detachText}>{t('Detach')}</Text>
       </Pressable>
     </View> : nearbyQuery.data?.length ? <View style={styles.nearbySpots}>
-      <Text style={styles.nearbyTitle}>Nearby shared spots</Text>
-      <Text style={styles.nearbyHint}>Choose one only if it is the same fishing access point.</Text>
+      <Text style={styles.nearbyTitle}>{t('Nearby shared spots')}</Text>
+      <Text style={styles.nearbyHint}>{t('Choose one only if it is the same fishing access point.')}</Text>
       {nearbyQuery.data.map((choice) => <Pressable
-        accessibilityHint="Reuses this shared fishing spot"
-        accessibilityLabel={`${choice.name}, ${choice.distanceM} metres away`}
+        accessibilityHint={t('Reuses this shared fishing spot')}
+        accessibilityLabel={t('%{name}, %{distance} metres away', {
+          name: choice.name,
+          distance: choice.distanceM,
+        })}
         accessibilityRole="button"
         key={choice.id}
         onPress={() => reuseSpot(choice)}
@@ -448,73 +498,76 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
         <View style={styles.nearbyCopy}>
           <Text numberOfLines={1} style={styles.nearbyName}>{choice.name}</Text>
           <Text style={styles.nearbyMeta}>
-            {choice.distanceM} m away · {choice.tripCount} {choice.tripCount === 1 ? 'trip' : 'trips'}
+            {t('%{distance} m away · %{trips}', {
+              distance: choice.distanceM,
+              trips: countLabel(choice.tripCount, 'trip', language),
+            })}
           </Text>
         </View>
-        <Text style={styles.reuseText}>Use</Text>
+        <Text style={styles.reuseText}>{t('Use')}</Text>
       </Pressable>)}
     </View> : null}
-    <Button title="Use my current location" variant="secondary" onPress={() => void locate()} />
+    <Button title={t('Use my current location')} variant="secondary" onPress={() => void locate()} />
     <View style={[styles.coordinateRow, compact && styles.stackGrid]}>
-      <Field label="Latitude" value={latitude == null ? '' : String(latitude)} onChangeText={(value) => { const n = Number(value); setSelectedSpot(null); setLatitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" containerStyle={[styles.coordinateField, compact && styles.fullWidth]} />
-      <Field label="Longitude" value={longitude == null ? '' : String(longitude)} onChangeText={(value) => { const n = Number(value); setSelectedSpot(null); setLongitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" containerStyle={[styles.coordinateField, compact && styles.fullWidth]} />
+      <Field label={t('Latitude')} value={latitude == null ? '' : String(latitude)} onChangeText={(value) => { const n = Number(value); setSelectedSpot(null); setLatitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" containerStyle={[styles.coordinateField, compact && styles.fullWidth]} />
+      <Field label={t('Longitude')} value={longitude == null ? '' : String(longitude)} onChangeText={(value) => { const n = Number(value); setSelectedSpot(null); setLongitude(value && Number.isFinite(n) ? n : null); invalidateSuggestedWeather(); }} keyboardType="decimal-pad" containerStyle={[styles.coordinateField, compact && styles.fullWidth]} />
     </View>
 
-    <SectionTitle number="3" title="How did you fish?" />
+    <SectionTitle number="3" title={t('How did you fish?')} />
     <ModeChoice value={fishingMode} onChange={setFishingMode} />
     <BaitPicker value={baits} onChange={setBaits} />
-    <Field label="Rod and setup" value={equipment} onChangeText={setEquipment} placeholder="Rod, reel, line and rig…" />
-    <Pressable accessibilityRole="button" accessibilityLabel="Add a bait or setup photo" onPress={chooseSetupPhoto} style={({ pressed }) => [styles.photoButton, pressed && styles.pressed]}>
+    <Field label={t('Rod and setup')} value={equipment} onChangeText={setEquipment} placeholder={t('Rod, reel, line and rig…')} />
+    <Pressable accessibilityRole="button" accessibilityLabel={t('Add a bait or setup photo')} onPress={chooseSetupPhoto} style={({ pressed }) => [styles.photoButton, pressed && styles.pressed]}>
       <View style={styles.photoButtonIcon}><Ionicons name="camera-outline" size={24} color={colors.primaryDark} /></View>
-      <View style={styles.photoButtonCopy}><Text style={styles.photoButtonTitle}>{setupPhoto ? 'Change bait or setup photo' : 'Add bait or setup photo'}</Text><Text style={styles.photoButtonBody}>Take a clear photo of the bait, rod, or rig.</Text></View>
+      <View style={styles.photoButtonCopy}><Text style={styles.photoButtonTitle}>{t(setupPhoto ? 'Change bait or setup photo' : 'Add a bait or setup photo')}</Text><Text style={styles.photoButtonBody}>{t('Take a clear photo of the bait, rod, or rig.')}</Text></View>
       <Ionicons name="chevron-forward" size={19} color={colors.muted} />
     </Pressable>
     {setupPhoto ? <View style={styles.setupPreview}>
       <Image source={{ uri: setupPhoto.uri }} style={styles.setupImage} />
-      <Pressable accessibilityRole="button" accessibilityLabel="Remove bait or setup photo" onPress={() => setSetupPhoto(null)} style={styles.removePhoto}><Ionicons name="close" size={19} color={colors.white} /></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={t('Remove bait or setup photo')} onPress={() => setSetupPhoto(null)} style={styles.removePhoto}><Ionicons name="close" size={19} color={colors.white} /></Pressable>
     </View> : null}
 
-    <SectionTitle number="4" title="Conditions" body="Describe what the day felt like, or use a historical suggestion from the trip's place and time." />
+    <SectionTitle number="4" title={t('Conditions')} body={t("Describe what the day felt like, or use a historical suggestion from the trip's place and time.")} />
     <View style={styles.weatherSection}>
       <View style={styles.weatherFieldHead}>
         <View style={styles.weatherSymbols}><Ionicons name="sunny" size={27} color={colors.accent} /><Ionicons name="cloud" size={26} color={colors.primary} style={styles.cloudSymbol} /></View>
-        <View style={styles.weatherFieldCopy}><Text style={styles.weatherFieldTitle}>Weather</Text><Text style={styles.weatherFieldBody}>Tap the closest match or describe it in your own words.</Text></View>
+        <View style={styles.weatherFieldCopy}><Text style={styles.weatherFieldTitle}>{t('Weather')}</Text><Text style={styles.weatherFieldBody}>{t('Tap the closest match or describe it in your own words.')}</Text></View>
       </View>
-      <View accessibilityRole="radiogroup" accessibilityLabel="Weather" style={styles.weatherPresets}>
+      <View accessibilityRole="radiogroup" accessibilityLabel={t('Weather')} style={styles.weatherPresets}>
         {WEATHER_PRESETS.map((preset) => <Pressable key={preset.value} accessibilityRole="radio" accessibilityState={{ selected: weatherSummary === preset.value }} onPress={() => setManualWeather(preset.value)} style={[styles.weatherPreset, compact && styles.weatherPresetCompact, weatherSummary === preset.value && styles.weatherPresetSelected]}>
           <Ionicons name={preset.icon} size={25} color={weatherSummary === preset.value ? colors.primaryDark : colors.muted} />
-          <Text numberOfLines={2} style={[styles.weatherPresetText, weatherSummary === preset.value && styles.weatherPresetTextSelected]}>{preset.value}</Text>
+          <Text numberOfLines={2} style={[styles.weatherPresetText, weatherSummary === preset.value && styles.weatherPresetTextSelected]}>{t(preset.value)}</Text>
         </Pressable>)}
       </View>
       <View style={styles.selectedWeather}>
         <Ionicons name={weatherSummary ? weatherIcon(weatherSummary) : 'help-circle-outline'} size={21} color={weatherSummary ? colors.primaryDark : colors.muted} />
-        <View style={styles.selectedWeatherCopy}><Text style={styles.selectedWeatherLabel}>Selected weather</Text><Text style={[styles.selectedWeatherValue, !weatherSummary && styles.selectedWeatherEmpty]}>{weatherSummary || 'Not selected yet'}</Text></View>
+        <View style={styles.selectedWeatherCopy}><Text style={styles.selectedWeatherLabel}>{t('Selected weather')}</Text><Text style={[styles.selectedWeatherValue, !weatherSummary && styles.selectedWeatherEmpty]}>{weatherSummary ? translateWeather(weatherSummary) : t('Not selected yet')}</Text></View>
       </View>
-      {weatherSource ? <View style={styles.weatherProvenance}><Ionicons name="checkmark-circle" size={17} color={colors.primaryDark} /><Text style={styles.weatherProvenanceText}>Historical weather from {weatherSource}{weatherObservedAt ? ` · ${new Date(weatherObservedAt).toLocaleString()}` : ''}</Text></View> : null}
+      {weatherSource ? <View style={styles.weatherProvenance}><Ionicons name="checkmark-circle" size={17} color={colors.primaryDark} /><Text style={styles.weatherProvenanceText}>{t('Historical weather from %{source}%{observedAt}', { source: weatherSource, observedAt: weatherObservedAt ? ` · ${new Date(weatherObservedAt).toLocaleString(locale)}` : '' })}</Text></View> : null}
     </View>
-    <Button title={weatherBusy ? 'Checking conditions…' : 'Suggest from weather'} variant="secondary" busy={weatherBusy} onPress={() => void suggestWeather()} />
+    <Button title={t(weatherBusy ? 'Checking conditions…' : 'Suggest from weather')} variant="secondary" busy={weatherBusy} onPress={() => void suggestWeather()} />
     {weather ? <View style={styles.weatherCard}>
       <View style={styles.weatherSuggestionTop}>
         <View style={styles.weatherIcon}><Ionicons name={weatherIcon(weather.weatherSummary)} size={27} color={colors.primaryDark} /></View>
-        <View style={styles.weatherCopy}><Text style={styles.weatherTitle}>{weather.weatherSummary}</Text><Text style={styles.source}>Historical suggestion · {new Date(weather.observedAt).toLocaleString()}</Text></View>
-        <Pressable accessibilityRole="button" accessibilityState={{ selected: weatherAccepted }} onPress={acceptWeather} style={[styles.useButton, weatherAccepted && styles.usedButton]}><Text style={styles.useText}>{weatherAccepted ? 'Added' : 'Use details'}</Text></Pressable>
+        <View style={styles.weatherCopy}><Text style={styles.weatherTitle}>{translateWeather(weather.weatherSummary)}</Text><Text style={styles.source}>{t('Historical suggestion · %{date}', { date: new Date(weather.observedAt).toLocaleString(locale) })}</Text></View>
+        <Pressable accessibilityRole="button" accessibilityState={{ selected: weatherAccepted }} onPress={acceptWeather} style={[styles.useButton, weatherAccepted && styles.usedButton]}><Text style={styles.useText}>{t(weatherAccepted ? 'Added' : 'Use details')}</Text></Pressable>
       </View>
       <View style={styles.weatherMetrics}>
-        <WeatherMetric icon="thermometer-outline" value={`${Math.round(weather.temperatureC)}°`} label="Air" />
-        <WeatherMetric icon="leaf-outline" value={`${Math.round(weather.windSpeedKph)}`} label="km/h wind" />
+        <WeatherMetric icon="thermometer-outline" value={`${Math.round(weather.temperatureC)}°`} label={t('Air')} />
+        <WeatherMetric icon="leaf-outline" value={`${Math.round(weather.windSpeedKph)}`} label={t('km/h wind')} />
         <WeatherMetric icon="speedometer-outline" value={`${Math.round(weather.airPressureHpa)}`} label="hPa" />
       </View>
     </View> : null}
     <View style={[styles.conditionGrid, compact && styles.stackGrid]}>
-      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label="Air temperature °C" value={airTemperature} onChangeText={setAirTemperature} keyboardType="decimal-pad" placeholder="e.g. 18" />
-      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label="Wind speed km/h" value={windSpeed} onChangeText={setWindSpeed} keyboardType="decimal-pad" placeholder="e.g. 12" />
-      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label="Pressure hPa" value={pressure} onChangeText={setPressure} keyboardType="decimal-pad" placeholder="e.g. 1013" />
-      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label="Water temperature °C" value={waterTemperature} onChangeText={setWaterTemperature} keyboardType="decimal-pad" placeholder="Optional" />
+      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label={t('Air temperature °C')} value={airTemperature} onChangeText={setAirTemperature} keyboardType="decimal-pad" placeholder={t('e.g. 18')} />
+      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label={t('Wind speed km/h')} value={windSpeed} onChangeText={setWindSpeed} keyboardType="decimal-pad" placeholder={t('e.g. 12')} />
+      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label={t('Pressure hPa')} value={pressure} onChangeText={setPressure} keyboardType="decimal-pad" placeholder={t('e.g. 1013')} />
+      <Field containerStyle={[styles.conditionField, compact && styles.fullWidth]} label={t('Water temperature °C')} value={waterTemperature} onChangeText={setWaterTemperature} keyboardType="decimal-pad" placeholder={t('Optional')} />
     </View>
-    <Field label="Weather description (optional)" value={weatherDescription} onChangeText={setWeatherDescription} maxLength={1000} placeholder="Anything unusual—sudden wind, fog, changing conditions…" multiline />
+    <Field label={t('Weather description (optional)')} value={weatherDescription} onChangeText={setWeatherDescription} maxLength={1000} placeholder={t('Anything unusual—sudden wind, fog, changing conditions…')} multiline />
 
     <Pressable accessibilityRole="button" accessibilityState={{ expanded: showMore }} onPress={() => setShowMore((value) => !value)} style={styles.moreButton}>
-      <Text style={styles.moreText}>{showMore ? 'Hide extra details' : 'Add targets, friends & notes'}</Text>
+      <Text style={styles.moreText}>{t(showMore ? 'Hide extra details' : 'Add targets, friends & notes')}</Text>
       <Ionicons name={showMore ? 'chevron-up' : 'chevron-down'} size={19} color={colors.primaryDark} />
     </Pressable>
     {showMore ? <View style={styles.moreFields}>
@@ -525,40 +578,40 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
         onChangeMembers={setCompanions}
         viewerId={user.id}
       />
-      <Field label="Target species" value={targetSpecies} onChangeText={setTargetSpecies} placeholder="Trout, carp…" />
-      <Field label="Trip notes" value={notes} onChangeText={setNotes} placeholder="Water clarity, technique, memorable moments…" multiline />
+      <Field label={t('Target species')} value={targetSpecies} onChangeText={setTargetSpecies} placeholder={t('Trout, carp…')} />
+      <Field label={t('Trip notes')} value={notes} onChangeText={setNotes} placeholder={t('Water clarity, technique, memorable moments…')} multiline />
     </View> : null}
 
     <>
-      <SectionTitle number="5" title="Review the catching" body="Rate how the catching went and leave a short description." />
+      <SectionTitle number="5" title={t('Review the catching')} body={t('Rate how the catching went and leave a short description.')} />
       <StarRating value={catchRating} onChange={setCatchRating} />
-      <Field label="Description" value={catchReview} onChangeText={setCatchReview} maxLength={2000} placeholder="What made the catching good, difficult, or memorable?" multiline />
+      <Field label={t('Description')} value={catchReview} onChangeText={setCatchReview} maxLength={2000} placeholder={t('What made the catching good, difficult, or memorable?')} multiline />
 
       <View style={styles.tripMediaHead}>
         <View style={styles.tripMediaCopy}>
-          <Text style={styles.tripMediaTitle}>Trip media</Text>
-          <Text style={styles.tripMediaBody}>Keep up to {MAX_TRIP_MEDIA} photos and videos with this trip. Videos can run up to {MAX_VIDEO_SECONDS} seconds.</Text>
+          <Text style={styles.tripMediaTitle}>{t('Trip media')}</Text>
+          <Text style={styles.tripMediaBody}>{t('Keep up to %{media} photos and videos with this trip. Videos can run up to %{seconds} seconds.', { media: MAX_TRIP_MEDIA, seconds: MAX_VIDEO_SECONDS })}</Text>
         </View>
         {totalMediaCount ? <Text style={styles.mediaCount}>{totalMediaCount}/{MAX_TRIP_MEDIA}</Text> : null}
       </View>
-      <Pressable accessibilityRole="button" accessibilityLabel="Add photos or videos" onPress={chooseTripMedia} style={({ pressed }) => [styles.addImagesButton, pressed && styles.pressed]}>
-        <Ionicons name="images-outline" size={24} color={colors.primaryDark} /><Text style={styles.addImagesText}>Add media</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={t('Add photos or videos')} onPress={chooseTripMedia} style={({ pressed }) => [styles.addImagesButton, pressed && styles.pressed]}>
+        <Ionicons name="images-outline" size={24} color={colors.primaryDark} /><Text style={styles.addImagesText}>{t('Add media')}</Text>
       </Pressable>
       {tripMedia.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.photoStrip}>
         {tripMedia.map((item, index) => <View key={item.id} style={styles.galleryPreview}>
           {item.kind === 'video'
             ? <View style={styles.videoPreview}>
               <Ionicons name="videocam" size={26} color={colors.onDarkSoft} />
-              <Text style={styles.videoPreviewText}>{item.durationMs ? `${Math.round(item.durationMs / 1000)}s` : 'Video'}</Text>
+              <Text style={styles.videoPreviewText}>{item.durationMs ? `${Math.round(item.durationMs / 1000)}s` : t('Video')}</Text>
             </View>
-            : <Image accessibilityLabel={`Selected trip photo ${index + 1} of ${tripMedia.length}`} source={{ uri: item.uri }} style={styles.galleryImage} />}
-          <Pressable accessibilityRole="button" accessibilityLabel={`Remove selected ${item.kind === 'video' ? 'video' : 'photo'} ${index + 1}`} onPress={() => setTripMedia((current) => current.filter((_, itemIndex) => itemIndex !== index))} style={styles.removePhoto}><Ionicons name="close" size={19} color={colors.white} /></Pressable>
+            : <Image accessibilityLabel={t('Selected trip photo %{position} of %{total}', { position: index + 1, total: tripMedia.length })} source={{ uri: item.uri }} style={styles.galleryImage} />}
+          <Pressable accessibilityRole="button" accessibilityLabel={t('Remove selected %{kind} %{position}', { kind: t(item.kind === 'video' ? 'Video' : 'Photo'), position: index + 1 })} onPress={() => setTripMedia((current) => current.filter((_, itemIndex) => itemIndex !== index))} style={styles.removePhoto}><Ionicons name="close" size={19} color={colors.white} /></Pressable>
         </View>)}
       </ScrollView> : null}
     </>
 
-    <Button title={trip ? 'Save changes' : 'Save fishing trip'} busy={busy} disabled={connectionUnavailable} onPress={() => void submit()} />
-    {connectionUnavailable ? <Text accessibilityRole="alert" style={styles.connectionNote}><Ionicons name="cloud-offline-outline" size={14} /> Reconnect to save this trip to your account. This form stays open.</Text> : null}
+    <Button title={t(trip ? 'Save changes' : 'Save fishing trip')} busy={busy} disabled={connectionUnavailable} onPress={() => void submit()} />
+    {connectionUnavailable ? <Text accessibilityRole="alert" style={styles.connectionNote}><Ionicons name="cloud-offline-outline" size={14} /> {t('Reconnect to save this trip to your account. This form stays open.')}</Text> : null}
   </View>;
 }
 

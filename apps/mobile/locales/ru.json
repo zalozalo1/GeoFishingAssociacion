@@ -1,0 +1,12 @@
+{
+  "ios": {
+    "CFBundleDisplayName": "GeoFishing",
+    "NSLocationWhenInUseUsageDescription": "GeoFishing использует ваше местоположение, чтобы сохранить место завершённой рыбалки.",
+    "NSPhotoLibraryUsageDescription": "GeoFishing позволяет добавлять фото и видео к завершённым рыбалкам.",
+    "NSCameraUsageDescription": "GeoFishing позволяет сфотографировать снасти или записать короткое видео рыбалки.",
+    "NSMicrophoneUsageDescription": "GeoFishing записывает звук вместе с короткими видео, которые вы добавляете к рыбалке."
+  },
+  "android": {
+    "app_name": "GeoFishing"
+  }
+}

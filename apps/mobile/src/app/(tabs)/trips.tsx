@@ -15,10 +15,12 @@ import {
 import { colors, layout, spacing, type } from '@/constants/theme';
 import { useTripCardActions } from '@/hooks/use-trip-actions';
 import { useTripsQuery } from '@/hooks/use-trips';
+import { useTranslation } from '@/i18n/use-translation';
 import type { TripFeedItem } from '@/types/models';
 import { useAuthStore } from '@/stores/auth-store';
 
 export default function Trips() {
+  const { t } = useTranslation();
   const user = useAuthStore((state) => state.user);
   // The journal is the club's shared feed; a member's own trips live on their profile.
   const tripsQuery = useTripsQuery('community', Boolean(user));
@@ -55,8 +57,8 @@ export default function Trips() {
 
   return <SafeAreaView edges={['top']} style={styles.safe}>
     <View style={styles.header}>
-      <Text style={styles.title}>Journal</Text>
-      <Text style={styles.subtitle}>Every member&apos;s trips, newest first</Text>
+      <Text style={styles.title}>{t('Journal')}</Text>
+      <Text style={styles.subtitle}>{t("Every member's trips, newest first")}</Text>
     </View>
 
     <FlatList
@@ -83,9 +85,9 @@ export default function Trips() {
         ? <FeedSkeleton />
         : <EmptyState
           icon="boat-outline"
-          title="No trips shared yet"
-          body="When a member saves a fishing trip it appears here for the whole club."
-          action={<Button icon="add" title="Log a trip" onPress={() => router.push('/trip/log')} />}
+          title={t('No trips shared yet')}
+          body={t('When a member saves a fishing trip it appears here for the whole club.')}
+          action={<Button icon="add" title={t('Log a trip')} onPress={() => router.push('/trip/log')} />}
         />}
       ListFooterComponent={tripsQuery.isFetchingNextPage
         ? <ActivityIndicator color={colors.primary} style={styles.footerLoader} />
@@ -93,14 +95,14 @@ export default function Trips() {
           ? <View style={styles.inlineError}>
             <InlineError body={tripsQuery.error.message} onRetry={() => void tripsQuery.fetchNextPage()} />
           </View>
-          : trips.length ? <Text style={styles.endNote}>You have reached the end of the journal.</Text> : null}
+          : trips.length ? <Text style={styles.endNote}>{t('You have reached the end of the journal.')}</Text> : null}
       renderItem={renderTrip}
     />
 
     <View pointerEvents="box-none" style={styles.fabWrap}>
       <FloatingActionButton
         icon="add"
-        label="Log a fishing trip"
+        label={t('Log a fishing trip')}
         onPress={() => router.push('/trip/log')}
       />
     </View>

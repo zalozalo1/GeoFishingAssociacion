@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { colors, radii, shadow, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 import {
   GeocodingError,
   MIN_PLACE_QUERY_LENGTH,
@@ -46,9 +47,12 @@ export function SpotSearchField({
   onChangeText,
   onSelectPlace,
   bias = null,
-  label = 'Fishing spot',
-  placeholder = 'Search a river, lake, reservoir or sea',
+  label,
+  placeholder,
 }: SpotSearchFieldProps) {
+  const { t } = useTranslation();
+  const resolvedLabel = label ?? t('Fishing spot');
+  const resolvedPlaceholder = placeholder ?? t('Search a river, lake, reservoir or sea');
   /** The text the debounced lookup runs on. Picking a match rewrites the box without re-searching. */
   const [pendingQuery, setPendingQuery] = useState('');
   const [results, setResults] = useState<PlaceResult[]>([]);
@@ -79,7 +83,7 @@ export function SpotSearchField({
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
           setResults([]);
-          setErrorMessage(error instanceof GeocodingError ? error.message : 'Spot search failed. Type the name instead.');
+          setErrorMessage(error instanceof GeocodingError ? error.message : t('Spot search failed. Type the name instead.'));
           setPhase('error');
         });
     }, DEBOUNCE_MS);
@@ -88,7 +92,7 @@ export function SpotSearchField({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [pendingQuery]);
+  }, [pendingQuery, t]);
 
   const changeQuery = (next: string) => {
     const trimmed = next.trim();
@@ -125,17 +129,17 @@ export function SpotSearchField({
   const showList = listVisible && (results.length > 0 || phase === 'done' || phase === 'error');
 
   return <View style={styles.wrap}>
-    <Text style={styles.label}>{label}</Text>
+    <Text style={styles.label}>{resolvedLabel}</Text>
     <View style={[styles.inputShell, focused && styles.inputShellFocused]}>
       <Ionicons color={focused ? colors.primary : colors.faint} name="search" size={19} />
       <TextInput
-        accessibilityHint="Search for a place to fish, or type any name you use for it"
-        accessibilityLabel={label}
+        accessibilityHint={t('Search for a place to fish, or type any name you use for it')}
+        accessibilityLabel={resolvedLabel}
         autoCorrect={false}
         onBlur={() => setFocused(false)}
         onChangeText={changeQuery}
         onFocus={() => { setFocused(true); setListVisible(true); }}
-        placeholder={placeholder}
+        placeholder={resolvedPlaceholder}
         placeholderTextColor={colors.faint}
         returnKeyType="search"
         style={styles.input}
@@ -143,7 +147,7 @@ export function SpotSearchField({
       />
       {phase === 'searching' ? <ActivityIndicator color={colors.primary} size="small" /> : null}
       {value ? <Pressable
-        accessibilityLabel="Clear the fishing spot"
+        accessibilityLabel={t('Clear the fishing spot')}
         accessibilityRole="button"
         hitSlop={10}
         onPress={clear}
@@ -161,12 +165,14 @@ export function SpotSearchField({
       {phase === 'done' && !results.length ? <View style={styles.message}>
         <Ionicons color={colors.muted} name="telescope-outline" size={17} />
         <Text style={styles.messageText}>
-          No places match “{value.trim()}”. Keep the name you typed and drop the pin on the map.
+          {t('No places match “%{query}”. Keep the name you typed and drop the pin on the map.', {
+            query: value.trim(),
+          })}
         </Text>
       </View> : null}
       <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={styles.resultScroll}>
         {results.map((place, index) => <Pressable
-          accessibilityHint="Uses this place as the spot and moves the map pin to it"
+          accessibilityHint={t('Uses this place as the spot and moves the map pin to it')}
           accessibilityLabel={place.description ? `${place.name}, ${place.description}` : place.name}
           accessibilityRole="button"
           key={place.id}
@@ -183,7 +189,7 @@ export function SpotSearchField({
         </Pressable>)}
       </ScrollView>
     </View> : null}
-    <Text style={styles.hint}>Pick a place to move the map pin, or just type the name you use.</Text>
+    <Text style={styles.hint}>{t('Pick a place to move the map pin, or just type the name you use.')}</Text>
   </View>;
 }
 

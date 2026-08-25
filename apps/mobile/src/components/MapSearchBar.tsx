@@ -4,6 +4,7 @@ import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, T
 
 import type { MapCoordinate } from '@/components/OpenFreeMapView';
 import { colors, radii, shadow, spacing, type } from '@/constants/theme';
+import { useTranslation } from '@/i18n/use-translation';
 import { GeocodingError, MIN_PLACE_QUERY_LENGTH, searchPlaces, type PlaceResult } from '@/services/geocoding';
 
 const DEBOUNCE_MS = 350;
@@ -21,9 +22,11 @@ type SearchPhase = 'idle' | 'searching' | 'done' | 'error';
 export function MapSearchBar({
   bias = null,
   maxResultsHeight = 240,
-  placeholder = 'Search lakes, rivers or towns',
+  placeholder,
   onSelectPlace,
 }: MapSearchBarProps) {
+  const { t } = useTranslation();
+  const resolvedPlaceholder = placeholder ?? t('Search lakes, rivers or towns');
   const [query, setQuery] = useState('');
   /** The text the debounced lookup runs on. Picking a result rewrites the box without re-searching. */
   const [pendingQuery, setPendingQuery] = useState('');
@@ -53,7 +56,7 @@ export function MapSearchBar({
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
           setResults([]);
-          setErrorMessage(error instanceof GeocodingError ? error.message : 'Place search failed. Try again.');
+          setErrorMessage(error instanceof GeocodingError ? error.message : t('Place search failed. Try again.'));
           setPhase('error');
         });
     }, DEBOUNCE_MS);
@@ -62,7 +65,7 @@ export function MapSearchBar({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [pendingQuery]);
+  }, [pendingQuery, t]);
 
   const changeQuery = (next: string) => {
     const trimmed = next.trim();
@@ -101,13 +104,13 @@ export function MapSearchBar({
     <View style={styles.bar}>
       <Ionicons color={colors.muted} name="search" size={19} />
       <TextInput
-        accessibilityLabel="Search for a place"
+        accessibilityLabel={t('Search for a place')}
         autoCapitalize="none"
         autoCorrect={false}
         clearButtonMode="never"
         onChangeText={changeQuery}
         onFocus={() => setListVisible(true)}
-        placeholder={placeholder}
+        placeholder={resolvedPlaceholder}
         placeholderTextColor={colors.muted}
         returnKeyType="search"
         style={styles.input}
@@ -115,7 +118,7 @@ export function MapSearchBar({
       />
       {phase === 'searching' ? <ActivityIndicator color={colors.primary} size="small" /> : null}
       {query ? <Pressable
-        accessibilityLabel="Clear place search"
+        accessibilityLabel={t('Clear place search')}
         accessibilityRole="button"
         hitSlop={10}
         onPress={clear}
@@ -132,11 +135,11 @@ export function MapSearchBar({
       </View> : null}
       {phase === 'done' && !results.length ? <View style={styles.message}>
         <Ionicons color={colors.muted} name="telescope-outline" size={17} />
-        <Text style={styles.messageText}>No places match “{query.trim()}”.</Text>
+        <Text style={styles.messageText}>{t('No places match “%{query}”', { query: query.trim() })}</Text>
       </View> : null}
       <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled>
         {results.map((place, index) => <Pressable
-          accessibilityHint="Shows this place on the map"
+          accessibilityHint={t('Shows this place on the map')}
           accessibilityLabel={place.description ? `${place.name}, ${place.description}` : place.name}
           accessibilityRole="button"
           key={place.id}
