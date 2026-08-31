@@ -31,6 +31,7 @@ export default function TabsLayout() {
       tabBarStyle: styles.bar,
       tabBarItemStyle: styles.item,
       tabBarLabelStyle: styles.label,
+      tabBarHideOnKeyboard: true,
       tabBarIcon: ({ color, focused, size }) => {
         const glyph = icons[route.name];
         return <Ionicons

@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 
 import { TripEntryForm } from '@/components/trip-entry-form';
 import { ErrorState, InlineError, LoadingState } from '@/components/ui';
@@ -22,7 +23,12 @@ export default function EditFishingTripScreen() {
   </View>;
   const trip = tripQuery.data.trip;
 
-  return <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+  return <KeyboardAwareScrollView
+    bottomOffset={spacing.xl}
+    contentContainerStyle={styles.content}
+    keyboardDismissMode="interactive"
+    keyboardShouldPersistTaps="handled"
+  >
     {tripQuery.isError ? <InlineError body={tripQuery.error.message} onRetry={() => void tripQuery.refetch()} /> : null}
     <View style={styles.hero}>
       <View style={styles.icon}><Ionicons color={colors.navyDeep} name="create" size={24} /></View>
@@ -31,7 +37,7 @@ export default function EditFishingTripScreen() {
       <Text style={styles.subtitle}>{t('Update any detail below. Existing photos and trip history stay in place.')}</Text>
     </View>
     <TripEntryForm trip={trip} />
-  </ScrollView>;
+  </KeyboardAwareScrollView>;
 }
 
 const styles = StyleSheet.create({

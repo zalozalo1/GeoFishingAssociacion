@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Link, router } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button, Field } from '@/components/ui';
@@ -33,8 +34,12 @@ export default function LoginScreen() {
   };
 
   return <SafeAreaView style={styles.safe}>
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <KeyboardAwareScrollView
+      bottomOffset={spacing.lg}
+      contentContainerStyle={styles.content}
+      keyboardDismissMode="interactive"
+      keyboardShouldPersistTaps="handled"
+    >
         <View style={styles.brand}>
           <View style={styles.mark}><Ionicons color={colors.white} name="fish" size={24} /></View>
           <View>
@@ -88,13 +93,11 @@ export default function LoginScreen() {
         <Text style={styles.footer}>
           {t('New to the association?')} <Link href="/(auth)/register" style={styles.link}>{t('Create an account')}</Link>
         </Text>
-      </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardAwareScrollView>
   </SafeAreaView>;
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
   safe: { flex: 1, backgroundColor: colors.background },
   content: {
     width: '100%', maxWidth: 480, alignSelf: 'center', flexGrow: 1,

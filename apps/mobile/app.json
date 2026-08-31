@@ -23,6 +23,7 @@
         "foregroundImage": "./assets/images/geofishing-icon.png"
       },
       "package": "ge.geofishing.association",
+      "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.ACCESS_FINE_LOCATION",

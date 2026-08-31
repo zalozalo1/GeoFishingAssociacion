@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 
 import { ProfileHeader } from '@/components/profile-header';
 import {
@@ -102,11 +103,13 @@ export default function EditProfile() {
     );
   };
 
-  return <KeyboardAvoidingView
-    behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    style={styles.flex}
-  >
-    <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+  return <>
+    <KeyboardAwareScrollView
+      bottomOffset={spacing.lg}
+      contentContainerStyle={styles.scroll}
+      keyboardDismissMode="interactive"
+      keyboardShouldPersistTaps="handled"
+    >
       {/* The same header the profile tab draws, so a change is judged where it lands
           rather than in a preview that flatters it. */}
       <ProfileHeader onEditPhoto={() => setSlot('avatar')} user={user} />
@@ -164,7 +167,7 @@ export default function EditProfile() {
           />
         </View>
       </SettingsScreenContent>
-    </ScrollView>
+    </KeyboardAwareScrollView>
 
     <BottomSheet
       onClose={() => setSlot(null)}
@@ -194,11 +197,10 @@ export default function EditProfile() {
         onPress={() => removeImage(slot)}
       /> : null}
     </BottomSheet>
-  </KeyboardAvoidingView>;
+  </>;
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
   scroll: { flexGrow: 1, backgroundColor: colors.background, paddingBottom: spacing.xl },
   form: { gap: spacing.xs },
   formTitle: { ...type.overline, color: colors.muted, marginLeft: spacing.xs, marginBottom: spacing.sm },

@@ -3,13 +3,11 @@ import { router } from "expo-router";
 import { useRef, useState } from "react";
 import {
   Alert,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ChatMemberPicker } from "@/components/chat-member-picker";
@@ -77,14 +75,12 @@ export default function NewChatScreen() {
 
   return (
     <SafeAreaView edges={["bottom"]} style={styles.safe}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={styles.flex}
+      <KeyboardAwareScrollView
+        bottomOffset={spacing.lg}
+        contentContainerStyle={styles.content}
+        keyboardDismissMode="interactive"
+        keyboardShouldPersistTaps="handled"
       >
-        <ScrollView
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled"
-        >
           <View style={styles.intro}>
             <Text style={styles.title}>{t("Start a conversation")}</Text>
             <Text style={styles.body}>
@@ -126,15 +122,13 @@ export default function NewChatScreen() {
             onPress={() => void create()}
             title={t(kind === "direct" ? "Open chat" : "Create group")}
           />
-        </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardAwareScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
-  flex: { flex: 1 },
   content: {
     width: "100%",
     maxWidth: layout.maxWidth,

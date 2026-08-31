@@ -1,6 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui';
@@ -63,8 +64,12 @@ export default function VerifyEmailScreen() {
   const digits = Array.from({ length: CODE_LENGTH }, (_, index) => code[index] ?? '');
 
   return <SafeAreaView style={styles.safe}>
-    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <KeyboardAwareScrollView
+      bottomOffset={spacing.lg}
+      contentContainerStyle={styles.content}
+      keyboardDismissMode="interactive"
+      keyboardShouldPersistTaps="handled"
+    >
         <Text style={styles.eyebrow}>{t('Step 1 of 2')}</Text>
         <Text style={styles.title}>{t('Confirm your email')}</Text>
         <Text style={styles.subtitle}>{t('We sent a %{count}-digit code to %{email}. Enter it below to prove the address is yours.', {
@@ -103,13 +108,11 @@ export default function VerifyEmailScreen() {
             {t('Start over')}
           </Text>
         </Text>
-      </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardAwareScrollView>
   </SafeAreaView>;
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
   safe: { flex: 1, backgroundColor: colors.background },
   content: {
     width: '100%', maxWidth: 480, alignSelf: 'center', flexGrow: 1,

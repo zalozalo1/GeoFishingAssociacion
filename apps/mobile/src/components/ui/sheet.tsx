@@ -5,11 +5,11 @@ import {
   Modal,
   PanResponder,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme';
@@ -102,7 +102,15 @@ export function BottomSheet({ visible, onClose, title, subtitle, children, scrol
           </Pressable>
         </View> : null}
         {scrollable
-          ? <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>{children}</ScrollView>
+          ? <KeyboardAwareScrollView
+            bottomOffset={spacing.md}
+            contentContainerStyle={styles.body}
+            keyboardDismissMode="interactive"
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {children}
+          </KeyboardAwareScrollView>
           : <View style={styles.body}>{children}</View>}
       </Animated.View>
     </View>

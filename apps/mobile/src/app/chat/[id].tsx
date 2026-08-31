@@ -7,15 +7,23 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
+  type ScrollViewProps,
 } from "react-native";
+import {
+  KeyboardChatScrollView,
+  KeyboardGestureArea,
+  KeyboardStickyView,
+} from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { ChatComposer } from "@/components/chat-composer";
+import {
+  CHAT_COMPOSER_INPUT_ID,
+  ChatComposer,
+} from "@/components/chat-composer";
 import {
   CHAT_REACTION_EMOJI,
   CHAT_REACTION_LABEL,
@@ -109,6 +117,7 @@ export default function ChatRoomScreen() {
   const params = useLocalSearchParams<{ id: string }>();
   const chatId = Array.isArray(params.id) ? params.id[0] : params.id;
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   const user = useAuthStore((state) => state.user);
   const isFocused = useIsFocused();
   const client = useQueryClient();
@@ -318,7 +327,9 @@ export default function ChatRoomScreen() {
       });
       message.attachments.forEach(cleanupChatDraft);
       if (mounted.current)
-        setPending((current) => current.filter((item) => item.id !== message.id));
+        setPending((current) =>
+          current.filter((item) => item.id !== message.id),
+        );
     } catch (error) {
       if (!mounted.current) {
         message.attachments.forEach(cleanupChatDraft);
@@ -486,6 +497,17 @@ export default function ChatRoomScreen() {
     actionMessage &&
     Date.now() - Date.parse(actionMessage.createdAt) <= 15 * 60_000,
   );
+  const renderChatScroll = useCallback(
+    (props: ScrollViewProps) => (
+      <KeyboardChatScrollView
+        {...props}
+        inverted
+        keyboardLiftBehavior="always"
+        offset={insets.bottom}
+      />
+    ),
+    [insets.bottom],
+  );
 
   if (!chatId || !user) return null;
   if (
@@ -511,11 +533,7 @@ export default function ChatRoomScreen() {
     );
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={Platform.OS === "ios" ? 88 : 0}
-      style={styles.flex}
-    >
+    <View style={styles.flex}>
       <Stack.Screen
         options={{
           title,
@@ -547,134 +565,147 @@ export default function ChatRoomScreen() {
           <Text style={styles.connectionText}>{t("Reconnecting…")}</Text>
         </View>
       ) : null}
-      <FlatList
-        contentContainerStyle={[
-          styles.messages,
-          !rows.length && styles.emptyMessages,
-        ]}
-        data={rows}
-        inverted
-        keyExtractor={(row) => `${row.kind}:${row.message.id}`}
-        keyboardDismissMode="interactive"
-        keyboardShouldPersistTaps="handled"
-        ListEmptyComponent={
-          <View style={styles.empty}>
-            <View style={styles.emptyIcon}>
-              <Ionicons
-                color={colors.primary}
-                name="chatbubble-ellipses-outline"
-                size={30}
-              />
+      <KeyboardGestureArea
+        interpolator="ios"
+        style={styles.flex}
+        textInputNativeID={CHAT_COMPOSER_INPUT_ID}
+      >
+        <FlatList
+          contentContainerStyle={[
+            styles.messages,
+            !rows.length && styles.emptyMessages,
+          ]}
+          data={rows}
+          inverted
+          keyExtractor={(row) => `${row.kind}:${row.message.id}`}
+          keyboardDismissMode="interactive"
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={
+            <View style={styles.empty}>
+              <View style={styles.emptyIcon}>
+                <Ionicons
+                  color={colors.primary}
+                  name="chatbubble-ellipses-outline"
+                  size={30}
+                />
+              </View>
+              <Text style={styles.emptyTitle}>
+                {t("Start the conversation")}
+              </Text>
+              <Text style={styles.emptyBody}>
+                {t("Messages sent here are visible to everyone in this chat.")}
+              </Text>
             </View>
-            <Text style={styles.emptyTitle}>{t("Start the conversation")}</Text>
-            <Text style={styles.emptyBody}>
-              {t("Messages sent here are visible to everyone in this chat.")}
+          }
+          ListFooterComponent={
+            messagesQuery.isFetchingNextPage ? (
+              <ActivityIndicator
+                color={colors.primary}
+                style={styles.historyLoader}
+              />
+            ) : messagesQuery.isFetchNextPageError ? (
+              <Pressable
+                onPress={() => void messagesQuery.fetchNextPage()}
+                style={styles.historyRetry}
+              >
+                <Text style={styles.historyRetryText}>
+                  {t("Could not load older messages. Tap to retry.")}
+                </Text>
+              </Pressable>
+            ) : null
+          }
+          ListHeaderComponent={
+            typingNames.length ? (
+              <View style={styles.typing}>
+                <View style={styles.typingBubble}>
+                  <Text style={styles.typingDots}>•••</Text>
+                </View>
+                <Text numberOfLines={1} style={styles.typingText}>
+                  {typingNames.length === 1
+                    ? t("%{name} is typing…", { name: typingNames[0]! })
+                    : t("%{count} people are typing…", {
+                        count: typingNames.length,
+                      })}
+                </Text>
+              </View>
+            ) : null
+          }
+          onEndReached={() => {
+            if (messagesQuery.hasNextPage && !messagesQuery.isFetchingNextPage)
+              void messagesQuery.fetchNextPage();
+          }}
+          onEndReachedThreshold={0.35}
+          onScroll={(event) =>
+            setAtLatest(event.nativeEvent.contentOffset.y <= 80)
+          }
+          renderItem={({ item }) =>
+            item.kind === "pending" ? (
+              <PendingMessageBubble
+                message={item.message}
+                onRetry={(message) => void transmit(message)}
+              />
+            ) : (
+              <ChatMessageBubble
+                lastOwnMessage={item.message.id === lastOwnMessageId}
+                message={item.message}
+                onLongPress={setActionMessage}
+                onReaction={(message, selected) =>
+                  void react(message, selected)
+                }
+                reactionsDisabled={interactionsBlocked}
+                showSender={details.kind !== "direct"}
+                viewerId={user.id}
+              />
+            )
+          }
+          renderScrollComponent={renderChatScroll}
+          scrollEventThrottle={16}
+        />
+        {details.kind === "direct" && details.directInteractionsBlocked ? (
+          <View style={styles.blockedNotice}>
+            <Ionicons color={colors.danger} name="ban-outline" size={17} />
+            <Text style={styles.blockedNoticeText}>
+              {details.viewerHasBlockedPeer
+                ? t("Unblock this member in Chat info to send messages again.")
+                : t("Messaging is unavailable in this private chat.")}
             </Text>
           </View>
-        }
-        ListFooterComponent={
-          messagesQuery.isFetchingNextPage ? (
-            <ActivityIndicator
-              color={colors.primary}
-              style={styles.historyLoader}
-            />
-          ) : messagesQuery.isFetchNextPageError ? (
-            <Pressable
-              onPress={() => void messagesQuery.fetchNextPage()}
-              style={styles.historyRetry}
-            >
-              <Text style={styles.historyRetryText}>
-                {t("Could not load older messages. Tap to retry.")}
-              </Text>
-            </Pressable>
-          ) : null
-        }
-        ListHeaderComponent={
-          typingNames.length ? (
-            <View style={styles.typing}>
-              <View style={styles.typingBubble}>
-                <Text style={styles.typingDots}>•••</Text>
-              </View>
-              <Text numberOfLines={1} style={styles.typingText}>
-                {typingNames.length === 1
-                  ? t("%{name} is typing…", { name: typingNames[0]! })
-                  : t("%{count} people are typing…", {
-                      count: typingNames.length,
-                    })}
-              </Text>
-            </View>
-          ) : null
-        }
-        onEndReached={() => {
-          if (messagesQuery.hasNextPage && !messagesQuery.isFetchingNextPage)
-            void messagesQuery.fetchNextPage();
-        }}
-        onEndReachedThreshold={0.35}
-        onScroll={(event) =>
-          setAtLatest(event.nativeEvent.contentOffset.y <= 80)
-        }
-        renderItem={({ item }) =>
-          item.kind === "pending" ? (
-            <PendingMessageBubble
-              message={item.message}
-              onRetry={(message) => void transmit(message)}
-            />
-          ) : (
-            <ChatMessageBubble
-              lastOwnMessage={item.message.id === lastOwnMessageId}
-              message={item.message}
-              onLongPress={setActionMessage}
-              onReaction={(message, selected) => void react(message, selected)}
-              reactionsDisabled={interactionsBlocked}
-              showSender={details.kind !== "direct"}
-              viewerId={user.id}
-            />
-          )
-        }
-        scrollEventThrottle={100}
-      />
-      {details.kind === "direct" && details.directInteractionsBlocked ? (
-        <View style={styles.blockedNotice}>
-          <Ionicons color={colors.danger} name="ban-outline" size={17} />
-          <Text style={styles.blockedNoticeText}>
-            {details.viewerHasBlockedPeer
-              ? t("Unblock this member in Chat info to send messages again.")
-              : t("Messaging is unavailable in this private chat.")}
-          </Text>
-        </View>
-      ) : null}
-      <ChatComposer
-        attachments={attachments}
-        disabled={editMutation.isPending || interactionsBlocked}
-        editing={editing}
-        onCancelContext={stopComposing}
-        onChange={onDraftChange}
-        onPickFile={async () => {
-          const selected = await pickChatFile();
-          if (selected) await addAttachments([selected]);
-        }}
-        onPickLibrary={async () => {
-          const selected = await pickChatPhotosOrVideo(
-            Math.max(1, 4 - attachments.length),
-          );
-          await addAttachments(selected);
-        }}
-        onRecordVideo={async () => {
-          const selected = await recordChatVideo();
-          if (selected) await addAttachments([selected]);
-        }}
-        onRemoveAttachment={removeAttachment}
-        onSend={() => void submit()}
-        onTakePhoto={async () => {
-          const selected = await pickChatPhoto("camera");
-          if (selected) await addAttachments([selected]);
-        }}
-        onVoiceRecorded={async (uri, durationMs) => {
-          await addAttachments([await createVoiceDraft(uri, durationMs)]);
-        }}
-        replyTo={replyTo}
-        value={draft}
-      />
+        ) : null}
+        <KeyboardStickyView offset={{ opened: insets.bottom }}>
+          <ChatComposer
+            attachments={attachments}
+            disabled={editMutation.isPending || interactionsBlocked}
+            editing={editing}
+            onCancelContext={stopComposing}
+            onChange={onDraftChange}
+            onPickFile={async () => {
+              const selected = await pickChatFile();
+              if (selected) await addAttachments([selected]);
+            }}
+            onPickLibrary={async () => {
+              const selected = await pickChatPhotosOrVideo(
+                Math.max(1, 4 - attachments.length),
+              );
+              await addAttachments(selected);
+            }}
+            onRecordVideo={async () => {
+              const selected = await recordChatVideo();
+              if (selected) await addAttachments([selected]);
+            }}
+            onRemoveAttachment={removeAttachment}
+            onSend={() => void submit()}
+            onTakePhoto={async () => {
+              const selected = await pickChatPhoto("camera");
+              if (selected) await addAttachments([selected]);
+            }}
+            onVoiceRecorded={async (uri, durationMs) => {
+              await addAttachments([await createVoiceDraft(uri, durationMs)]);
+            }}
+            replyTo={replyTo}
+            value={draft}
+          />
+        </KeyboardStickyView>
+      </KeyboardGestureArea>
 
       <BottomSheet
         onClose={() => setActionMessage(null)}
@@ -798,7 +829,7 @@ export default function ChatRoomScreen() {
           variant="danger"
         />
       </BottomSheet>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

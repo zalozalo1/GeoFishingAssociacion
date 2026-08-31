@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 
 import { TripEntryForm } from '@/components/trip-entry-form';
 import { colors, layout, radii, spacing, type } from '@/constants/theme';
@@ -7,7 +8,12 @@ import { useTranslation } from '@/i18n/use-translation';
 
 export default function LogFinishedTripScreen() {
   const { t } = useTranslation();
-  return <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+  return <KeyboardAwareScrollView
+    bottomOffset={spacing.xl}
+    contentContainerStyle={styles.content}
+    keyboardDismissMode="interactive"
+    keyboardShouldPersistTaps="handled"
+  >
     <View style={styles.hero}>
       <View style={styles.sun} />
       <View style={styles.waterOne} />
@@ -18,7 +24,7 @@ export default function LogFinishedTripScreen() {
       <Text style={styles.subtitle}>{t('Keep the place, conditions, setup and story together in your journal.')}</Text>
     </View>
     <TripEntryForm />
-  </ScrollView>;
+  </KeyboardAwareScrollView>;
 }
 
 const styles = StyleSheet.create({

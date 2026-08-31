@@ -6,10 +6,8 @@ import {
   Alert,
   Animated,
   FlatList,
-  KeyboardAvoidingView,
   Modal,
   PanResponder,
-  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -18,6 +16,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AuthenticatedAvatar } from '@/components/authenticated-avatar';
@@ -179,7 +178,7 @@ export function CommentsSheet({
         style={[styles.sheet, shadow.lg, { marginTop: insets.top + spacing.xl, transform: [{ translateY }] }]}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior="padding"
           style={styles.flex}
         >
           <View {...pan.panHandlers} style={styles.grabArea}>

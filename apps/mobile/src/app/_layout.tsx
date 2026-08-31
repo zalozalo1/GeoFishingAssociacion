@@ -2,6 +2,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui';
@@ -13,7 +14,9 @@ import { useAuthStore } from '@/stores/auth-store';
 import { usePreferencesStore } from '@/stores/preferences-store';
 
 export default function RootLayout() {
-  return <ServerStateProvider><RootNavigator /></ServerStateProvider>;
+  return <KeyboardProvider>
+    <ServerStateProvider><RootNavigator /></ServerStateProvider>
+  </KeyboardProvider>;
 }
 
 function RootNavigator() {

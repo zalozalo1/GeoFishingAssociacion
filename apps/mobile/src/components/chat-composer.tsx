@@ -40,6 +40,8 @@ import {
 type AsyncAction = () => Promise<void>;
 type Translate = ReturnType<typeof useTranslation>["t"];
 
+export const CHAT_COMPOSER_INPUT_ID = "chat-composer-input";
+
 function attachmentLabel(
   attachment: { kind: ChatAttachmentDraft["kind"]; fileName: string },
   t: Translate,
@@ -438,6 +440,7 @@ export function ChatComposer({
               accessibilityLabel={t("Message")}
               editable={!disabled && !recording}
               maxLength={CHAT_MESSAGE_MAX_LENGTH}
+              nativeID={CHAT_COMPOSER_INPUT_ID}
               multiline
               onChangeText={onChange}
               placeholder={t("Write a message…")}

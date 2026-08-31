@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Link, router } from 'expo-router';
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button, Field } from '@/components/ui';
@@ -31,8 +32,12 @@ export default function RegisterScreen() {
   };
 
   return <SafeAreaView style={styles.safe}>
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+    <KeyboardAwareScrollView
+      bottomOffset={spacing.lg}
+      contentContainerStyle={styles.content}
+      keyboardDismissMode="interactive"
+      keyboardShouldPersistTaps="handled"
+    >
         <Text style={styles.eyebrow}>{t('Join the association')}</Text>
         <Text style={styles.title}>{t('Create account')}</Text>
         <Text style={styles.subtitle}>{t('We email a six-digit code to confirm your address. An administrator then reviews your registration before journal access is enabled.')}</Text>
@@ -74,8 +79,7 @@ export default function RegisterScreen() {
         <Text style={styles.footer}>
           {t('Already registered?')} <Link href="/(auth)/login" style={styles.link}>{t('Sign in')}</Link>
         </Text>
-      </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardAwareScrollView>
   </SafeAreaView>;
 }
 
@@ -87,7 +91,6 @@ function Step({ icon, label }: { icon: keyof typeof Ionicons.glyphMap; label: st
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
   safe: { flex: 1, backgroundColor: colors.background },
   content: {
     width: '100%', maxWidth: 480, alignSelf: 'center', flexGrow: 1,
