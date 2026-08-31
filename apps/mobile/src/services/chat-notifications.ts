@@ -1,0 +1,196 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import Constants from "expo-constants";
+import * as Crypto from "expo-crypto";
+import { isRunningInExpoGo } from "expo";
+import { Platform } from "react-native";
+
+import { registerChatPushDevice, unregisterChatPushDevice } from "./chat-api";
+import { supportsRemoteChatNotifications } from "./chat-notification-runtime";
+import {
+  parseChatNotificationRoute,
+  type ChatNotificationRoute,
+} from "./chat-notification-route";
+import { getCurrentChatRoomId } from "./chat-realtime";
+
+type NotificationsModule = typeof import("expo-notifications");
+type NotificationPermissionsStatus =
+  import("expo-notifications").NotificationPermissionsStatus;
+type NotificationResponse = import("expo-notifications").NotificationResponse;
+type NotificationSubscription = { remove: () => void };
+
+const DEVICE_ID_KEY = "@geofishing/chat-push-device-id/v1";
+export const CHAT_NOTIFICATION_CHANNEL = "chat-messages";
+
+let presentationConfigured = false;
+let notificationsPromise: Promise<NotificationsModule | null> | null = null;
+
+function remoteNotificationsAvailable(): boolean {
+  return supportsRemoteChatNotifications(Platform.OS, isRunningInExpoGo());
+}
+
+/**
+ * `expo-notifications` throws when remote-push APIs are touched in Expo Go on Android.
+ * Keep it out of route-module evaluation and load it only in a native app build.
+ */
+function loadNotifications(): Promise<NotificationsModule | null> {
+  if (!remoteNotificationsAvailable()) return Promise.resolve(null);
+  notificationsPromise ??= import("expo-notifications").catch(() => null);
+  return notificationsPromise;
+}
+
+/**
+ * Foreground messages still surface unless the member is already looking at that room.
+ * Background presentation remains the operating system's responsibility.
+ */
+export function configureChatNotificationPresentation(): void {
+  if (presentationConfigured || !remoteNotificationsAvailable()) return;
+  presentationConfigured = true;
+  void loadNotifications().then((Notifications) => {
+    if (!Notifications) {
+      presentationConfigured = false;
+      return;
+    }
+    Notifications.setNotificationHandler({
+      handleNotification: async (notification) => {
+        const route = parseChatNotificationRoute(
+          notification.request.content.data,
+        );
+        const show = !route || route.params.id !== getCurrentChatRoomId();
+        return {
+          shouldShowBanner: show,
+          shouldShowList: show,
+          shouldPlaySound: false,
+          shouldSetBadge: true,
+        };
+      },
+    });
+  });
+}
+
+async function deviceId(): Promise<string> {
+  const existing = await AsyncStorage.getItem(DEVICE_ID_KEY);
+  if (existing) return existing;
+  const created = Crypto.randomUUID();
+  await AsyncStorage.setItem(DEVICE_ID_KEY, created);
+  return created;
+}
+
+function notificationPermissionGranted(
+  Notifications: NotificationsModule,
+  permission: NotificationPermissionsStatus,
+): boolean {
+  return (
+    permission.granted ||
+    permission.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL
+  );
+}
+
+function easProjectId(): string | null {
+  const extra = Constants.expoConfig?.extra as
+    { eas?: { projectId?: unknown } } | undefined;
+  const configured = extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+  return typeof configured === "string" && configured ? configured : null;
+}
+
+/** Permission denial and simulator limitations are valid outcomes, not session errors. */
+export async function registerChatPushNotifications(): Promise<boolean> {
+  const platform = Platform.OS;
+  if (platform !== "android" && platform !== "ios") return false;
+  const Notifications = await loadNotifications();
+  if (!Notifications) return false;
+  if (platform === "android") {
+    await Notifications.setNotificationChannelAsync(CHAT_NOTIFICATION_CHANNEL, {
+      name: "Chat messages",
+      description: "New direct, group, and community chat messages",
+      importance: Notifications.AndroidImportance.HIGH,
+      vibrationPattern: [0, 200, 120, 200],
+      lightColor: "#0A7570",
+      showBadge: true,
+    });
+  }
+
+  let permission = await Notifications.getPermissionsAsync();
+  if (!notificationPermissionGranted(Notifications, permission))
+    permission = await Notifications.requestPermissionsAsync();
+  if (!notificationPermissionGranted(Notifications, permission)) return false;
+
+  const projectId = easProjectId();
+  if (!projectId) return false;
+  const pushToken = await Notifications.getExpoPushTokenAsync({ projectId });
+  await registerChatPushDevice({
+    deviceId: await deviceId(),
+    platform,
+    providerToken: pushToken.data,
+  });
+  return true;
+}
+
+/** Remove this installation from the current account before its bearer session is cleared. */
+export async function unregisterCurrentChatPushDevice(): Promise<void> {
+  if (Platform.OS !== "android" && Platform.OS !== "ios") return;
+  const registeredDeviceId = await AsyncStorage.getItem(DEVICE_ID_KEY);
+  if (!registeredDeviceId) return;
+  await unregisterChatPushDevice(registeredDeviceId);
+}
+
+export async function getCurrentChatPushDeviceId(): Promise<string | null> {
+  if (Platform.OS !== "android" && Platform.OS !== "ios") return null;
+  return AsyncStorage.getItem(DEVICE_ID_KEY);
+}
+
+function routeFromResponse(
+  Notifications: NotificationsModule,
+  response: NotificationResponse,
+): ChatNotificationRoute | null {
+  if (response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER)
+    return null;
+  return parseChatNotificationRoute(response.notification.request.content.data);
+}
+
+/** Handles both a cold-start notification and taps received while the app is alive. */
+export function listenForChatNotificationRoutes(
+  onRoute: (route: ChatNotificationRoute) => void,
+): () => void {
+  let stopped = false;
+  let lastIdentifier: string | null = null;
+  let responseSubscription: NotificationSubscription | null = null;
+  void loadNotifications().then((Notifications) => {
+    if (!Notifications || stopped) return;
+    const handle = (response: NotificationResponse | null) => {
+      if (!response || stopped) return;
+      const identifier = response.notification.request.identifier;
+      if (identifier === lastIdentifier) return;
+      const route = routeFromResponse(Notifications, response);
+      if (!route) return;
+      lastIdentifier = identifier;
+      onRoute(route);
+      void Notifications.clearLastNotificationResponse();
+    };
+
+    responseSubscription =
+      Notifications.addNotificationResponseReceivedListener(handle);
+    void Notifications.getLastNotificationResponseAsync()
+      .then(handle)
+      .catch(() => undefined);
+  });
+  return () => {
+    stopped = true;
+    responseSubscription?.remove();
+  };
+}
+
+/** A native token rollover may invalidate the associated Expo token, so resolve it again. */
+export function listenForChatPushTokenChanges(
+  onChange: () => void,
+): () => void {
+  let stopped = false;
+  let subscription: NotificationSubscription | null = null;
+  void loadNotifications().then((Notifications) => {
+    if (!Notifications || stopped) return;
+    subscription = Notifications.addPushTokenListener(onChange);
+  });
+  return () => {
+    stopped = true;
+    subscription?.remove();
+  };
+}

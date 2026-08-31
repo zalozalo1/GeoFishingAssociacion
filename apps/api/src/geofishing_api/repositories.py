@@ -445,6 +445,32 @@ class RefreshTokenRepository:
             (now, family_id),
         )
 
+    async def revoke_logout(
+        self,
+        *,
+        jti: str,
+        family_id: str | None,
+        user_id: str,
+        device_id: str | None,
+        now: str,
+    ) -> None:
+        """Atomically revoke this session family and remove only its named push installation."""
+        statements: list[tuple[str, tuple[Any, ...]]] = [
+            (
+                "UPDATE refresh_tokens SET revoked_at=COALESCE(revoked_at,?) WHERE "
+                + ("family_id=?" if family_id else "jti=?"),
+                (now, family_id or jti),
+            )
+        ]
+        if device_id:
+            statements.append(
+                (
+                    "DELETE FROM chat_push_devices WHERE user_id=? AND device_id=?",
+                    (user_id, device_id),
+                )
+            )
+        await self.db.batch(statements)
+
     async def revoke_user(self, user_id: str, now: str) -> None:
         await self.db.execute(
             "UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE user_id = ?",

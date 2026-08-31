@@ -12,6 +12,7 @@ database_id = "REPLACE_MANUALLY"
 migrations_dir = "migrations"
 migrations_table = "d1_migrations"
 
+# One private bucket holds trip/profile media and chat attachments under opaque object keys.
 [[r2_buckets]]
 binding = "PHOTO_BUCKET"
 bucket_name = "geofishing-photos"
@@ -28,6 +29,14 @@ class_name = "PhotoIoDurableObject"
 name = "API_RUNTIME"
 class_name = "ApiRuntimeDurableObject"
 
+[[durable_objects.bindings]]
+name = "PUSH_DELIVERY"
+class_name = "PushDeliveryDurableObject"
+
+[[durable_objects.bindings]]
+name = "CHAT_ROOM"
+class_name = "ChatRoomDurableObject"
+
 [exports.PasswordAuthDurableObject]
 type = "durable-object"
 storage = "sqlite"
@@ -40,21 +49,43 @@ storage = "sqlite"
 type = "durable-object"
 storage = "sqlite"
 
+[exports.PushDeliveryDurableObject]
+type = "durable-object"
+storage = "sqlite"
+
+[exports.ChatRoomDurableObject]
+type = "durable-object"
+storage = "sqlite"
+
+[triggers]
+crons = ["*/5 * * * *"]
+
 [vars]
 APP_ENV = "production"
 APP_JWT_ISSUER = "geofishing-api"
 APP_JWT_AUDIENCE = "geofishing-clients"
 # Keep this short: it only coalesces concurrent/lost refresh responses.
 APP_REFRESH_ROTATION_GRACE_SECONDS = "10"
+# Exact browser origins for CORS and chat WebSockets. The native app's platform-supplied
+# Origin is the API origin and is accepted automatically; do not add a wildcard.
 APP_ALLOWED_ORIGINS = "[\"https://admin.example.com\"]"
 # A trip video is uploaded and served whole, so this is also the peak memory one media
 # request costs the Worker. The mobile app caps recording at 60 seconds to stay inside it.
 APP_MAX_PHOTO_BYTES = "10485760"
 APP_MAX_VIDEO_BYTES = "26214400"
+# Chat objects are staged one at a time. The final message additionally enforces the
+# combined ceiling across its attachment metadata.
+APP_MAX_CHAT_IMAGE_BYTES = "10485760"
+APP_MAX_CHAT_VIDEO_BYTES = "26214400"
+APP_MAX_CHAT_VOICE_BYTES = "10485760"
+APP_MAX_CHAT_FILE_BYTES = "10485760"
+APP_MAX_CHAT_ATTACHMENT_TOTAL_BYTES = "41943040"
 # Profile pictures and cover images. Fetched on every screen that names their owner,
 # so they are downscaled on the device and kept far below the trip-media ceiling.
 APP_MAX_PROFILE_IMAGE_BYTES = "2097152"
 # Set APP_JWT_SECRET as a Worker secret, never here.
+# Set APP_EXPO_ACCESS_TOKEN as a Worker secret to enable immediate and scheduled push delivery.
+# The five-minute cron wakes the push coordinator, checks receipts, and purges retained history.
 
 # Transactional email. Cloudflare refuses outbound port 25, so only the submission
 # ports work: 587 with APP_SMTP_SECURITY=starttls, or 465 with ssl.

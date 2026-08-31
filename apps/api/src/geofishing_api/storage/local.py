@@ -38,11 +38,35 @@ class LocalPhotoStorage:
         if not path.is_file():
             return None
         body = await asyncio.to_thread(path.read_bytes)
-        type_path = path.with_suffix(path.suffix + ".type")
-        content_type = (
-            await asyncio.to_thread(type_path.read_text) if type_path.is_file() else "image/jpeg"
-        )
+        content_type = await self._content_type(path)
         return StoredObject(body, content_type)
+
+    async def get_range(self, key: str, start: int, length: int) -> StoredObject | None:
+        if start < 0 or length < 1:
+            raise ValueError("Storage ranges require a non-negative start and positive length")
+        path = self._path(key)
+
+        def read_range() -> bytes | None:
+            try:
+                with path.open("rb") as handle:
+                    handle.seek(start)
+                    return handle.read(length)
+            except FileNotFoundError:
+                return None
+
+        body = await asyncio.to_thread(read_range)
+        if body is None:
+            return None
+        return StoredObject(body, await self._content_type(path))
+
+    @staticmethod
+    async def _content_type(path: Path) -> str:
+        type_path = path.with_suffix(path.suffix + ".type")
+        try:
+            return await asyncio.to_thread(type_path.read_text)
+        except FileNotFoundError:
+            # Legacy local objects predate sidecars and were all JPEGs.
+            return "image/jpeg"
 
     async def delete(self, key: str) -> None:
         path = self._path(key)

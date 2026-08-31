@@ -2,9 +2,9 @@
   "ios": {
     "CFBundleDisplayName": "GeoFishing",
     "NSLocationWhenInUseUsageDescription": "GeoFishing იყენებს თქვენს მდებარეობას დასრულებული თევზაობის ადგილის შესანახად.",
-    "NSPhotoLibraryUsageDescription": "GeoFishing გაძლევთ დასრულებულ თევზაობებზე ფოტოებისა და ვიდეოების დამატების საშუალებას.",
-    "NSCameraUsageDescription": "GeoFishing გაძლევთ სატყუარას ან აღჭურვილობის ფოტოს გადაღებისა და მოკლე ვიდეოს ჩაწერის საშუალებას.",
-    "NSMicrophoneUsageDescription": "GeoFishing იწერს ხმას თევზაობაზე დამატებულ მოკლე ვიდეოებთან ერთად."
+    "NSPhotoLibraryUsageDescription": "GeoFishing გაძლევთ თევზაობებსა და ჩატებში ფოტოებისა და ვიდეოების დამატების საშუალებას.",
+    "NSCameraUsageDescription": "GeoFishing გაძლევთ თევზაობებისა და ჩატებისთვის ფოტოების გადაღებისა და მოკლე ვიდეოების ჩაწერის საშუალებას.",
+    "NSMicrophoneUsageDescription": "GeoFishing იყენებს მიკროფონს ვიდეოს ხმისა და ხმოვანი შეტყობინებებისთვის."
   },
   "android": {
     "app_name": "GeoFishing"

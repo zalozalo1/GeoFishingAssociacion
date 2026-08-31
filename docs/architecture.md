@@ -1,13 +1,15 @@
 # Architecture
 
-GeoFishingAssociacion is a backend-first fishing journal. The API and Cloudflare D1 are the
-authoritative source for every journal record. The mobile application keeps only credentials and
-short-lived caches on the device; it does not accept a journal mutation until the API confirms it.
+GeoFishingAssociacion is a backend-first fishing journal and member-chat application. The API and
+Cloudflare D1 are the authoritative source for every journal and chat record. The mobile application
+keeps only credentials and short-lived caches on the device; it does not accept a durable mutation
+until the API confirms it.
 
 This design matches the current product: members record completed trips, browse one shared
 journal, view saved locations, attach photos, and react and comment on each other's trips. It
-deliberately does not carry the cost and conflict surface of an offline command log for a live
-trip-tracking workflow that the UI no longer provides.
+also provides direct, group, and universal community conversations. It deliberately does not carry
+the cost and conflict surface of an offline command log; failed chat bubbles remain transient and
+must be retried explicitly with their stable UUID.
 
 ```mermaid
 flowchart LR
@@ -24,18 +26,25 @@ flowchart LR
     subgraph Edge[Cloudflare]
         API[Thin Python Worker<br/>framing guard + dispatch]
         PasswordDO[Private password-auth<br/>Durable Object]
-        PhotoDO[Private sharded photo-I/O<br/>Durable Objects]
+        PhotoDO[Private sharded media-I/O<br/>Durable Objects]
         RuntimeDO[Private general API runtime<br/>Durable Object]
+        ChatDO[Private per-room chat<br/>Durable Objects + WebSockets]
+        PushDO[Private singleton push delivery<br/>Durable Object + alarms]
         D1[(D1 canonical data)]
-        R2[(R2 private photos)]
+        R2[(R2 private media)]
         API -->|login and registration| PasswordDO
-        API -->|photo PUT and content GET| PhotoDO
-        API -->|every remaining request| RuntimeDO
+        API -->|trip/chat media PUT and content GET/HEAD| PhotoDO
+        API -->|chat metadata REST and socket paths| ChatDO
+        API -->|every remaining non-chat request| RuntimeDO
         PasswordDO --> D1
         PhotoDO --> D1
         PhotoDO --> R2
         RuntimeDO --> D1
         RuntimeDO --> R2
+        RuntimeDO -.->|admin-redaction signal RPC| ChatDO
+        ChatDO --> D1
+        ChatDO -.->|push wake-up RPC| PushDO
+        PushDO --> D1
     end
 
     subgraph Admin[Next.js admin]
@@ -57,8 +66,9 @@ flowchart LR
   non-authoritative account shell remain in one versioned `expo-secure-store` snapshot; journal
   records never do. Serialized writes and a monotonic session generation prevent a late refresh,
   logout, or account transition from restoring or mixing credentials.
-- App foregrounding and network reconnection revalidate stale queries. There is no polling or
-  background synchronization, which reduces radio, battery, and Worker-request usage.
+- App foregrounding and network reconnection revalidate stale queries. Journal state has no polling
+  or background synchronization. An open chat room alone polls ordered events every 10 seconds
+  while its room WebSocket is unavailable, including on local/Docker deployments.
 - Screens retain previously fetched in-memory data while refreshing and always expose loading,
   empty, error, retry, and pull-to-refresh states. An offline device may display an already-rendered
   screen, but cannot create, edit, delete, or claim that a mutation succeeded.
@@ -189,9 +199,11 @@ in a separately reviewed retention migration after any legacy-client window has 
 ## Cloudflare free-tier shape
 
 The initial Cloudflare footprint is one thin API Worker, one D1 database, one private R2 bucket, and
-three private SQLite-backed Durable Object classes. Separate namespaces isolate password work and
-photo I/O; photo upload/content requests are sharded by canonical photo UUID. One general runtime
-object handles every remaining request. Static admin assets can be hosted at Cloudflare, but the
+five private SQLite-backed Durable Object classes. Separate namespaces isolate password work,
+media I/O, general non-chat API work, per-room chat coordination, and singleton alarm-driven push
+delivery. Trip media and chat attachment upload/content requests are sharded by canonical media UUID,
+while chat metadata and signal requests are sharded by canonical chat UUID. Static admin assets
+can be hosted at Cloudflare, but the
 current Next.js BFF requires a Worker-capable deployment rather than a static Pages export.
 
 The data path is designed around free-plan limits:
@@ -205,22 +217,23 @@ The data path is designed around free-plan limits:
   it the map silently shows only the most recent spots. Raising the number is not the fix, because
   the response is materialized in one Worker invocation -- a bounding-box or cursor contract is,
   and it is a release requirement before the club's live trip count approaches 200.
-- Mobile revalidation is event-driven instead of polling.
-- Photos and videos are size/count bounded, cached on-device, and stored in R2 rather than D1.
-- A pre-parser limiter caps ordinary bodies at 64 KiB and the exact media upload route at the
-  larger of the configured photo and video limits plus 32 KiB of multipart framing/form overhead;
-  the endpoint applies the per-kind limit once the content type is known.
+- Journal revalidation is event-driven; chat uses socket signals with bounded REST recovery.
+- Photos, videos, voice notes, and allowlisted files are size/count bounded and stored in R2 rather
+  than D1. Chat attachment metadata and claims remain canonical in D1.
+- A pre-parser limiter caps ordinary bodies at 64 KiB and exact media upload routes at the
+  configured media ceiling plus bounded multipart framing/form overhead; each endpoint applies the
+  per-kind limit after validating the actual bytes.
 - D1 and R2 usage must be monitored; free allowances are hard failure thresholds, not automatic
   paid overage.
 
 The planning baseline (checked 2026-08-21) is:
 
-| Resource | Free allowance relevant to this application |
-| --- | --- |
-| Workers | 100,000 requests/day, 10 ms CPU/request, 50 subrequests/request, 3 MB compressed script, 1 s startup |
-| D1 | 5 million rows read/day, 100,000 rows written/day, 5 GB account storage; 500 MB/database |
-| R2 | 10 GB-month, 1 million Class A and 10 million Class B operations/month; free egress |
-| Durable Objects | 100,000 requests and 13,000 GB-s/day; SQLite-backed objects are available on Free |
+| Resource        | Free allowance relevant to this application                                                          |
+| --------------- | ---------------------------------------------------------------------------------------------------- |
+| Workers         | 100,000 requests/day, 10 ms CPU/request, 50 subrequests/request, 3 MB compressed script, 1 s startup |
+| D1              | 5 million rows read/day, 100,000 rows written/day, 5 GB account storage; 500 MB/database             |
+| R2              | 10 GB-month, 1 million Class A and 10 million Class B operations/month; free egress                  |
+| Durable Objects | 100,000 requests and 13,000 GB-s/day; SQLite-backed objects are available on Free                    |
 
 Treat these as launch budgets rather than capacity targets. Recheck the official
 [Workers](https://developers.cloudflare.com/workers/platform/limits/),
@@ -239,7 +252,7 @@ top-level Argon2.
 
 Ordinary FastAPI routing, Pydantic validation, JWT work, and response serialization also lack a
 remote proof that they reliably fit the top-level 10 ms Python Worker allowance. Every request not
-claimed by the password or photo boundary therefore fails closed through one private
+claimed by the password, photo, or per-room chat boundary therefore fails closed through one private
 `ApiRuntimeDurableObject`; health checks, preflight handling, validation errors, and unknown paths
 are included. For each request, the top-level entry point performs only bounded URL/header
 normalization, request-body framing checks, deterministic object selection, and forwarding. The
@@ -250,7 +263,7 @@ binding, quota, or dispatch fails.
 Using one general object intentionally trades peak concurrency for the simplest honest Free launch
 boundary. A Durable Object instance has one JavaScript thread; asynchronous requests can interleave
 at awaits, but CPU-heavy work and shared dependencies can still create a common throughput and
-head-of-line bottleneck. All three namespaces also consume the account's shared
+head-of-line bottleneck. All five namespaces also consume the account's shared
 100,000-request/day and 13,000 GB-s/day Free allowances. That is acceptable only for the
 association's initially small traffic and must be verified with remote concurrency, duration, and
 quota monitoring. If bursts outgrow the singleton, shard the general runtime by a reviewed stable
@@ -267,10 +280,25 @@ and the object rechecks the route boundary. A missing binding, exhausted quota, 
 returns a generic retryable 503 and never falls back to parsing or materializing the payload in the
 top-level Worker.
 
+`ChatRoomDurableObject` runs authorized room REST paths and hibernatable WebSockets on one stable
+object per canonical chat UUID. D1 remains the sole source for membership, messages, monotonic
+message/event sequences, read state, reports, audit, tickets, and push work; the object carries only
+availability and typing signals. Clients recover every signal through the ordered REST event stream.
+The virtual community is therefore one intentionally hot coordination object and must be load-tested.
+Large attachment bodies bypass that hot room object: the top-level router recognizes only the exact
+upload/content shapes and sends them to the attachment-UUID media shard. The API still performs the
+same membership and parent-message authorization inside that private shard.
+An Expo transactional outbox is claimed atomically by the singleton `PushDeliveryDurableObject`.
+Room writes wake it through private RPC, and it chains one 100-device batch per alarm invocation so
+provider waits do not block room traffic. Bulk receipt/outcome writes keep a worst-case batch below
+D1 Free's 50-query and 100-bound-parameter limits. A five-minute Worker cron wakes recovery, checks
+receipts, and purges retained history; local/Docker uses a five-second loop only when its server-side
+Expo access token is configured.
+
 Starlette/FastAPI receive middleware rejects malformed/repeated lengths before parsing and counts
 actual body chunks, stopping after the first over-limit chunk. The locked Python Worker ASGI
 adapter, however, queues the platform request stream before application middleware. A pre-ASGI
-guard is therefore mandatory at the Worker and all three Durable Object boundaries: current
+guard is therefore mandatory at the Worker and all four HTTP/ASGI Durable Object boundaries: current
 JSON/multipart routes require one valid `Content-Length`, while routes whose contract has no body
 reject a non-null body stream or positive declared length. Missing required framing, invalid
 framing, and excessive/disallowed bodies return 411, 400, and 413 respectively with generic
@@ -285,8 +313,9 @@ remains part of the boundary for that residual case.
 
 This is the selected zero-cost launch shape for a small association, not a claim of unlimited free
 capacity. Protect the password routes with reviewed rate limiting, monitor both Worker and Durable
-Object quotas, and remotely smoke-test all three dispatch boundaries, concurrent ordinary requests,
-password operations, and multipart upload/private-content forwarding before launch. Python Workers
+Object quotas, and remotely smoke-test all four HTTP dispatch boundaries, the push alarm/RPC path,
+concurrent ordinary requests, password operations, and multipart upload/private-content forwarding
+before launch. Python Workers
 remain beta. A future production-hardening option is managed OIDC with D1 `status`/`role`
 authorization; Workers Paid is the simpler alternative when self-hosted authentication or traffic
 outgrows the free boundary. Neither option requires another journal data migration.

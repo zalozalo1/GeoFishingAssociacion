@@ -55,6 +55,15 @@ RESEND_PER_ADDRESS = RateLimit("resend-ip", 5, 900)
 VERIFY_PER_ADDRESS = RateLimit("verify-ip", 20, 900)
 # Comment flooding, per member. High enough that a real conversation never notices.
 COMMENT_PER_MEMBER = RateLimit("comment-user", 30, 300)
+# Chat writes are inexpensive but amplify to every connected member and eventually push.
+CHAT_CREATE_PER_MEMBER = RateLimit("chat-create-user", 30, 3600)
+CHAT_MESSAGE_PER_MEMBER = RateLimit("chat-message-user", 120, 60)
+# Four uploads can belong to one message. Thirty per minute leaves room for retries while
+# bounding storage, multipart parsing, and format-validation work before a message exists.
+CHAT_ATTACHMENT_PER_MEMBER = RateLimit("chat-attachment-user", 30, 60)
+CHAT_EVENT_PER_MEMBER = RateLimit("chat-event-user", 240, 60)
+CHAT_REPORT_PER_MEMBER = RateLimit("chat-report-user", 10, 3600)
+CHAT_SOCKET_TICKET_PER_MEMBER = RateLimit("chat-ticket-user", 60, 300)
 
 RATE_LIMITED_DETAIL = "Too many requests. Wait a moment and try again."
 
@@ -160,9 +169,7 @@ async def enforce(services, limit: RateLimit, identity: str) -> None:
         )
 
 
-async def enforce_for_request(
-    services, request: Request, limit: RateLimit
-) -> None:
+async def enforce_for_request(services, request: Request, limit: RateLimit) -> None:
     """Count one request against a budget held by its source address."""
     await enforce(
         services,

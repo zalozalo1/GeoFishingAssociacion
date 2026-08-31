@@ -265,10 +265,13 @@ export async function getMe(generation = getSessionGeneration()): Promise<User> 
   return mapUser(await apiFetch<ApiUser>('/api/v1/auth/me', {}, true, DEFAULT_TIMEOUT_MS, generation));
 }
 
-export async function revokeRefreshToken(refreshToken: string): Promise<void> {
+export async function revokeRefreshToken(
+  refreshToken: string,
+  deviceId: string | null = null,
+): Promise<void> {
   const response = await fetchApi('/api/v1/auth/logout', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refresh_token: refreshToken }),
+    body: JSON.stringify({ refresh_token: refreshToken, device_id: deviceId }),
   }, LOGOUT_TIMEOUT_MS);
   await parseResponse(response);
 }

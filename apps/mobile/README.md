@@ -14,7 +14,7 @@ protected screens from a cached active user alone: `GET /api/v1/auth/me` must ve
 
 Generated from Expo SDK 57 and pinned to React Native 0.86.2, React 19.2.3, and TypeScript 6.0.x.
 Server state uses TanStack Query 5. A write corrects the cache in place rather than invalidating
-the feed prefix: invalidating makes a mounted infinite query refetch *every* page it holds, so a
+the feed prefix: invalidating makes a mounted infinite query refetch _every_ page it holds, so a
 member ten pages into the feed paid ten round trips because one card's comment count moved by one.
 An edit writes back the trip the server just returned, a delete removes the row, a comment or
 reaction moves a number the client already knows the size of, and a photo upload re-reads that one
@@ -31,7 +31,7 @@ reaction or comment updates the cache in place and therefore re-renders the list
 Images are fetched by handing the access token to the image loader, which means they miss
 the refresh-on-401 that `apiFetch` performs. A failed load asks for a fresh token once --
 single-flighted, so a screenful of stale images produces one refresh -- and the new token
-arrives through the token store, rebuilding the source. Uploads take a form *factory*
+arrives through the token store, rebuilding the source. Uploads take a form _factory_
 rather than a built `FormData`: a body already handed to `fetch` cannot be replayed, and a
 120-second upload window is long enough for a 15-minute token to expire underneath it. Photos render through `expo-image` with authenticated requests and
 memory/disk caching. New photos are resized to a maximum 1920-pixel edge and encoded as JPEG before
@@ -77,6 +77,42 @@ Photos use an idempotent client-generated photo UUID and authenticated multipart
 included. If only some uploads fail, the trip remains saved and failed drafts remain selected so
 the member can retry with the same IDs. Media content renders from
 `GET /api/v1/photos/{photo_id}/content`.
+
+## Chat and notifications
+
+The Chats tab includes the fixed community room, unique direct conversations, and named groups.
+Room screens support replies, six reactions, image/video/file/voice messages, edit/unsend, read
+receipts, typing, mute, failed-send retry, member roles, leaving, direct blocking, and message reporting. Chat data is canonical on the
+server. Only pending/failed bubbles and typing are held in component memory; there is deliberately
+no persistent offline outbox that could send stale text from a previous account.
+
+The composer can resize JPEG images, select or record a short video, choose a PDF/TXT/CSV file, or
+record a voice note. Attachments upload before the message commit and retain their message/media
+UUIDs on retry. Authenticated images render inline, video and voice playback use authorized ranged
+content requests, and files download to an attachment-ID cache path before the native share sheet
+opens them. A native rebuild is required after adding the audio/document/file-sharing modules.
+
+Cloudflare deployments use one hibernatable WebSocket Durable Object per room. Frames only announce
+that ordered REST events are available or carry bounded typing identity/state. Every connection
+open, foreground/network transition, and sequence gap performs REST catch-up, and connection
+attempts are single-flight so a lifecycle race cannot leave an orphan room socket. Local Uvicorn
+and Docker do not expose that Durable Object upgrade. Their authenticated ticket response explicitly
+reports `realtime_available: false`; the app then stops WebSocket acquisition/reconnect attempts and
+polls every 10 seconds, so messages/reactions still update without noisy failed upgrades, but typing
+is not realtime.
+
+Notification registration occurs only for an active authenticated account after OS permission.
+Routes accept only validated chat UUIDs, and a foreground banner is suppressed for the room already
+open. Logout removes the current physical device registration as part of the refresh-family revoke;
+the client also makes a best-effort delete before logout. The API's `APP_EXPO_ACCESS_TOKEN` is a
+server secret and must never be added to `EXPO_PUBLIC_*` configuration.
+
+Remote push notifications require a native development/preview/production build with the project
+configured for Expo push credentials; Expo Go is suitable for the rest of the UI but is not the
+release push environment. The app detects Expo Go before loading `expo-notifications`, so chat and
+the rest of the application continue to run there without attempting unsupported remote-push APIs.
+Test notification tap routing, account switching, Android channels, iOS permission states, and both
+foreground/background behavior on real devices before publishing.
 
 ## Trip media
 

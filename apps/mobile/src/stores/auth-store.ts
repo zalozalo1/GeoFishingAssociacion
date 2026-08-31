@@ -1,7 +1,13 @@
 import { Image } from 'expo-image';
+import { clearVideoCacheAsync } from 'expo-video';
 import { create } from 'zustand';
 
 import * as api from '@/services/api';
+import {
+  getCurrentChatPushDeviceId,
+  unregisterCurrentChatPushDevice,
+} from '@/services/chat-notifications';
+import { clearChatAttachmentDownloadCache } from '@/services/chat-media-cache';
 import * as profileApi from '@/services/profile-api';
 import type { ProfileImageDraft } from '@/services/media';
 import { completeBestEffortLogout, isSessionCancelled } from '@/services/session-coordinator';
@@ -36,10 +42,12 @@ interface AuthState {
   clearError: () => void;
 }
 
-function clearImageCaches(): Promise<unknown[]> {
+function clearPrivateMediaCaches(): Promise<unknown[]> {
   return Promise.all([
     Image.clearMemoryCache().catch(() => false),
     Image.clearDiskCache().catch(() => false),
+    clearVideoCacheAsync().catch(() => undefined),
+    Promise.resolve().then(clearChatAttachmentDownloadCache),
   ]);
 }
 
@@ -47,7 +55,7 @@ function beginPrivateSessionClear(expectedGeneration: number) {
   const invalidation = invalidateLocalSession(expectedGeneration);
   return {
     ...invalidation,
-    cleanup: Promise.all([invalidation.storageCleared, clearImageCaches()]).then(() => undefined),
+    cleanup: Promise.all([invalidation.storageCleared, clearPrivateMediaCaches()]).then(() => undefined),
   };
 }
 
@@ -274,14 +282,17 @@ export const useAuthStore = create<AuthState>((set) => ({
   removeProfileImage: (kind) => writeProfile(set,
     () => profileApi.deleteProfileImage(kind), 'Unable to remove that image'),
   logout: async () => {
+    set({ busy: true });
     try {
+      const pushDeviceId = await getCurrentChatPushDeviceId().catch(() => null);
+      await unregisterCurrentChatPushDevice().catch(() => undefined);
       await completeBestEffortLogout(() => {
         const clearing = beginPrivateSessionClear(getSessionGeneration());
         set({ user: null, busy: false, error: null, verificationError: null, ready: true });
         return clearing;
-      }, api.revokeRefreshToken);
+      }, (refreshToken) => api.revokeRefreshToken(refreshToken, pushDeviceId));
     } catch {
-      set({ error: 'Signed out in this app, but secure device storage could not be cleared. '
+      set({ busy: false, error: 'Signed out in this app, but secure device storage could not be cleared. '
         + 'Before restarting, try signing in again after checking available device storage.' });
     }
   },

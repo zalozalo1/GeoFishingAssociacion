@@ -41,6 +41,21 @@ class R2S3PhotoStorage:
         body = await asyncio.to_thread(result["Body"].read)
         return StoredObject(body, result.get("ContentType", "application/octet-stream"))
 
+    async def get_range(self, key: str, start: int, length: int) -> StoredObject | None:
+        if start < 0 or length < 1:
+            raise ValueError("Storage ranges require a non-negative start and positive length")
+        try:
+            result = await asyncio.to_thread(
+                self.client.get_object,
+                Bucket=self.bucket,
+                Key=key,
+                Range=f"bytes={start}-{start + length - 1}",
+            )
+        except self.client.exceptions.NoSuchKey:
+            return None
+        body = await asyncio.to_thread(result["Body"].read)
+        return StoredObject(body, result.get("ContentType", "application/octet-stream"))
+
     async def delete(self, key: str) -> None:
         await asyncio.to_thread(self.client.delete_object, Bucket=self.bucket, Key=key)
 
@@ -48,8 +63,14 @@ class R2S3PhotoStorage:
         for start in range(0, len(keys), 1000):
             chunk = keys[start : start + 1000]
             if chunk:
-                await asyncio.to_thread(
+                result = await asyncio.to_thread(
                     self.client.delete_objects,
                     Bucket=self.bucket,
                     Delete={"Objects": [{"Key": key} for key in chunk], "Quiet": True},
                 )
+                errors = (result or {}).get("Errors") or []
+                if errors:
+                    # DeleteObjects may report transport-level success while individual
+                    # keys failed. Raising lets the caller put the complete idempotent
+                    # batch in the orphan ledger instead of permanently losing those keys.
+                    raise RuntimeError(f"Object storage failed to delete {len(errors)} object(s)")

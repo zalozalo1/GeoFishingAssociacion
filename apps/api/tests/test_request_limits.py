@@ -4,7 +4,12 @@ import pytest
 from starlette.middleware.cors import CORSMiddleware
 
 from geofishing_api.main import create_app
-from geofishing_api.request_limits import RequestBodyLimitMiddleware
+from geofishing_api.request_limits import RequestBodyLimitMiddleware, body_bearing_api_request
+
+CHAT_ID = "10000000-0000-4000-8000-000000000001"
+MESSAGE_ID = "20000000-0000-4000-8000-000000000001"
+MEMBER_ID = "30000000-0000-4000-8000-000000000001"
+ATTACHMENT_ID = "40000000-0000-4000-8000-000000000001"
 
 
 def http_scope(
@@ -61,7 +66,9 @@ async def consuming_app(scope, receive, send):
 
 
 def response_status(messages: list[dict]) -> int:
-    return next(message["status"] for message in messages if message["type"] == "http.response.start")
+    return next(
+        message["status"] for message in messages if message["type"] == "http.response.start"
+    )
 
 
 def response_headers(messages: list[dict]) -> dict[bytes, bytes]:
@@ -71,10 +78,50 @@ def response_headers(messages: list[dict]) -> dict[bytes, bytes]:
 
 def response_body(messages: list[dict]) -> bytes:
     return b"".join(
-        message.get("body", b"")
-        for message in messages
-        if message["type"] == "http.response.body"
+        message.get("body", b"") for message in messages if message["type"] == "http.response.body"
     )
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/api/v1/chats/direct"),
+        ("POST", "/api/v1/chats/group"),
+        ("POST", f"/api/v1/chats/{CHAT_ID}/messages"),
+        ("POST", f"/api/v1/chats/{CHAT_ID}/members"),
+        ("POST", f"/api/v1/chats/{CHAT_ID}/messages/{MESSAGE_ID}/reports"),
+        ("PATCH", f"/api/v1/chats/{CHAT_ID}"),
+        ("PATCH", f"/api/v1/chats/{CHAT_ID}/preferences"),
+        ("PATCH", f"/api/v1/chats/{CHAT_ID}/messages/{MESSAGE_ID}"),
+        ("PATCH", f"/api/v1/chats/{CHAT_ID}/members/{MEMBER_ID}/role"),
+        ("PUT", f"/api/v1/chats/{CHAT_ID}/read"),
+        ("PUT", f"/api/v1/chats/{CHAT_ID}/messages/{MESSAGE_ID}/reaction"),
+        (
+            "PUT",
+            f"/api/v1/chats/{CHAT_ID}/messages/{MESSAGE_ID}/attachments/{ATTACHMENT_ID}",
+        ),
+        ("PUT", "/api/v1/chat-push-devices/physical-device"),
+    ],
+)
+def test_chat_json_routes_are_admitted_by_the_pre_asgi_guard(method, path):
+    assert body_bearing_api_request(method, path)
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", f"/api/v1/chats/{CHAT_ID}/messages/{MESSAGE_ID}"),
+        ("POST", f"/api/v1/chats/{CHAT_ID}/members/{MEMBER_ID}"),
+        ("PUT", "/api/v1/chat-push-devices/"),
+        ("PATCH", f"/api/v1/chats/{CHAT_ID}/preferences/extra"),
+        (
+            "PUT",
+            f"/api/v1/chats/{CHAT_ID}/messages/{MESSAGE_ID}/attachments/{ATTACHMENT_ID}/extra",
+        ),
+    ],
+)
+def test_chat_body_allowance_does_not_widen_to_neighbouring_paths(method, path):
+    assert not body_bearing_api_request(method, path)
 
 
 async def test_declared_oversize_rejects_before_app_or_receive():
@@ -127,7 +174,9 @@ async def test_malformed_or_multiple_content_length_fails_closed(headers):
 
 @pytest.mark.parametrize("declared_length", [None, 2])
 async def test_absent_or_lying_length_stops_at_first_oversized_chunk(declared_length):
-    headers = [] if declared_length is None else [(b"content-length", str(declared_length).encode())]
+    headers = (
+        [] if declared_length is None else [(b"content-length", str(declared_length).encode())]
+    )
     limited = RequestBodyLimitMiddleware(consuming_app, ordinary_body_bytes=8)
     messages, receive_calls = await run_asgi(
         limited,
@@ -145,7 +194,9 @@ async def test_absent_or_lying_length_stops_at_first_oversized_chunk(declared_le
 
 @pytest.mark.parametrize("declared_length", [None, 8])
 async def test_exact_ordinary_boundary_is_accepted(declared_length):
-    headers = [] if declared_length is None else [(b"content-length", str(declared_length).encode())]
+    headers = (
+        [] if declared_length is None else [(b"content-length", str(declared_length).encode())]
+    )
     limited = RequestBodyLimitMiddleware(consuming_app, ordinary_body_bytes=8)
     messages, receive_calls = await run_asgi(
         limited,
@@ -230,15 +281,15 @@ async def test_cors_wrap_preserves_origin_header_on_limit_response():
     )
 
     assert response_status(messages) == 413
-    assert response_headers(messages)[b"access-control-allow-origin"] == b"https://admin.example.com"
+    assert (
+        response_headers(messages)[b"access-control-allow-origin"] == b"https://admin.example.com"
+    )
     assert receive_calls == 0
 
 
 async def test_scope_services_override_default_photo_limit():
     scope = http_scope(method="PUT", path="/api/v1/trips/trip-id/photos/photo-id")
-    scope["geofishing.services"] = SimpleNamespace(
-        settings=SimpleNamespace(max_photo_bytes=1_234)
-    )
+    scope["geofishing.services"] = SimpleNamespace(settings=SimpleNamespace(max_photo_bytes=1_234))
     middleware = RequestBodyLimitMiddleware(
         consuming_app,
         default_max_photo_bytes=10,
@@ -279,6 +330,56 @@ async def test_profile_image_upload_gets_its_own_allowance_not_the_photo_one():
     assert response_status(within) == 204
     assert response_status(over) == 413
     assert over_receive_calls == 0
+
+
+async def test_chat_attachment_gets_one_file_plus_a_bounded_multipart_envelope():
+    limited = RequestBodyLimitMiddleware(
+        consuming_app,
+        default_max_chat_attachment_bytes=10,
+        ordinary_body_bytes=8,
+        multipart_overhead_bytes=2,
+        chat_attachment_multipart_overhead_bytes=4,
+    )
+    path = f"/api/v1/chats/{CHAT_ID}/messages/{MESSAGE_ID}/attachments/{ATTACHMENT_ID}"
+
+    within, _ = await run_asgi(
+        limited,
+        http_scope(method="PUT", path=path, headers=[(b"content-length", b"14")]),
+        [request_chunk(b"x" * 14, more_body=False)],
+    )
+    over, receive_calls = await run_asgi(
+        limited,
+        http_scope(method="PUT", path=path, headers=[(b"content-length", b"15")]),
+        [request_chunk(b"x" * 15, more_body=False)],
+    )
+
+    assert response_status(within) == 204
+    assert response_status(over) == 413
+    assert receive_calls == 0
+
+
+async def test_scope_services_override_default_chat_attachment_limit():
+    path = f"/api/v1/chats/{CHAT_ID}/messages/{MESSAGE_ID}/attachments/{ATTACHMENT_ID}"
+    scope = http_scope(method="PUT", path=path, headers=[(b"content-length", b"104")])
+    scope["geofishing.services"] = SimpleNamespace(
+        settings=SimpleNamespace(
+            max_chat_image_bytes=10,
+            max_chat_video_bytes=100,
+            max_chat_voice_bytes=20,
+            max_chat_file_bytes=30,
+        )
+    )
+    limited = RequestBodyLimitMiddleware(
+        consuming_app,
+        default_max_chat_attachment_bytes=10,
+        chat_attachment_multipart_overhead_bytes=4,
+    )
+    messages, _ = await run_asgi(
+        limited,
+        scope,
+        [request_chunk(b"x" * 104, more_body=False)],
+    )
+    assert response_status(messages) == 204
 
 
 async def test_profile_edit_is_admitted_at_the_ordinary_body_size():

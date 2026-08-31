@@ -1,0 +1,914 @@
+import { Ionicons } from "@expo/vector-icons";
+import { useQueryClient } from "@tanstack/react-query";
+import * as Crypto from "expo-crypto";
+import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+
+import { ChatComposer } from "@/components/chat-composer";
+import {
+  CHAT_REACTION_EMOJI,
+  CHAT_REACTION_LABEL,
+  ChatMessageBubble,
+  PendingMessageBubble,
+} from "@/components/chat-message-bubble";
+import {
+  BottomSheet,
+  Button,
+  ErrorState,
+  Field,
+  SheetAction,
+} from "@/components/ui";
+import { colors, layout, radii, spacing, type } from "@/constants/theme";
+import {
+  catchUpChatEvents,
+  seedChatEventCursor,
+  useChatMessagesQuery,
+  useChatQuery,
+  useEditChatMessageMutation,
+  useMarkChatReadMutation,
+  useMessageReactionMutation,
+  useReportChatMessageMutation,
+  useSendChatMessageMutation,
+  useUnsendChatMessageMutation,
+} from "@/hooks/use-chats";
+import { useTranslation } from "@/i18n/use-translation";
+import type { TranslationKey } from "@/i18n";
+import {
+  CHAT_REACTIONS,
+  CHAT_REPORT_CATEGORIES,
+  type ChatMessage,
+  type ChatMessagePreview,
+  type ChatReaction,
+  type ChatReportCategory,
+} from "@/services/chat-contract";
+import { uploadChatAttachment } from "@/services/chat-api";
+import {
+  cleanupChatDraft,
+  createVoiceDraft,
+  pickChatFile,
+  pickChatPhoto,
+  pickChatPhotosOrVideo,
+  recordChatVideo,
+  type ChatAttachmentDraft,
+} from "@/services/chat-media";
+import { validateChatAttachmentSet } from "@/services/chat-media-policy";
+import {
+  connectChatRealtime,
+  type ChatRealtimeConnection,
+} from "@/services/chat-realtime";
+import {
+  createPendingMessage,
+  markPendingFailed,
+  markPendingRetry,
+  orderAndDedupeMessages,
+  reconcilePendingMessages,
+  shouldAdvanceReadReceipt,
+  type PendingChatMessage,
+  type RealtimePhase,
+} from "@/services/chat-state";
+import { useAuthStore } from "@/stores/auth-store";
+
+type MessageRow =
+  | { kind: "message"; message: ChatMessage }
+  | { kind: "pending"; message: PendingChatMessage };
+
+const REPORT_LABEL: Record<ChatReportCategory, TranslationKey> = {
+  spam: "Spam",
+  harassment: "Harassment",
+  hate_speech: "Hate speech",
+  threats: "Threats",
+  sexual_content: "Sexual content",
+  other: "Other",
+};
+
+function previewOf(message: ChatMessage): ChatMessagePreview {
+  return {
+    id: message.id,
+    sender: message.sender,
+    body: message.body,
+    isUnsent: message.unsentAt !== null,
+    attachments: message.attachments.map(({ kind, fileName }) => ({
+      kind,
+      fileName,
+    })),
+  };
+}
+
+export default function ChatRoomScreen() {
+  const params = useLocalSearchParams<{ id: string }>();
+  const chatId = Array.isArray(params.id) ? params.id[0] : params.id;
+  const { t } = useTranslation();
+  const user = useAuthStore((state) => state.user);
+  const isFocused = useIsFocused();
+  const client = useQueryClient();
+  const detailsQuery = useChatQuery(chatId);
+  // Seed from a details snapshot taken before messages load. Concurrent initial reads can
+  // otherwise advance the event cursor past a message missing from the message snapshot.
+  const messagesQuery = useChatMessagesQuery(
+    detailsQuery.data?.id === chatId ? chatId : undefined,
+  );
+  const sendMutation = useSendChatMessageMutation(chatId ?? "");
+  const editMutation = useEditChatMessageMutation(chatId ?? "");
+  const unsendMutation = useUnsendChatMessageMutation(chatId ?? "");
+  const reactionMutation = useMessageReactionMutation(chatId ?? "");
+  const readMutation = useMarkChatReadMutation(chatId ?? "");
+  const reportMutation = useReportChatMessageMutation(chatId ?? "");
+  const [draft, setDraft] = useState("");
+  const [replyTo, setReplyTo] = useState<ChatMessagePreview | null>(null);
+  const [editing, setEditing] = useState<ChatMessage | null>(null);
+  const [attachments, setAttachments] = useState<ChatAttachmentDraft[]>([]);
+  const [pending, setPending] = useState<PendingChatMessage[]>([]);
+  const [actionMessage, setActionMessage] = useState<ChatMessage | null>(null);
+  const [reportMessage, setReportMessage] = useState<ChatMessage | null>(null);
+  const [reportCategory, setReportCategory] =
+    useState<ChatReportCategory>("spam");
+  const [reportDetails, setReportDetails] = useState("");
+  const [phase, setPhase] = useState<RealtimePhase>("idle");
+  const [atLatest, setAtLatest] = useState(true);
+  const [typingUsers, setTypingUsers] = useState<Map<string, string>>(
+    () => new Map(),
+  );
+  const connection = useRef<ChatRealtimeConnection | null>(null);
+  const typingTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const stopTypingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastReadRequest = useRef(0);
+  const mounted = useRef(true);
+  const attachmentDrafts = useRef<ChatAttachmentDraft[]>([]);
+  const pendingMessages = useRef<PendingChatMessage[]>([]);
+
+  useEffect(() => {
+    attachmentDrafts.current = attachments;
+  }, [attachments]);
+
+  useEffect(() => {
+    pendingMessages.current = pending;
+  }, [pending]);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      attachmentDrafts.current.forEach(cleanupChatDraft);
+      pendingMessages.current
+        .filter((message) => message.status === "failed")
+        .forEach((message) => message.attachments.forEach(cleanupChatDraft));
+    };
+  }, []);
+
+  const messages = useMemo(
+    () =>
+      orderAndDedupeMessages(
+        messagesQuery.data?.pages.flatMap((page) => page.items) ?? [],
+      ),
+    [messagesQuery.data],
+  );
+  const rows = useMemo<MessageRow[]>(
+    () => [
+      ...[...pending]
+        .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+        .map((message) => ({ kind: "pending", message }) as const),
+      ...messages.map((message) => ({ kind: "message", message }) as const),
+    ],
+    [messages, pending],
+  );
+  const details = detailsQuery.data;
+  const snapshotChatId = details && messagesQuery.data ? details.id : null;
+  const realtimeChatId = details?.directInteractionsBlocked
+    ? null
+    : snapshotChatId;
+
+  useEffect(() => {
+    setPending((current) => {
+      const next = reconcilePendingMessages(current, messages);
+      const remaining = new Set(next.map((message) => message.id));
+      for (const message of current) {
+        if (!remaining.has(message.id))
+          message.attachments.forEach(cleanupChatDraft);
+      }
+      return next;
+    });
+  }, [messages]);
+
+  useEffect(() => {
+    if (!chatId || !details || !messagesQuery.data) return;
+    seedChatEventCursor(client, chatId, details.latestEventSequence);
+  }, [chatId, client, details, messagesQuery.data]);
+
+  useEffect(() => {
+    if (!chatId || !user || realtimeChatId !== chatId) return;
+    const activeTypingTimers = typingTimers.current;
+    const expireTyping = (userId: string) => {
+      const existing = activeTypingTimers.get(userId);
+      if (existing) clearTimeout(existing);
+      activeTypingTimers.delete(userId);
+      setTypingUsers((current) => {
+        if (!current.has(userId)) return current;
+        const next = new Map(current);
+        next.delete(userId);
+        return next;
+      });
+    };
+    connection.current = connectChatRealtime({
+      chatId,
+      onEventAvailable: () => {
+        void catchUpChatEvents(client, chatId).catch(() => undefined);
+      },
+      onPhase: setPhase,
+      onTyping: (userId, isTyping, displayName) => {
+        if (userId === user.id) return;
+        if (!isTyping) return expireTyping(userId);
+        setTypingUsers((current) =>
+          new Map(current).set(userId, displayName ?? t("Member")),
+        );
+        const existing = activeTypingTimers.get(userId);
+        if (existing) clearTimeout(existing);
+        activeTypingTimers.set(
+          userId,
+          setTimeout(() => expireTyping(userId), 5_000),
+        );
+      },
+    });
+    void catchUpChatEvents(client, chatId).catch(() => undefined);
+    return () => {
+      if (stopTypingTimer.current) clearTimeout(stopTypingTimer.current);
+      connection.current?.sendTyping(false);
+      connection.current?.disconnect();
+      connection.current = null;
+      for (const timer of activeTypingTimers.values()) clearTimeout(timer);
+      activeTypingTimers.clear();
+      setTypingUsers(new Map());
+    };
+  }, [chatId, client, realtimeChatId, t, user]);
+
+  useEffect(() => {
+    lastReadRequest.current = 0;
+  }, [chatId]);
+
+  const latestSequence = messages[0]?.messageSequence ?? 0;
+  useEffect(() => {
+    if (
+      !details ||
+      !latestSequence ||
+      readMutation.isPending ||
+      !atLatest ||
+      !isFocused
+    )
+      return;
+    if (
+      !shouldAdvanceReadReceipt(details.lastReadMessageSequence, latestSequence)
+    )
+      return;
+    if (lastReadRequest.current >= latestSequence) return;
+    const timer = setTimeout(() => {
+      lastReadRequest.current = latestSequence;
+      readMutation.mutate(latestSequence, {
+        onError: () => {
+          lastReadRequest.current = details.lastReadMessageSequence;
+        },
+      });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [atLatest, details, isFocused, latestSequence, readMutation]);
+
+  const onDraftChange = (value: string) => {
+    setDraft(value);
+    connection.current?.sendTyping(Boolean(value.trim()));
+    if (stopTypingTimer.current) clearTimeout(stopTypingTimer.current);
+    stopTypingTimer.current = setTimeout(
+      () => connection.current?.sendTyping(false),
+      2_500,
+    );
+  };
+
+  const stopComposing = (cleanupAttachments = true) => {
+    if (cleanupAttachments) attachments.forEach(cleanupChatDraft);
+    setAttachments([]);
+    setReplyTo(null);
+    setEditing(null);
+    setDraft("");
+    connection.current?.sendTyping(false);
+  };
+
+  const transmit = async (message: PendingChatMessage) => {
+    setPending((current) =>
+      current.map((item) =>
+        item.id === message.id ? markPendingRetry(item) : item,
+      ),
+    );
+    try {
+      for (const attachment of message.attachments) {
+        await uploadChatAttachment(message.chatId, message.id, attachment);
+      }
+      await sendMutation.mutateAsync({
+        id: message.id,
+        body: message.body,
+        replyToMessageId: message.replyTo?.id ?? null,
+        attachmentIds: message.attachments.map((attachment) => attachment.id),
+      });
+      message.attachments.forEach(cleanupChatDraft);
+      if (mounted.current)
+        setPending((current) => current.filter((item) => item.id !== message.id));
+    } catch (error) {
+      if (!mounted.current) {
+        message.attachments.forEach(cleanupChatDraft);
+        return;
+      }
+      setPending((current) =>
+        current.map((item) =>
+          item.id === message.id ? markPendingFailed(item, error) : item,
+        ),
+      );
+    }
+  };
+
+  const submit = async () => {
+    const body = draft.trim() || null;
+    if ((!body && attachments.length === 0) || !chatId) return;
+    if (editing) {
+      if (!body) return;
+      try {
+        await editMutation.mutateAsync({
+          messageId: editing.id,
+          body,
+          expectedVersion: editing.version,
+        });
+        stopComposing();
+      } catch (error) {
+        Alert.alert(
+          t("Could not edit message"),
+          error instanceof Error ? error.message : t("Please try again."),
+        );
+      }
+      return;
+    }
+    const optimistic = createPendingMessage({
+      id: Crypto.randomUUID(),
+      chatId,
+      body,
+      attachments,
+      replyTo,
+    });
+    setPending((current) => [optimistic, ...current]);
+    stopComposing(false);
+    await transmit(optimistic);
+  };
+
+  const addAttachments = async (selected: ChatAttachmentDraft[]) => {
+    if (!selected.length) return;
+    const combined = [...attachments, ...selected];
+    try {
+      validateChatAttachmentSet(combined);
+    } catch (error) {
+      selected.forEach(cleanupChatDraft);
+      throw error;
+    }
+    setAttachments(combined);
+  };
+
+  const removeAttachment = (attachmentId: string) => {
+    setAttachments((current) => {
+      const removed = current.find((item) => item.id === attachmentId);
+      if (removed) cleanupChatDraft(removed);
+      return current.filter((item) => item.id !== attachmentId);
+    });
+  };
+
+  const react = useCallback(
+    async (message: ChatMessage, reaction: ChatReaction | null) => {
+      try {
+        await reactionMutation.mutateAsync({ messageId: message.id, reaction });
+        setActionMessage(null);
+      } catch (error) {
+        Alert.alert(
+          t("Could not save your reaction"),
+          error instanceof Error ? error.message : t("Please try again."),
+        );
+      }
+    },
+    [reactionMutation, t],
+  );
+
+  const confirmUnsend = (message: ChatMessage) => {
+    setActionMessage(null);
+    Alert.alert(
+      t("Unsend message?"),
+      t("This removes the message for everyone in the chat."),
+      [
+        { text: t("Cancel"), style: "cancel" },
+        {
+          text: t("Unsend"),
+          style: "destructive",
+          onPress: () => {
+            void unsendMutation
+              .mutateAsync({
+                messageId: message.id,
+                expectedVersion: message.version,
+              })
+              .catch((error) => {
+                Alert.alert(
+                  t("Could not unsend message"),
+                  error instanceof Error
+                    ? error.message
+                    : t("Please try again."),
+                );
+              });
+          },
+        },
+      ],
+    );
+  };
+
+  const beginEdit = (message: ChatMessage) => {
+    setActionMessage(null);
+    setReplyTo(null);
+    attachments.forEach(cleanupChatDraft);
+    setAttachments([]);
+    setEditing(message);
+    setDraft(message.body ?? "");
+  };
+
+  const beginReply = (message: ChatMessage) => {
+    setActionMessage(null);
+    setEditing(null);
+    setReplyTo(previewOf(message));
+  };
+
+  const beginReport = (message: ChatMessage) => {
+    setActionMessage(null);
+    setReportMessage(message);
+    setReportCategory("spam");
+    setReportDetails("");
+  };
+
+  const submitReport = async () => {
+    if (!reportMessage) return;
+    try {
+      await reportMutation.mutateAsync({
+        messageId: reportMessage.id,
+        category: reportCategory,
+        details: reportDetails,
+      });
+      setReportMessage(null);
+      Alert.alert(
+        t("Report sent"),
+        t("An administrator will review this message."),
+      );
+    } catch (error) {
+      Alert.alert(
+        t("Could not send report"),
+        error instanceof Error ? error.message : t("Please try again."),
+      );
+    }
+  };
+
+  const typingNames = [...typingUsers.values()];
+  const lastOwnMessageId = pending.length
+    ? null
+    : (messages.find((message) => message.sender.id === user?.id)?.id ?? null);
+  const title =
+    details?.kind === "community"
+      ? t("Community chat")
+      : (details?.title ?? t("Chat"));
+  const interactionsBlocked =
+    details?.kind === "direct" && details.directInteractionsBlocked;
+  const actionWithinAuthorWindow = Boolean(
+    actionMessage &&
+    Date.now() - Date.parse(actionMessage.createdAt) <= 15 * 60_000,
+  );
+
+  if (!chatId || !user) return null;
+  if (
+    (detailsQuery.isError && !details) ||
+    (messagesQuery.isError && !messagesQuery.data)
+  ) {
+    const error = detailsQuery.error ?? messagesQuery.error;
+    return (
+      <ErrorState
+        body={error?.message ?? t("Could not load chat")}
+        onRetry={() => {
+          void Promise.all([detailsQuery.refetch(), messagesQuery.refetch()]);
+        }}
+      />
+    );
+  }
+  if (!details || messagesQuery.isPending)
+    return (
+      <View style={styles.loading}>
+        <ActivityIndicator color={colors.primary} size="large" />
+        <Text style={styles.loadingText}>{t("Loading messages")}</Text>
+      </View>
+    );
+
+  return (
+    <KeyboardAvoidingView
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      keyboardVerticalOffset={Platform.OS === "ios" ? 88 : 0}
+      style={styles.flex}
+    >
+      <Stack.Screen
+        options={{
+          title,
+          headerRight: () => (
+            <Pressable
+              accessibilityLabel={t("Chat info")}
+              accessibilityRole="button"
+              hitSlop={10}
+              onPress={() =>
+                router.push({
+                  pathname: "/chat/[id]/info",
+                  params: { id: chatId },
+                })
+              }
+              style={({ pressed }) => pressed && styles.pressed}
+            >
+              <Ionicons
+                color={colors.primaryDark}
+                name="information-circle-outline"
+                size={25}
+              />
+            </Pressable>
+          ),
+        }}
+      />
+      {phase === "waiting" || phase === "connecting" ? (
+        <View style={styles.connection}>
+          <ActivityIndicator color={colors.warning} size="small" />
+          <Text style={styles.connectionText}>{t("Reconnecting…")}</Text>
+        </View>
+      ) : null}
+      <FlatList
+        contentContainerStyle={[
+          styles.messages,
+          !rows.length && styles.emptyMessages,
+        ]}
+        data={rows}
+        inverted
+        keyExtractor={(row) => `${row.kind}:${row.message.id}`}
+        keyboardDismissMode="interactive"
+        keyboardShouldPersistTaps="handled"
+        ListEmptyComponent={
+          <View style={styles.empty}>
+            <View style={styles.emptyIcon}>
+              <Ionicons
+                color={colors.primary}
+                name="chatbubble-ellipses-outline"
+                size={30}
+              />
+            </View>
+            <Text style={styles.emptyTitle}>{t("Start the conversation")}</Text>
+            <Text style={styles.emptyBody}>
+              {t("Messages sent here are visible to everyone in this chat.")}
+            </Text>
+          </View>
+        }
+        ListFooterComponent={
+          messagesQuery.isFetchingNextPage ? (
+            <ActivityIndicator
+              color={colors.primary}
+              style={styles.historyLoader}
+            />
+          ) : messagesQuery.isFetchNextPageError ? (
+            <Pressable
+              onPress={() => void messagesQuery.fetchNextPage()}
+              style={styles.historyRetry}
+            >
+              <Text style={styles.historyRetryText}>
+                {t("Could not load older messages. Tap to retry.")}
+              </Text>
+            </Pressable>
+          ) : null
+        }
+        ListHeaderComponent={
+          typingNames.length ? (
+            <View style={styles.typing}>
+              <View style={styles.typingBubble}>
+                <Text style={styles.typingDots}>•••</Text>
+              </View>
+              <Text numberOfLines={1} style={styles.typingText}>
+                {typingNames.length === 1
+                  ? t("%{name} is typing…", { name: typingNames[0]! })
+                  : t("%{count} people are typing…", {
+                      count: typingNames.length,
+                    })}
+              </Text>
+            </View>
+          ) : null
+        }
+        onEndReached={() => {
+          if (messagesQuery.hasNextPage && !messagesQuery.isFetchingNextPage)
+            void messagesQuery.fetchNextPage();
+        }}
+        onEndReachedThreshold={0.35}
+        onScroll={(event) =>
+          setAtLatest(event.nativeEvent.contentOffset.y <= 80)
+        }
+        renderItem={({ item }) =>
+          item.kind === "pending" ? (
+            <PendingMessageBubble
+              message={item.message}
+              onRetry={(message) => void transmit(message)}
+            />
+          ) : (
+            <ChatMessageBubble
+              lastOwnMessage={item.message.id === lastOwnMessageId}
+              message={item.message}
+              onLongPress={setActionMessage}
+              onReaction={(message, selected) => void react(message, selected)}
+              reactionsDisabled={interactionsBlocked}
+              showSender={details.kind !== "direct"}
+              viewerId={user.id}
+            />
+          )
+        }
+        scrollEventThrottle={100}
+      />
+      {details.kind === "direct" && details.directInteractionsBlocked ? (
+        <View style={styles.blockedNotice}>
+          <Ionicons color={colors.danger} name="ban-outline" size={17} />
+          <Text style={styles.blockedNoticeText}>
+            {details.viewerHasBlockedPeer
+              ? t("Unblock this member in Chat info to send messages again.")
+              : t("Messaging is unavailable in this private chat.")}
+          </Text>
+        </View>
+      ) : null}
+      <ChatComposer
+        attachments={attachments}
+        disabled={editMutation.isPending || interactionsBlocked}
+        editing={editing}
+        onCancelContext={stopComposing}
+        onChange={onDraftChange}
+        onPickFile={async () => {
+          const selected = await pickChatFile();
+          if (selected) await addAttachments([selected]);
+        }}
+        onPickLibrary={async () => {
+          const selected = await pickChatPhotosOrVideo(
+            Math.max(1, 4 - attachments.length),
+          );
+          await addAttachments(selected);
+        }}
+        onRecordVideo={async () => {
+          const selected = await recordChatVideo();
+          if (selected) await addAttachments([selected]);
+        }}
+        onRemoveAttachment={removeAttachment}
+        onSend={() => void submit()}
+        onTakePhoto={async () => {
+          const selected = await pickChatPhoto("camera");
+          if (selected) await addAttachments([selected]);
+        }}
+        onVoiceRecorded={async (uri, durationMs) => {
+          await addAttachments([await createVoiceDraft(uri, durationMs)]);
+        }}
+        replyTo={replyTo}
+        value={draft}
+      />
+
+      <BottomSheet
+        onClose={() => setActionMessage(null)}
+        subtitle={actionMessage?.sender.name}
+        title={t("Message actions")}
+        visible={actionMessage !== null}
+      >
+        {actionMessage && !actionMessage.unsentAt && !interactionsBlocked ? (
+          <View style={styles.reactionPicker}>
+            {CHAT_REACTIONS.map((reaction) => (
+              <Pressable
+                accessibilityLabel={t(CHAT_REACTION_LABEL[reaction])}
+                accessibilityRole="button"
+                key={reaction}
+                onPress={() =>
+                  void react(
+                    actionMessage,
+                    actionMessage.viewerReaction === reaction ? null : reaction,
+                  )
+                }
+                style={({ pressed }) => [
+                  styles.reactionChoice,
+                  actionMessage.viewerReaction === reaction &&
+                    styles.reactionChoiceSelected,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.reactionEmoji}>
+                  {CHAT_REACTION_EMOJI[reaction]}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+        {actionMessage && !actionMessage.unsentAt && !interactionsBlocked ? (
+          <SheetAction
+            icon="return-down-back-outline"
+            label={t("Reply")}
+            onPress={() => beginReply(actionMessage)}
+          />
+        ) : null}
+        {actionMessage?.sender.id === user.id &&
+        !actionMessage.unsentAt &&
+        actionWithinAuthorWindow ? (
+          <>
+            {!interactionsBlocked && actionMessage.body ? (
+              <SheetAction
+                icon="create-outline"
+                label={t("Edit message")}
+                onPress={() => beginEdit(actionMessage)}
+              />
+            ) : null}
+            <SheetAction
+              icon="trash-outline"
+              label={t("Unsend")}
+              onPress={() => confirmUnsend(actionMessage)}
+              tone="danger"
+            />
+          </>
+        ) : null}
+        {actionMessage?.sender.id !== user.id ? (
+          <SheetAction
+            icon="flag-outline"
+            label={t("Report message")}
+            onPress={() => beginReport(actionMessage!)}
+            tone="danger"
+          />
+        ) : null}
+      </BottomSheet>
+
+      <BottomSheet
+        onClose={() => setReportMessage(null)}
+        subtitle={t("Choose the reason that best describes the problem.")}
+        title={t("Report message")}
+        visible={reportMessage !== null}
+      >
+        <View style={styles.reportCategories}>
+          {CHAT_REPORT_CATEGORIES.map((category) => (
+            <Pressable
+              accessibilityRole="radio"
+              accessibilityState={{ checked: reportCategory === category }}
+              key={category}
+              onPress={() => setReportCategory(category)}
+              style={({ pressed }) => [
+                styles.reportCategory,
+                reportCategory === category && styles.reportCategorySelected,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons
+                color={
+                  reportCategory === category ? colors.primary : colors.faint
+                }
+                name={
+                  reportCategory === category
+                    ? "radio-button-on"
+                    : "radio-button-off"
+                }
+                size={19}
+              />
+              <Text style={styles.reportCategoryText}>
+                {t(REPORT_LABEL[category])}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+        <Field
+          label={t("Additional details (optional)")}
+          maxLength={2_000}
+          multiline
+          onChangeText={setReportDetails}
+          placeholder={t("Tell the moderators what happened")}
+          showCount
+          value={reportDetails}
+        />
+        <Button
+          busy={reportMutation.isPending}
+          icon="flag-outline"
+          onPress={() => void submitReport()}
+          title={t("Send report")}
+          variant="danger"
+        />
+      </BottomSheet>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  flex: { flex: 1, backgroundColor: colors.background },
+  loading: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.md,
+  },
+  loadingText: { ...type.body, color: colors.muted },
+  connection: {
+    minHeight: 32,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    backgroundColor: colors.warningSoft,
+    paddingHorizontal: spacing.md,
+  },
+  connectionText: { ...type.caption, color: colors.warning, fontWeight: "700" },
+  messages: {
+    width: "100%",
+    maxWidth: layout.maxWidth,
+    alignSelf: "center",
+    paddingVertical: spacing.md,
+    gap: spacing.sm,
+  },
+  emptyMessages: { flexGrow: 1, justifyContent: "center" },
+  empty: { alignItems: "center", gap: spacing.sm, padding: spacing.xl },
+  emptyIcon: {
+    width: 62,
+    height: 62,
+    borderRadius: 31,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.primaryFaint,
+  },
+  emptyTitle: { ...type.heading, color: colors.ink, textAlign: "center" },
+  emptyBody: {
+    ...type.body,
+    color: colors.muted,
+    textAlign: "center",
+    maxWidth: 310,
+  },
+  historyLoader: { paddingVertical: spacing.xl },
+  historyRetry: { padding: spacing.lg },
+  historyRetryText: {
+    ...type.caption,
+    color: colors.danger,
+    textAlign: "center",
+  },
+  blockedNotice: {
+    minHeight: 38,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    backgroundColor: colors.dangerSoft,
+    paddingHorizontal: spacing.md,
+  },
+  blockedNoticeText: {
+    flexShrink: 1,
+    ...type.caption,
+    color: colors.danger,
+    fontWeight: "700",
+  },
+  typing: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+  },
+  typingBubble: {
+    borderRadius: radii.lg,
+    backgroundColor: colors.surface,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+  },
+  typingDots: { ...type.bodyStrong, color: colors.faint, letterSpacing: 2 },
+  typingText: { flex: 1, ...type.caption, color: colors.muted },
+  pressed: { opacity: 0.72 },
+  reactionPicker: {
+    flexDirection: "row",
+    justifyContent: "space-around",
+    gap: spacing.xs,
+    paddingVertical: spacing.sm,
+    marginBottom: spacing.sm,
+    borderRadius: radii.lg,
+    backgroundColor: colors.surfaceSunken,
+  },
+  reactionChoice: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  reactionChoiceSelected: { backgroundColor: colors.primarySoft },
+  reactionEmoji: { fontSize: 24 },
+  reportCategories: { gap: spacing.xs, marginBottom: spacing.md },
+  reportCategory: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radii.md,
+  },
+  reportCategorySelected: { backgroundColor: colors.primaryFaint },
+  reportCategoryText: { ...type.body, color: colors.ink },
+});

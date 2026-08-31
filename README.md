@@ -1,20 +1,20 @@
 # GeoFishingAssociacion
 
-A backend-first shared fishing journal. Members record completed fishing trips -- their
-conditions, places, photos, and catch reviews -- and every active member can read, react to, and
-comment on them. The repository contains an Expo mobile app, a portable FastAPI service with
-Cloudflare D1/R2 adapters, and a small Next.js administration dashboard.
+A backend-first fishing association app. Members share fishing journals and use direct, group,
+and association-wide community chat with replies, reactions, image/video/file/voice attachments,
+read state, typing, moderation, and push notifications. The repository contains an Expo mobile app, a portable FastAPI service with
+Cloudflare D1/R2 and Durable Object adapters, and a Next.js administration dashboard.
 
 No deployment has been started or performed. Nothing in the normal setup, test, build, or
 start commands deploys infrastructure or application code.
 
 ## Projects
 
-| Project | Stack | Purpose |
-| --- | --- | --- |
-| [`apps/mobile`](apps/mobile) | Expo, React Native, TypeScript, TanStack Query, SecureStore | Responsive mobile journal backed directly by the API |
-| [`apps/api`](apps/api) | Python, FastAPI, SQLite/D1, filesystem/R2 | Authentication, journal REST API, photos, and server-enforced administration |
-| [`apps/admin`](apps/admin) | Next.js, React, TypeScript | Pending-registration review and user status management |
+| Project                      | Stack                                                       | Purpose                                                                          |
+| ---------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| [`apps/mobile`](apps/mobile) | Expo, React Native, TypeScript, TanStack Query, SecureStore | Fishing journal and Messenger-style member chat                                  |
+| [`apps/api`](apps/api)       | Python, FastAPI, SQLite/D1, filesystem/R2, Durable Objects  | Authentication, journal/chat REST API, realtime signaling, media, and moderation |
+| [`apps/admin`](apps/admin)   | Next.js, React, TypeScript                                  | Account administration and chat-report moderation                                |
 
 See [`docs/design-system.md`](docs/design-system.md) for the mobile design tokens, primitives and
 interaction patterns, and [`docs/mobile-evaluation.md`](docs/mobile-evaluation.md) for the mobile
@@ -22,13 +22,15 @@ practice and performance review. [`docs/architecture.md`](docs/architecture.md) 
 model, Cloudflare limits, and cutover decision. [`docs/version-baseline.md`](docs/version-baseline.md)
 records the stable versions verified before implementation, and [`docs/docker.md`](docs/docker.md)
 covers the local Compose workflow and manual single-server deployment option.
+[`docs/chat-architecture.md`](docs/chat-architecture.md) records the chat product contract,
+authorization, consistency, realtime, push, moderation, and release practices used by the build.
 
 ## Requirements
 
 - Node.js 24.19.0 LTS and npm 12.0.2
 - Python 3.13.15 (latest stable patch on the Worker-compatible Python line)
 - `uv` 0.12.3
-- Expo Go or a local native development environment for the mobile application
+- Expo Go for ordinary local UI work, or a native development build for push notifications
 - Optional: Docker Desktop 4.86.0 with Compose 5.3.1, or a current Linux Docker Engine
 
 Cloudflare credentials are not required for local development.
@@ -114,7 +116,7 @@ The Python checks are run inside `apps/api`:
 
 ```powershell
 uv run ruff check .
-uv run pytest
+uv run python -m pytest
 ```
 
 These commands are local verification only. They do not deploy.
@@ -129,7 +131,7 @@ set before publishing a native build.
 
 ## Backend-first and Cloudflare Free
 
-Cloudflare D1 is the canonical journal database and R2 stores private photos. The mobile app keeps
+Cloudflare D1 is the canonical journal/chat database and R2 stores private media. The mobile app keeps
 only SecureStore credentials, a non-persisted in-memory query cache, and replaceable image-cache
 artifacts. There is no device database, outbox, background synchronization, or queued mutation:
 an online API acknowledgement is required before the app reports a save, edit, or deletion.
@@ -158,6 +160,21 @@ current pre-buffering ASGI adapter. The general singleton is appropriate only fo
 workload: Python Workers remain beta, and remote client-framing, concurrency/duration, and shared
 Durable Object quota monitoring are release requirements. The detailed decision is in
 [`docs/architecture.md`](docs/architecture.md).
+
+Chat follows the same server-authoritative boundary. D1/SQLite stores canonical rooms, ordered
+messages/events, membership, receipts, reports, audit evidence, socket tickets, and an Expo push
+outbox. One hibernatable `ChatRoomDurableObject` per room carries only small availability/typing
+signals; clients always recover content through authorized REST catch-up. Local Uvicorn/Docker
+keeps full chat functionality through a 10-second REST fallback, but realtime typing requires the
+Cloudflare room binding. A separate alarm-driven `PushDeliveryDurableObject` drains bounded Expo
+batches without blocking active rooms. Push delivery is opt-in through the server-only
+`APP_EXPO_ACCESS_TOKEN`; community chat starts muted.
+
+Chat media uses a staged, idempotent flow. The app uploads each attachment under a stable client
+UUID tied to its future message; the canonical message transaction then claims the complete ordered
+set. Private content reads reauthorize room access and support byte ranges for video and voice
+seeking. The initial file allowlist is intentionally narrow (PDF, UTF-8 text, and CSV), and all
+filenames are display metadata rather than storage paths.
 
 ## Manual Cloudflare preparation
 

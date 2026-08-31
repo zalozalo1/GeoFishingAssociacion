@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from geofishing_api.chat_repository import ChatRepository
 from geofishing_api.config import Settings, get_settings
 from geofishing_api.db.base import Database
 from geofishing_api.emails import EmailSender, build_email_sender
@@ -42,6 +43,8 @@ class Services:
     cleanup: StorageCleanupRepository
     rate_limits: RateLimitRepository
     map_reads: LocalBurstLimiter
+    chats: ChatRepository
+    chat_realtime_available: bool
 
 
 def build_services(
@@ -49,6 +52,8 @@ def build_services(
     db: Database,
     photos: PhotoStorage,
     emails: EmailSender | None = None,
+    *,
+    chat_realtime_available: bool = False,
 ) -> Services:
     return Services(
         settings=settings,
@@ -67,6 +72,8 @@ def build_services(
         # One settled map gesture should make one request. This generous ceiling is a
         # circuit breaker for buggy clients, not something normal navigation approaches.
         map_reads=LocalBurstLimiter(30, 15),
+        chats=ChatRepository(db),
+        chat_realtime_available=chat_realtime_available,
     )
 
 

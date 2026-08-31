@@ -404,13 +404,17 @@ async def refresh(body: RefreshRequest, services: ServicesDep) -> TokenPair:
 async def logout(body: LogoutRequest, services: ServicesDep) -> MessageResponse:
     try:
         payload = services.security.decode(body.refresh_token, "refresh")
+        user_id = payload["sub"]
         family_id = payload.get("family")
-        if isinstance(family_id, str) and family_id:
-            # Logout invalidates the current successor too, so an older token cannot
-            # recover it through the rotation grace path.
-            await services.refresh_tokens.revoke_family(family_id, isoformat(utc_now()))
-        else:
-            await services.refresh_tokens.revoke(payload["jti"], isoformat(utc_now()))
+        # An old token revokes its current successor too. Installation cleanup shares the
+        # transaction and never disables the member's other phones or browser sessions.
+        await services.refresh_tokens.revoke_logout(
+            jti=payload["jti"],
+            family_id=family_id if isinstance(family_id, str) and family_id else None,
+            user_id=user_id,
+            device_id=body.device_id,
+            now=isoformat(utc_now()),
+        )
     except TokenError:
         pass
     return MessageResponse(message="Logged out")

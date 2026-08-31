@@ -145,6 +145,12 @@ source control. Compose environment variables remain visible to privileged opera
 container inspection, so protect Docker daemon access and the host. The application does not yet
 support Docker's file-mounted `*_FILE` secret convention.
 
+Set the optional server-only `APP_EXPO_ACCESS_TOKEN` to enable chat push delivery. The API then
+drains its transactional outbox and checks receipts every five seconds; leaving the value empty
+keeps delivery disabled without affecting chat history. Docker does not host the Cloudflare
+per-room WebSocket objects, so the mobile app uses its 10-second ordered REST fallback and realtime
+typing is unavailable on this deployment path.
+
 With `APP_PHOTO_BACKEND=local`, SQLite and photos both live in the `geofishing_api_data` named
 volume. To use R2 from the container, change it to `r2` and provide the R2 S3 endpoint, a bucket,
 and narrowly scoped S3 API credentials in the same private environment file. D1 is not available

@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui';
 import { colors, radii, spacing, type } from '@/constants/theme';
 import { useTranslation } from '@/i18n/use-translation';
+import { useChatNotifications } from '@/hooks/use-chat-notifications';
 import { ServerStateProvider } from '@/services/query-client';
 import { useAuthStore } from '@/stores/auth-store';
 import { usePreferencesStore } from '@/stores/preferences-store';
@@ -26,6 +27,7 @@ function RootNavigator() {
   const hydratePreferences = usePreferencesStore((state) => state.hydrate);
   const preferencesHydrated = usePreferencesStore((state) => state.hydrated);
   const { t } = useTranslation();
+  useChatNotifications(user?.status === 'active' ? user.id : null);
   useEffect(() => { void bootstrap(); }, [bootstrap]);
   // Device preferences are not part of the session, so they load alongside it rather than
   // after it: they decide what the first screen renders, signed in or not.
@@ -62,6 +64,9 @@ function RootNavigator() {
         <Stack.Screen name="trip/edit" options={{ title: t('Edit fishing trip'), presentation: 'modal' }} />
         <Stack.Screen name="trip/[id]" options={{ title: t('Trip') }} />
         <Stack.Screen name="spot/[id]" options={{ title: t('Fishing spot') }} />
+        <Stack.Screen name="chat/new" options={{ title: t('New chat'), presentation: 'modal' }} />
+        <Stack.Screen name="chat/[id]" options={{ title: t('Chat') }} />
+        <Stack.Screen name="chat/[id]/info" options={{ title: t('Chat info') }} />
         <Stack.Screen name="settings/index" options={{ title: t('Settings') }} />
         <Stack.Screen name="settings/profile" options={{ title: t('Edit profile') }} />
         <Stack.Screen name="settings/about" options={{ title: t('About') }} />

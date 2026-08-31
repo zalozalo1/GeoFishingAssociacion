@@ -31,6 +31,8 @@ EXPIRED_TOKEN_BATCH = 200
 ABANDONED_REGISTRATION_BATCH = 100
 ORPHANED_OBJECT_BATCH = 50
 STALE_RATE_LIMIT_BATCH = 500
+CHAT_RETENTION_BATCH = 200
+CHAT_ATTACHMENT_RETENTION_BATCH = 25
 #: How far past its code's expiry an unfinished signup is kept. `resend-verification` reads
 #: the parked row for the name and password hash it needs, so cutting at the code's own
 #: expiry would turn "my code ran out" into "start over".
@@ -49,9 +51,7 @@ def _reset_schedule() -> None:
 
 
 async def purge_expired_tokens(services) -> int:
-    return await services.refresh_tokens.purge_expired(
-        isoformat(utc_now()), EXPIRED_TOKEN_BATCH
-    )
+    return await services.refresh_tokens.purge_expired(isoformat(utc_now()), EXPIRED_TOKEN_BATCH)
 
 
 async def purge_abandoned_registrations(services) -> int:
@@ -87,14 +87,30 @@ async def retry_orphaned_objects(services) -> int:
     return len(keys)
 
 
+async def purge_chat_retention(services) -> dict[str, int]:
+    now = isoformat(utc_now())
+    storage_keys = await services.chats.purge_expired_attachments(
+        now, CHAT_ATTACHMENT_RETENTION_BATCH
+    )
+    # Metadata is removed with a guarded status predicate first, so a concurrent message
+    # can never lose bytes it just claimed. Storage deletion is retried from the existing
+    # orphan ledger if R2/local disk is temporarily unavailable.
+    await delete_or_defer(services, storage_keys, "expired chat attachments")
+    removed = await services.chats.purge_retention(now, CHAT_RETENTION_BATCH)
+    removed["chat_attachments"] = len(storage_keys)
+    return removed
+
+
 async def sweep(services) -> dict[str, int]:
     """Run one bounded pass of every sweep, reporting what each one removed."""
-    return {
+    removed = {
         "expired_tokens": await purge_expired_tokens(services),
         "abandoned_registrations": await purge_abandoned_registrations(services),
         "stale_rate_limits": await purge_stale_rate_limits(services),
         "orphaned_objects": await retry_orphaned_objects(services),
     }
+    removed.update(await purge_chat_retention(services))
+    return removed
 
 
 async def sweep_if_due(services) -> None:
@@ -134,9 +150,7 @@ async def delete_or_defer(services, keys: list[str], reason: str) -> None:
         await services.photos.delete_many(wanted)
         return
     except Exception:
-        logger.exception(
-            "Deferred cleanup of %d object(s) for %s", len(wanted), reason
-        )
+        logger.exception("Deferred cleanup of %d object(s) for %s", len(wanted), reason)
     try:
         await services.cleanup.record(wanted, reason, isoformat(utc_now()))
     except Exception:

@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageSquareWarning,
   UserRoundCheck,
   Users,
   X,
@@ -22,6 +23,11 @@ const links = [
     icon: UserRoundCheck,
   },
   { href: "/users", label: "Users", icon: Users },
+  {
+    href: "/chat-reports",
+    label: "Chat reports",
+    icon: MessageSquareWarning,
+  },
   { href: "/spots", label: "Fishing spots", icon: MapPinned },
 ];
 

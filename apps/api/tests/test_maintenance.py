@@ -11,28 +11,32 @@ ADMIN_ID = "00000000-0000-4000-8000-000000000001"
 
 
 async def seed_token(services, *, jti: str, expires_at: str) -> None:
-    await services.refresh_tokens.create({
-        "jti": jti,
-        "family_id": f"family-{jti}",
-        "user_id": ADMIN_ID,
-        "token_hash": f"hash-{jti}",
-        "issued_at": 0,
-        "expires_at": expires_at,
-        "created_at": isoformat(utc_now()),
-    })
+    await services.refresh_tokens.create(
+        {
+            "jti": jti,
+            "family_id": f"family-{jti}",
+            "user_id": ADMIN_ID,
+            "token_hash": f"hash-{jti}",
+            "issued_at": 0,
+            "expires_at": expires_at,
+            "created_at": isoformat(utc_now()),
+        }
+    )
 
 
 async def seed_registration(services, *, email: str, expires_at: str) -> None:
     now = isoformat(utc_now())
-    await services.registrations.upsert({
-        "email": email,
-        "name": "Angler",
-        "password_hash": "hash",
-        "code_hash": "fingerprint",
-        "expires_at": expires_at,
-        "sent_at": now,
-        "created_at": now,
-    })
+    await services.registrations.upsert(
+        {
+            "email": email,
+            "name": "Angler",
+            "password_hash": "hash",
+            "code_hash": "fingerprint",
+            "expires_at": expires_at,
+            "sent_at": now,
+            "created_at": now,
+        }
+    )
 
 
 async def test_sweep_removes_expired_tokens_and_abandoned_signups_only(context):
@@ -52,7 +56,9 @@ async def test_sweep_removes_expired_tokens_and_abandoned_signups_only(context):
     # An expired code is not an abandoned signup: resend-verification reads this row to send
     # a fresh one, so it has to outlive the code by a long way.
     await seed_registration(
-        services, email="expired-code@example.com", expires_at=isoformat(now - timedelta(minutes=20))
+        services,
+        email="expired-code@example.com",
+        expires_at=isoformat(now - timedelta(minutes=20)),
     )
     await seed_registration(
         services, email="fresh@example.com", expires_at=isoformat(now + timedelta(minutes=10))
@@ -80,6 +86,20 @@ async def test_a_sweep_deletes_no_more_than_one_batch_at_a_time(context):
     assert (await maintenance.sweep(services))["expired_tokens"] == maintenance.EXPIRED_TOKEN_BATCH
     assert (await maintenance.sweep(services))["expired_tokens"] == 5
     assert (await maintenance.sweep(services))["expired_tokens"] == 0
+
+
+async def test_chat_attachment_retention_removes_private_bytes_after_metadata(context):
+    _, services = context
+    services.chats.purge_expired_attachments = AsyncMock(
+        return_value=["users/member/chat-attachments/expired"]
+    )
+    services.chats.purge_retention = AsyncMock(return_value={"chat_audit": 0})
+    services.photos.delete_many = AsyncMock()
+
+    removed = await maintenance.purge_chat_retention(services)
+
+    assert removed == {"chat_audit": 0, "chat_attachments": 1}
+    services.photos.delete_many.assert_awaited_once_with(["users/member/chat-attachments/expired"])
 
 
 async def test_a_failed_object_delete_is_recorded_and_retried_until_it_succeeds(context):
@@ -122,10 +142,18 @@ async def test_a_deleted_trip_that_cannot_reach_storage_still_deletes(context):
 
     trip_id = uuid4()
     body = {
-        "id": str(trip_id), "spot_name": "Rioni", "fishing_mode": "shore",
-        "latitude": 42.1, "longitude": 42.0, "participants": [], "target_species": [],
-        "equipment": "Rod", "baits": ["Corn"], "notes": None,
-        "started_at": "2026-08-20T08:00:00Z", "finished_at": "2026-08-20T12:00:00Z",
+        "id": str(trip_id),
+        "spot_name": "Rioni",
+        "fishing_mode": "shore",
+        "latitude": 42.1,
+        "longitude": 42.0,
+        "participants": [],
+        "target_species": [],
+        "equipment": "Rod",
+        "baits": ["Corn"],
+        "notes": None,
+        "started_at": "2026-08-20T08:00:00Z",
+        "finished_at": "2026-08-20T12:00:00Z",
     }
     assert (await client.post("/api/v1/trips", headers=headers, json=body)).status_code == 201
     photo_id = uuid4()

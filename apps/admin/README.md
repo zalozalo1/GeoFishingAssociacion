@@ -1,6 +1,7 @@
 # GeoFishingAssociacion admin
 
-Small Next.js dashboard for approving registrations and managing account access. It uses the same FastAPI API as the mobile app and contains no deployment automation.
+Small Next.js dashboard for approving registrations, managing account access, and reviewing chat
+reports. It uses the same FastAPI API as the mobile app and contains no deployment automation.
 
 ## Requirements
 
@@ -59,20 +60,29 @@ Use HTTPS in any non-local environment. Cookies are automatically marked `Secure
 
 All upstream paths below are relative to `{FASTAPI_BASE_URL}/api/v1`.
 
-| Method | Path                                          | Purpose                                                                                                              |
-| ------ | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `POST` | `/auth/login`                                 | Accepts `{ email, password }`; returns `{ access_token, refresh_token, token_type }`                                 |
-| `POST` | `/auth/refresh`                               | Accepts `{ refresh_token }`; returns a new access token and rotated refresh token                                    |
-| `POST` | `/auth/logout`                                | Accepts `{ refresh_token }`; revokes the entire refresh-token family                                                 |
-| `GET`  | `/auth/me`                                    | Returns the authenticated user including `role: "admin"` (or `is_admin: true`)                                       |
-| `GET`  | `/admin/stats`                                | Returns user counts keyed by `pending_users`, `active_users`, `suspended_users`, `rejected_users`, and `total_users` |
-| `GET`  | `/admin/users?status=&search=&limit=&offset=` | Returns `{ items: AdminUser[], total }`; a bare array is tolerated during early backend development                  |
-| `POST` | `/admin/users/{id}/approve`                   | Changes a pending account to active                                                                                  |
-| `POST` | `/admin/users/{id}/reject`                    | Changes a pending account to rejected                                                                                |
-| `POST` | `/admin/users/{id}/suspend`                   | Changes an active account to suspended                                                                               |
-| `POST` | `/admin/users/{id}/reactivate`                | Changes a suspended account to active                                                                                |
+| Method | Path                                                   | Purpose                                                                                                              |
+| ------ | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `POST` | `/auth/login`                                          | Accepts `{ email, password }`; returns `{ access_token, refresh_token, token_type }`                                 |
+| `POST` | `/auth/refresh`                                        | Accepts `{ refresh_token }`; returns a new access token and rotated refresh token                                    |
+| `POST` | `/auth/logout`                                         | Accepts `{ refresh_token }`; revokes the entire refresh-token family                                                 |
+| `GET`  | `/auth/me`                                             | Returns the authenticated user including `role: "admin"` (or `is_admin: true`)                                       |
+| `GET`  | `/admin/stats`                                         | Returns user counts keyed by `pending_users`, `active_users`, `suspended_users`, `rejected_users`, and `total_users` |
+| `GET`  | `/admin/users?status=&search=&limit=&offset=`          | Returns `{ items: AdminUser[], total }`; a bare array is tolerated during early backend development                  |
+| `POST` | `/admin/users/{id}/approve`                            | Changes a pending account to active                                                                                  |
+| `POST` | `/admin/users/{id}/reject`                             | Changes a pending account to rejected                                                                                |
+| `POST` | `/admin/users/{id}/suspend`                            | Changes an active account to suspended                                                                               |
+| `POST` | `/admin/users/{id}/reactivate`                         | Changes a suspended account to active                                                                                |
+| `GET`  | `/admin/chat-reports?status=&category=&limit=&cursor=` | Returns the bounded moderation queue and opaque next cursor                                                          |
+| `GET`  | `/admin/chat-reports/{id}`                             | Returns snapshotted evidence and bounded surrounding context                                                         |
+| `POST` | `/admin/chat-reports/{id}/dismiss`                     | Attributes and idempotently dismisses a pending report                                                               |
+| `POST` | `/admin/chat-reports/{id}/redact`                      | Tombstones the reported message and retains restricted audit evidence                                                |
+| `POST` | `/admin/chat-reports/{id}/suspend`                     | Suspends the reported author and revokes that account's refresh families                                             |
 
 An `AdminUser` contains `id`, `name`, `email`, `status`, `role`, `created_at`, and optional `updated_at`. Errors should use FastAPI's normal `{ "detail": "..." }` shape. Authorization failures should return `401` or `403`.
+
+Report evidence is captured when the member reports, so a later edit or unsend cannot erase the
+case. Resolution remains enforced transactionally by FastAPI; the dashboard never infers success
+from optimistic UI state. Administrator accounts cannot be suspended through a chat report.
 
 ## Manual deployment boundary
 

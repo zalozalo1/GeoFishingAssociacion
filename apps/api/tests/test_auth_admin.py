@@ -189,6 +189,24 @@ async def test_logout_with_old_token_revokes_current_successor(context):
     ).status_code == 401
 
 
+async def test_logout_removes_only_the_named_push_installation(context):
+    client, services = context
+    session = await login(client, "admin@example.com", "AdminPassword123!")
+    admin = await services.users.by_email("admin@example.com")
+    await services.chats.register_device(admin["id"], "this-device", "android", "expo-this")
+    await services.chats.register_device(admin["id"], "other-device", "ios", "expo-other")
+
+    response = await client.post(
+        "/api/v1/auth/logout",
+        json={"refresh_token": session["refresh_token"], "device_id": "this-device"},
+    )
+    assert response.status_code == 200
+    assert await services.db.fetch_all(
+        "SELECT device_id FROM chat_push_devices WHERE user_id=? ORDER BY device_id",
+        (admin["id"],),
+    ) == [{"device_id": "other-device"}]
+
+
 async def test_suspension_revokes_tokens_and_access(context):
     client, services = context
     user_id = (

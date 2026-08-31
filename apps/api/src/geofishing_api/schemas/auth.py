@@ -32,6 +32,7 @@ class RefreshRequest(APIModel):
 
 class LogoutRequest(APIModel):
     refresh_token: str
+    device_id: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class VerifyEmailRequest(APIModel):

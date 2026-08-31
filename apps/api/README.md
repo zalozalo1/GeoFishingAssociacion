@@ -13,22 +13,22 @@ manual.
 Versions were checked before generation against official PyPI JSON metadata and Cloudflare's
 official documentation. Runtime pins are in `pyproject.toml`.
 
-| Tool/library | Version |
-| --- | ---: |
-| Python (latest Worker-compatible CPython patch) | 3.13.15 |
-| FastAPI | 0.141.1 |
-| Pydantic | 2.10.6 |
-| pydantic-settings | 2.15.0 |
-| aiosqlite | 0.22.1 |
-| argon2-cffi | 25.1.0 |
-| PyJWT | 2.13.0 |
-| Uvicorn | 0.52.2 |
-| boto3 (optional R2 S3 adapter) | 1.43.70 |
-| pytest / pytest-asyncio | 9.1.1 / 1.4.0 |
-| Ruff | 0.16.2 |
-| workers-py / workers-runtime-sdk | 1.16.2 / 1.6.13 |
-| Wrangler | 4.122.0 |
-| uv / Hatchling | 0.12.3 / 1.32.0 |
+| Tool/library                                    |         Version |
+| ----------------------------------------------- | --------------: |
+| Python (latest Worker-compatible CPython patch) |         3.13.15 |
+| FastAPI                                         |         0.141.1 |
+| Pydantic                                        |          2.10.6 |
+| pydantic-settings                               |          2.15.0 |
+| aiosqlite                                       |          0.22.1 |
+| argon2-cffi                                     |          25.1.0 |
+| PyJWT                                           |          2.13.0 |
+| Uvicorn                                         |          0.52.2 |
+| boto3 (optional R2 S3 adapter)                  |         1.43.70 |
+| pytest / pytest-asyncio                         |   9.1.1 / 1.4.0 |
+| Ruff                                            |          0.16.2 |
+| workers-py / workers-runtime-sdk                | 1.16.2 / 1.6.13 |
+| Wrangler                                        |         4.122.0 |
+| uv / Hatchling                                  | 0.12.3 / 1.32.0 |
 
 References: [PyPI](https://pypi.org/),
 [FastAPI on Python Workers](https://developers.cloudflare.com/workers/languages/python/packages/fastapi/),
@@ -48,9 +48,11 @@ review it whenever the Worker runtime or a core dependency pin changes.
 
 ## Architecture
 
-- `src/geofishing_api/routers`: thin authentication, administration, journal, and photo HTTP
+- `src/geofishing_api/routers`: thin authentication, administration, journal, photo, and chat HTTP
   endpoints.
 - `repositories.py`: SQL persistence shared by SQLite and D1 adapters.
+- `chat_repository.py`: canonical room/message/event, membership, moderation, and device state.
+- `chat_push.py`: bounded Expo outbox claims, delivery, receipts, retry, and invalid-token cleanup.
 - `db/sqlite.py`: local async SQLite implementation and migration runner. It holds one
   connection open behind an asyncio lock rather than opening a new one per query, and runs
   it in WAL: SQLite admits a single writer regardless, so the lock costs no concurrency the
@@ -62,10 +64,11 @@ review it whenever the Worker runtime or a core dependency pin changes.
 - `rate_limit.py`: how often one caller may reach an endpoint, counted in the database
   because neither runtime has a process that sees all the traffic.
 - `db/d1.py`: Cloudflare D1 binding implementation.
-- `storage/local.py`: local photo files.
-- `storage/r2_binding.py`: Worker R2 binding implementation (no credentials).
-- `storage/r2_s3.py`: optional S3-compatible R2 implementation for containers/VMs.
-- `src/worker.py`: Python Worker ASGI entry point with request-scoped bindings and settings.
+- `storage/local.py`: local private-media objects.
+- `storage/r2_binding.py`: Worker R2 private-media binding implementation (no credentials).
+- `storage/r2_s3.py`: optional S3-compatible R2 media implementation for containers/VMs.
+- `src/worker.py`: Python Worker entry point, execution boundaries, per-room hibernatable WebSocket
+  objects, and the alarm-driven push coordinator.
 - `migrations`: D1-compatible SQLite SQL. Migrations are never run automatically in production.
 
 ## Local setup
@@ -165,10 +168,10 @@ Hardening:
 
 Transports:
 
-| Runtime | Adapter | Notes |
-| --- | --- | --- |
-| Uvicorn / Docker | `emails/smtp.py` | stdlib `smtplib`, run off the event loop |
-| Python Worker | `emails/smtp_socket.py` | SMTP over `cloudflare:sockets`; Pyodide has no `socket` |
+| Runtime          | Adapter                 | Notes                                                   |
+| ---------------- | ----------------------- | ------------------------------------------------------- |
+| Uvicorn / Docker | `emails/smtp.py`        | stdlib `smtplib`, run off the event loop                |
+| Python Worker    | `emails/smtp_socket.py` | SMTP over `cloudflare:sockets`; Pyodide has no `socket` |
 
 Configure with `APP_SMTP_HOST`, `APP_SMTP_PORT`, `APP_SMTP_SECURITY` (`starttls`, `ssl`, or
 `none`), `APP_SMTP_USERNAME`, `APP_SMTP_PASSWORD`, `APP_EMAIL_FROM_ADDRESS`, and
@@ -335,12 +338,62 @@ database was creating four tables and five indexes that only cost writes. `photo
 the last reference to `catches`, so the table is rebuilt without it -- dropping the parent while
 the column still declared a foreign key would have left the constraint pointing at nothing.
 
+## Backend-first chat contract
+
+Migration `0017_chat_system.sql` adds canonical direct/group/community rooms, ordered messages and
+events, membership and per-user state, reactions, blocks, reports, restricted audit snapshots,
+one-use socket tickets, and the transactional Expo push outbox. The fixed community UUID is virtual:
+every active account can open it without one membership row per user, and notifications start muted.
+
+Direct rooms are unique per unordered pair. Named groups have an owner, optional administrators,
+and a database-enforced 50-member ceiling. Messages use client UUIDs for idempotent retry;
+replies retain a bounded snapshot, reactions assert one end state per member, and edits/unsends use
+an expected version plus a 15-minute server window. Unsent/redacted content becomes a tombstone and
+restricted evidence expires after 30 days. Every object read and mutation rechecks current room
+access; blocking either direction disables private interaction without erasing shared-room history.
+
+Migration `0018_chat_attachments.sql` adds immutable image, short-video, voice, and conservative
+file attachments. Upload UUIDs are bound to a sender, room, and future message; the final message
+write atomically claims the complete ordered attachment set. Canonical bytes live under opaque keys
+in the same private object-storage abstraction as trip media, while D1 stores authorization and
+bounded metadata only. Normal reads require current room access and a live parent message, support
+authenticated single-byte ranges, and never disclose storage keys. Media-only messages are valid;
+caption edits do not mutate attachments, and unsend/redaction moves bytes into the existing 30-day
+restricted evidence window before cleanup.
+
+D1/SQLite is the only durable source. On Cloudflare, the top-level Worker routes a chat request to
+the stable `ChatRoomDurableObject` for that room. The object runs the authorized FastAPI write and
+then broadcasts only `event.available`; clients fetch ordered canonical events over REST. Socket
+tickets expire after 60 seconds, are single-use and room-scoped, and travel as a WebSocket
+subprotocol. Browser origins must be configured; the native React Native client is also accepted
+when its platform-supplied Origin is the API's own normalized origin. Frames contain only bounded
+typing identity/state or availability signals, never message content or bearer credentials.
+
+Local Uvicorn and Docker expose the complete REST contract but not the Durable Object WebSocket
+upgrade. The authenticated socket-ticket response reports `realtime_available: false` without
+minting a ticket, and the mobile room polls ordered events every 10 seconds without attempting an
+unsupported upgrade or reconnect loop. Realtime typing is a Cloudflare-runtime feature. Every
+successful socket open also catches up, so the event that expired an old 15-minute connection cannot
+be lost.
+
+Push acknowledgement is decoupled from Expo by an atomic outbox. A Worker message write wakes the
+singleton `PushDeliveryDurableObject` through private RPC and the five-minute cron recovers failures;
+local/Docker polls every five seconds when `APP_EXPO_ACCESS_TOKEN` is set. The coordinator chains one
+bounded provider batch per Durable Object alarm, so Expo network waits never serialize an active
+room. Claims prevent duplicates, sends use Expo's 100-device batches, and receipt/device writes are
+combined into parameter-capped SQL statements so the worst batch remains below D1 Free's 50-query
+invocation ceiling. Receipts disable invalid tokens, and transient/missing results retry with a
+bound. Completed/terminal delivery history and its receipts are purged after 30 days. The token is
+a server secret; leaving it empty deliberately disables delivery.
+See `../../docs/chat-architecture.md` for the product decisions, threat boundaries, and release
+checklist.
+
 ## Rate limits
 
 Login is the most expensive request this API serves -- Argon2id at 19 MiB is slow by design
 -- so an unthrottled login endpoint is both a password-guessing channel and a way to
 exhaust the CPU budget of the very Durable Object that exists to afford that hash. Both
-budgets are counted *before* the password is verified, so a refused attempt never reaches
+budgets are counted _before_ the password is verified, so a refused attempt never reaches
 Argon2.
 
 Two budgets guard login, because one attacker is not one shape: a per-address budget stops
@@ -402,7 +455,7 @@ the name and password hash it needs -- sweeping on expiry alone would turn "my c
 
 ```powershell
 python -m pip install -e ".[local]" pytest==9.1.1 pytest-asyncio==1.4.0 httpx==0.28.1 ruff==0.16.2
-pytest
+python -m pytest
 ruff check src tests
 ```
 
@@ -436,7 +489,7 @@ canonical photo UUID, so unrelated images do not serialize while upload and cont
 photo converge. Binding/quota/dispatch failures return a generic 503 and never fall back to the
 top-level Worker.
 
-All remaining requests—including health, CORS preflight, validation/error paths, and ordinary
+All remaining non-chat requests—including health, CORS preflight, validation/error paths, and ordinary
 FastAPI/Pydantic/JWT work—execute in one private SQLite-backed `ApiRuntimeDurableObject`. Those
 Python paths do not yet have remote evidence that they reliably fit the top-level Free-plan 10 ms
 CPU allowance. The entry point therefore performs only bounded request framing/routing and a binding
@@ -448,15 +501,22 @@ Python pattern, so the approved remote upload must also report a compressed scri
 The general runtime singleton is a deliberate low-traffic launch trade-off, not horizontal scaling.
 It has one JavaScript thread; asynchronous requests can interleave at awaits, but CPU-heavy work and
 shared dependencies can still create a common throughput/head-of-line bottleneck during bursts.
-Requests to all three object namespaces share the Free Durable Object request and duration
+Requests to all five object namespaces share the Free Durable Object request and duration
 allowances. Profile concurrent traffic and active duration remotely; if the association outgrows
 this boundary, adopt a reviewed stable-key shard or a paid/native runtime rather than assuming the
 Free allowance scales per class. Photo correctness remains enforced by D1 uniqueness/atomic write
 predicates and does not assume that asynchronous object requests execute strictly serially.
 
+Chat REST and socket paths use `ChatRoomDurableObject`, deterministically
+sharded by canonical chat UUID. It owns only realtime coordination; D1 authorization, sequences,
+events, and history remain canonical. An admin redaction committed through the general runtime
+signals the target room through private Durable Object RPC so connected clients catch up promptly.
+The singleton `PushDeliveryDurableObject` is a fifth namespace dedicated to alarm-driven Expo
+outbox/receipt work, preventing provider latency from blocking a room or the general API singleton.
+
 The locked Python ASGI adapter queues the request stream before application middleware runs. The
-Worker entry point and all three Durable Object boundaries therefore inspect framing first. Current
-JSON/multipart routes require one valid `Content-Length`; normal bodyless routes require none but
+Worker entry point and all four HTTP/ASGI Durable Object boundaries therefore inspect framing
+first. Current JSON/multipart routes require one valid `Content-Length`; normal bodyless routes require none but
 reject a non-null body stream or positive declared length. Missing required framing returns 411,
 invalid framing returns 400, and a declared over-limit/disallowed body returns 413 before
 `asgi.fetch`. JavaScript `Headers` may expose repeated `Content-Length` fields as one comma-combined
@@ -471,8 +531,9 @@ still part of the security boundary; do not describe the application counter as 
 memory limit for that residual case.
 
 This is a practical zero-cost launch boundary for a small association, subject to the shared Free
-Durable Object quotas and singleton concurrency. Add reviewed edge throttling and verify all three
-dispatch paths, ordinary-request concurrency, and duration remotely before launch. Python Workers
+Durable Object quotas and singleton concurrency. Add reviewed edge throttling and verify all four
+HTTP dispatch paths plus the push coordinator's alarm/RPC recovery, ordinary-request concurrency,
+and duration remotely before launch. Python Workers
 remain beta, so managed OIDC (keeping D1 `status`/`role`) or Workers Paid remain sensible future
 hardening paths. See `../../docs/architecture.md` for the evaluated trade-off.
 
@@ -481,10 +542,13 @@ hardening paths. See `../../docs/architecture.md` for the evaluated trade-off.
 1. Install the verified Wrangler 4.122.0 and `uv`, then install the Worker development group:
    `uv sync --group dev`.
 2. Copy `wrangler.toml.example` to `wrangler.toml`.
-3. Manually create D1 and R2 resources, then put their actual identifiers in `wrangler.toml`.
-   Review the singleton `PASSWORD_AUTH`, sharded `PHOTO_IO`, and singleton `API_RUNTIME` Durable
-   Object bindings plus their SQLite-backed class exports; Wrangler creates those private
-   namespaces only when an explicitly approved deployment is run.
+3. Manually create D1 and R2 resources, keep R2 public-development/custom-domain access disabled,
+   then put their actual identifiers in `wrangler.toml`. Authenticated API reads are the only
+   supported media path.
+   Review the singleton `PASSWORD_AUTH`, sharded `PHOTO_IO`, singleton `API_RUNTIME`, singleton
+   `PUSH_DELIVERY`, and per-room `CHAT_ROOM` Durable Object bindings plus their SQLite-backed class
+   exports; Wrangler creates those private namespaces only when an explicitly approved deployment
+   is run.
 4. Review the target account/database and every SQL file, capture a recoverable D1 backup/Time
    Travel point, then use Wrangler's migration ledger rather than executing files ad hoc. From
    `apps/api`, run
@@ -502,6 +566,9 @@ hardening paths. See `../../docs/architecture.md` for the evaluated trade-off.
    (name, email, and password hash survive; the carried-over challenge is stored already expired so
    a fresh code must be requested), and drops `email_verifications`. Review that move against the
    real data before approving it: it deletes those `users` rows.
+   Migration `0017` creates the core chat schema and fixed virtual community room, and `0018` adds
+   attachment metadata plus media-only message constraints; apply both before deploying code that
+   exposes `/api/v1/chats` or the room Durable Object.
    If a database predates the ledger, stop and perform an audited schema/data baseline; never mark
    files applied or replay them by guesswork.
 5. Register the first admin through the deployed API, then manually update that known user's
@@ -509,8 +576,9 @@ hardening paths. See `../../docs/architecture.md` for the evaluated trade-off.
 6. Set `APP_JWT_SECRET` with at least 32 cryptographically random characters as a Worker secret.
    Never put it in `wrangler.toml` or source control.
 7. Set exact dashboard origins in `APP_ALLOWED_ORIGINS`; wildcard origins are intentionally not
-   supported.
-7b. For transactional email, set `APP_SMTP_HOST`, `APP_SMTP_PORT`, `APP_SMTP_SECURITY`,
+   supported. Browser WebSocket origins use the same list. React Native's platform-supplied API
+   origin is normalized and accepted automatically; no wildcard is needed for the native client.
+   7b. For transactional email, set `APP_SMTP_HOST`, `APP_SMTP_PORT`, `APP_SMTP_SECURITY`,
    `APP_SMTP_USERNAME`, `APP_EMAIL_FROM_ADDRESS`, and `APP_EMAIL_FROM_NAME` in `wrangler.toml`
    `[vars]`, and set `APP_SMTP_PASSWORD` as a Worker secret. Cloudflare refuses outbound port 25,
    so use 587 with `starttls` or 465 with `ssl`; port 25 is rejected before any connection is
@@ -519,6 +587,12 @@ hardening paths. See `../../docs/architecture.md` for the evaluated trade-off.
    talks to `cloudflare:sockets` and cannot be exercised from a local test run. While
    `APP_SMTP_HOST` is empty the Worker logs each message and members never receive a code, so
    registration cannot complete.
+   7c. Set `APP_EXPO_ACCESS_TOKEN` as a Worker secret to enable push delivery. Keep the five-minute
+   `[triggers].crons` entry: acknowledged messages wake the coordinator for immediate delivery,
+   while the scheduled pass recovers provider/network failures, checks receipts, and purges expired
+   chat audit, socket-ticket, and completed/terminal push history.
+   Send a real notification to Android and iOS development builds before release; Expo Go is not
+   the production push environment.
 8. Before exposing the API publicly, manually configure reviewed edge or gateway rate limits for
    `POST /api/v1/auth/login`, `POST /api/v1/auth/register`, `POST /api/v1/auth/refresh`, photo
    upload/content, and abusive general API traffic. Add measured per-member trip/storage quotas for
@@ -527,10 +601,12 @@ hardening paths. See `../../docs/architecture.md` for the evaluated trade-off.
    Cloudflare Rate Limiting/WAF rules are one deployment option; another host can provide its own
    equivalent. The portable application deliberately does not assume a particular edge vendor.
    Test the rules for shared networks and trusted administrator access, monitor rejected requests,
-    and do not treat CORS as abuse protection. Reconcile D1 photo references against R2 before
-    removing confirmed orphan attempts; never delete objects using age alone.
-9. Verify password dispatch, multipart photo PUT/authenticated content GET, and representative
-   ordinary/health/error requests with `uv run pywrangler dev`. Exercise concurrent ordinary calls
+   and do not treat CORS as abuse protection. Reconcile every live D1 media reference, including
+   ready/attached/retained `chat_attachments`, against R2 before removing confirmed orphan
+   attempts; never delete objects using bucket age alone.
+9. Verify password dispatch, multipart photo PUT/authenticated content GET, chat REST/socket
+   dispatch, and representative ordinary/health/error requests with `uv run pywrangler dev`.
+   Exercise concurrent ordinary calls
    and inspect CPU, duration, and head-of-line latency. Confirm that Android, iOS, and the admin BFF
    supply `Content-Length` for body-bearing requests, and exercise 400/411/413 framing failures.
    During an explicitly approved remote versions upload/deploy, inspect Wrangler's compressed bundle

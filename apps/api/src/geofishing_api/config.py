@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -50,6 +50,17 @@ class Settings(BaseSettings):
     # single media request costs the Worker. The client caps recording length to keep an
     # ordinary trip clip well inside it; raising it here without measuring that is unsafe.
     max_video_bytes: int = Field(default=25 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
+    # Chat uploads are staged one object per request. Keep the hard byte ceilings explicit
+    # per kind so operations can tighten a risky format without changing every other one.
+    max_chat_image_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=25 * 1024 * 1024)
+    # Migration 0018 has the same 25 MiB hard ceiling. Keep configuration at or below it so
+    # an upload cannot reach R2 successfully and then fail its canonical D1 metadata insert.
+    max_chat_video_bytes: int = Field(default=25 * 1024 * 1024, ge=1024, le=25 * 1024 * 1024)
+    max_chat_voice_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=25 * 1024 * 1024)
+    max_chat_file_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=25 * 1024 * 1024)
+    max_chat_attachment_total_bytes: int = Field(
+        default=40 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024
+    )
     # A profile picture and a cover image are downscaled on the device before upload and are
     # fetched on every screen that names their owner, so they get a much tighter ceiling than
     # trip media: the cost here is paid on reads, not once on a write.
@@ -73,10 +84,26 @@ class Settings(BaseSettings):
     email_verification_max_attempts: int = Field(default=5, ge=1, le=20)
     email_verification_resend_seconds: int = Field(default=60, ge=0, le=3600)
 
+    # The acknowledged chat write only appends canonical outbox work. Immediate and recovery
+    # workers drain it only when this server-side Expo access token is explicitly configured.
+    expo_access_token: SecretStr | None = None
+    expo_push_url: str = "https://exp.host/--/api/v2/push/send"
+    expo_receipts_url: str = "https://exp.host/--/api/v2/push/getReceipts"
+
     @property
     def max_media_bytes(self) -> int:
         """The upload ceiling the body guard enforces before the media type is known."""
         return max(self.max_photo_bytes, self.max_video_bytes)
+
+    @property
+    def max_chat_attachment_bytes(self) -> int:
+        """The pre-parser ceiling for one chat attachment of an as-yet unknown kind."""
+        return max(
+            self.max_chat_image_bytes,
+            self.max_chat_video_bytes,
+            self.max_chat_voice_bytes,
+            self.max_chat_file_bytes,
+        )
 
     @property
     def smtp_configured(self) -> bool:

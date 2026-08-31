@@ -4,6 +4,7 @@ import { Platform, StyleSheet } from 'react-native';
 
 import { colors, spacing, type } from '@/constants/theme';
 import { useTranslation } from '@/i18n/use-translation';
+import { useChatsQuery } from '@/hooks/use-chats';
 import { useAuthStore } from '@/stores/auth-store';
 
 /** Solid glyphs mark the tab you are on; outlines mark the ones you are not. */
@@ -11,12 +12,15 @@ const icons: Record<string, { active: keyof typeof Ionicons.glyphMap; idle: keyo
   index: { active: 'home', idle: 'home-outline' },
   trips: { active: 'book', idle: 'book-outline' },
   map: { active: 'map', idle: 'map-outline' },
+  chats: { active: 'chatbubbles', idle: 'chatbubbles-outline' },
   profile: { active: 'person-circle', idle: 'person-circle-outline' },
 };
 
 export default function TabsLayout() {
   const { t } = useTranslation();
   const user = useAuthStore((state) => state.user);
+  const chatsQuery = useChatsQuery(user?.status === 'active');
+  const totalUnread = chatsQuery.data?.pages[0]?.totalUnread ?? 0;
   if (user?.status !== 'active') return <Redirect href={user ? '/(auth)/pending' : '/(auth)/login'} />;
 
   return <Tabs
@@ -40,6 +44,11 @@ export default function TabsLayout() {
     <Tabs.Screen name="index" options={{ title: t('Home') }} />
     <Tabs.Screen name="trips" options={{ title: t('Journal') }} />
     <Tabs.Screen name="map" options={{ title: t('Map') }} />
+    <Tabs.Screen name="chats" options={{
+      title: t('Chats'),
+      tabBarBadge: totalUnread > 0 ? (totalUnread > 99 ? '99+' : totalUnread) : undefined,
+      tabBarBadgeStyle: styles.badge,
+    }} />
     <Tabs.Screen name="profile" options={{ title: t('Profile') }} />
   </Tabs>;
 }
@@ -55,4 +64,5 @@ const styles = StyleSheet.create({
   },
   item: { paddingVertical: 2 },
   label: { ...type.caption, fontSize: 11, fontWeight: '600' },
+  badge: { backgroundColor: colors.coral, color: colors.white, fontSize: 10 },
 });
