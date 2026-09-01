@@ -13,6 +13,7 @@
         "CFBundleAllowMixedLocalizations": true,
         "NSLocationWhenInUseUsageDescription": "GeoFishing uses your location to save the fishing spot for a completed trip.",
         "NSPhotoLibraryUsageDescription": "GeoFishing lets you add photos and videos to fishing trips and chats.",
+        "NSPhotoLibraryAddUsageDescription": "Allow GeoFishing to save photos and videos to your device.",
         "NSCameraUsageDescription": "GeoFishing lets you take photos and record short videos for fishing trips and chats.",
         "NSMicrophoneUsageDescription": "GeoFishing uses your microphone for video sound and voice messages."
       }
@@ -64,6 +65,14 @@
         {
           "photosPermission": "Allow GeoFishing to add photos and videos to fishing trips and chats.",
           "cameraPermission": "Allow GeoFishing to take photos and record short videos for fishing trips and chats."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow GeoFishing to access photos and videos you choose.",
+          "savePhotosPermission": "Allow GeoFishing to save photos and videos to your device.",
+          "granularPermissions": ["photo", "video"]
         }
       ],
       [

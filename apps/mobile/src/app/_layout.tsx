@@ -70,6 +70,8 @@ function RootNavigator() {
         <Stack.Screen name="chat/new" options={{ title: t('New chat'), presentation: 'modal' }} />
         <Stack.Screen name="chat/[id]" options={{ title: t('Chat') }} />
         <Stack.Screen name="chat/[id]/info" options={{ title: t('Chat info') }} />
+        <Stack.Screen name="chat/[id]/media" options={{ title: t('Photos') }} />
+        <Stack.Screen name="chat/[id]/video" options={{ headerShown: false, presentation: 'fullScreenModal' }} />
         <Stack.Screen name="settings/index" options={{ title: t('Settings') }} />
         <Stack.Screen name="settings/profile" options={{ title: t('Edit profile') }} />
         <Stack.Screen name="settings/about" options={{ title: t('About') }} />

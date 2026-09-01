@@ -24,18 +24,20 @@ import {
   CHAT_COMPOSER_INPUT_ID,
   ChatComposer,
 } from "@/components/chat-composer";
+import { AuthorAvatar } from "@/components/authenticated-avatar";
 import {
-  CHAT_REACTION_EMOJI,
-  CHAT_REACTION_LABEL,
   ChatMessageBubble,
   PendingMessageBubble,
 } from "@/components/chat-message-bubble";
+import {
+  ChatMessageActions,
+  type MessageAnchor,
+} from "@/components/chat-message-actions";
 import {
   BottomSheet,
   Button,
   ErrorState,
   Field,
-  SheetAction,
 } from "@/components/ui";
 import { colors, layout, radii, spacing, type } from "@/constants/theme";
 import {
@@ -50,10 +52,10 @@ import {
   useSendChatMessageMutation,
   useUnsendChatMessageMutation,
 } from "@/hooks/use-chats";
+import { useSaveChatMedia } from "@/hooks/use-save-chat-media";
 import { useTranslation } from "@/i18n/use-translation";
 import type { TranslationKey } from "@/i18n";
 import {
-  CHAT_REACTIONS,
   CHAT_REPORT_CATEGORIES,
   type ChatMessage,
   type ChatMessagePreview,
@@ -117,6 +119,7 @@ export default function ChatRoomScreen() {
   const params = useLocalSearchParams<{ id: string }>();
   const chatId = Array.isArray(params.id) ? params.id[0] : params.id;
   const { t } = useTranslation();
+  const { saveMedia } = useSaveChatMedia();
   const insets = useSafeAreaInsets();
   const user = useAuthStore((state) => state.user);
   const isFocused = useIsFocused();
@@ -139,6 +142,7 @@ export default function ChatRoomScreen() {
   const [attachments, setAttachments] = useState<ChatAttachmentDraft[]>([]);
   const [pending, setPending] = useState<PendingChatMessage[]>([]);
   const [actionMessage, setActionMessage] = useState<ChatMessage | null>(null);
+  const [actionAnchor, setActionAnchor] = useState<MessageAnchor | null>(null);
   const [reportMessage, setReportMessage] = useState<ChatMessage | null>(null);
   const [reportCategory, setReportCategory] =
     useState<ChatReportCategory>("spam");
@@ -155,6 +159,9 @@ export default function ChatRoomScreen() {
   const mounted = useRef(true);
   const attachmentDrafts = useRef<ChatAttachmentDraft[]>([]);
   const pendingMessages = useRef<PendingChatMessage[]>([]);
+  const listRef = useRef<FlatList<MessageRow>>(null);
+  const currentScrollOffset = useRef(0);
+  const actionScrollOffset = useRef<number | null>(null);
 
   useEffect(() => {
     attachmentDrafts.current = attachments;
@@ -400,6 +407,7 @@ export default function ChatRoomScreen() {
       try {
         await reactionMutation.mutateAsync({ messageId: message.id, reaction });
         setActionMessage(null);
+        setActionAnchor(null);
       } catch (error) {
         Alert.alert(
           t("Could not save your reaction"),
@@ -412,6 +420,7 @@ export default function ChatRoomScreen() {
 
   const confirmUnsend = (message: ChatMessage) => {
     setActionMessage(null);
+    setActionAnchor(null);
     Alert.alert(
       t("Unsend message?"),
       t("This removes the message for everyone in the chat."),
@@ -442,6 +451,7 @@ export default function ChatRoomScreen() {
 
   const beginEdit = (message: ChatMessage) => {
     setActionMessage(null);
+    setActionAnchor(null);
     setReplyTo(null);
     attachments.forEach(cleanupChatDraft);
     setAttachments([]);
@@ -451,15 +461,38 @@ export default function ChatRoomScreen() {
 
   const beginReply = (message: ChatMessage) => {
     setActionMessage(null);
+    setActionAnchor(null);
     setEditing(null);
     setReplyTo(previewOf(message));
   };
 
   const beginReport = (message: ChatMessage) => {
     setActionMessage(null);
+    setActionAnchor(null);
     setReportMessage(message);
     setReportCategory("spam");
     setReportDetails("");
+  };
+
+  const openMessageActions = (
+    message: ChatMessage,
+    anchor: MessageAnchor,
+  ) => {
+    actionScrollOffset.current = currentScrollOffset.current;
+    setActionAnchor(anchor);
+    setActionMessage(message);
+  };
+
+  const closeMessageActions = () => {
+    const offset = actionScrollOffset.current;
+    setActionMessage(null);
+    setActionAnchor(null);
+    if (offset === null) return;
+    requestAnimationFrame(() => {
+      listRef.current?.scrollToOffset({ animated: false, offset });
+      currentScrollOffset.current = offset;
+      actionScrollOffset.current = null;
+    });
   };
 
   const submitReport = async () => {
@@ -491,18 +524,35 @@ export default function ChatRoomScreen() {
     details?.kind === "community"
       ? t("Community chat")
       : (details?.title ?? t("Chat"));
+  const headerPeer =
+    details?.kind === "direct"
+      ? details.members.find((member) => member.id !== user?.id)
+      : undefined;
   const interactionsBlocked =
     details?.kind === "direct" && details.directInteractionsBlocked;
   const actionWithinAuthorWindow = Boolean(
     actionMessage &&
     Date.now() - Date.parse(actionMessage.createdAt) <= 15 * 60_000,
   );
+  const actionSavableMedia = actionMessage?.unsentAt
+    ? []
+    : (actionMessage?.attachments.filter(
+        (attachment) =>
+          attachment.kind === "image" || attachment.kind === "video",
+      ) ?? []);
+  const actionDownloadLabel = actionSavableMedia.length
+    ? actionSavableMedia.length > 1
+      ? t("Save all photos")
+      : actionSavableMedia[0]!.kind === "video"
+        ? t("Save video")
+        : t("Save photo")
+    : null;
   const renderChatScroll = useCallback(
     (props: ScrollViewProps) => (
       <KeyboardChatScrollView
         {...props}
         inverted
-        keyboardLiftBehavior="always"
+        keyboardLiftBehavior="whenAtEnd"
         offset={insets.bottom}
       />
     ),
@@ -537,6 +587,16 @@ export default function ChatRoomScreen() {
       <Stack.Screen
         options={{
           title,
+          headerTitle: headerPeer
+            ? () => (
+                <View style={styles.headerIdentity}>
+                  <AuthorAvatar author={headerPeer} size={32} />
+                  <Text numberOfLines={1} style={styles.headerIdentityName}>
+                    {headerPeer.name}
+                  </Text>
+                </View>
+              )
+            : undefined,
           headerRight: () => (
             <Pressable
               accessibilityLabel={t("Chat info")}
@@ -635,9 +695,12 @@ export default function ChatRoomScreen() {
               void messagesQuery.fetchNextPage();
           }}
           onEndReachedThreshold={0.35}
-          onScroll={(event) =>
-            setAtLatest(event.nativeEvent.contentOffset.y <= 80)
-          }
+          onScroll={(event) => {
+            const offset = event.nativeEvent.contentOffset.y;
+            currentScrollOffset.current = offset;
+            setAtLatest(offset <= 80);
+          }}
+          ref={listRef}
           renderItem={({ item }) =>
             item.kind === "pending" ? (
               <PendingMessageBubble
@@ -648,7 +711,7 @@ export default function ChatRoomScreen() {
               <ChatMessageBubble
                 lastOwnMessage={item.message.id === lastOwnMessageId}
                 message={item.message}
-                onLongPress={setActionMessage}
+                onLongPress={openMessageActions}
                 onReaction={(message, selected) =>
                   void react(message, selected)
                 }
@@ -707,74 +770,40 @@ export default function ChatRoomScreen() {
         </KeyboardStickyView>
       </KeyboardGestureArea>
 
-      <BottomSheet
-        onClose={() => setActionMessage(null)}
-        subtitle={actionMessage?.sender.name}
-        title={t("Message actions")}
-        visible={actionMessage !== null}
-      >
-        {actionMessage && !actionMessage.unsentAt && !interactionsBlocked ? (
-          <View style={styles.reactionPicker}>
-            {CHAT_REACTIONS.map((reaction) => (
-              <Pressable
-                accessibilityLabel={t(CHAT_REACTION_LABEL[reaction])}
-                accessibilityRole="button"
-                key={reaction}
-                onPress={() =>
-                  void react(
-                    actionMessage,
-                    actionMessage.viewerReaction === reaction ? null : reaction,
-                  )
-                }
-                style={({ pressed }) => [
-                  styles.reactionChoice,
-                  actionMessage.viewerReaction === reaction &&
-                    styles.reactionChoiceSelected,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Text style={styles.reactionEmoji}>
-                  {CHAT_REACTION_EMOJI[reaction]}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
-        {actionMessage && !actionMessage.unsentAt && !interactionsBlocked ? (
-          <SheetAction
-            icon="return-down-back-outline"
-            label={t("Reply")}
-            onPress={() => beginReply(actionMessage)}
-          />
-        ) : null}
-        {actionMessage?.sender.id === user.id &&
-        !actionMessage.unsentAt &&
-        actionWithinAuthorWindow ? (
-          <>
-            {!interactionsBlocked && actionMessage.body ? (
-              <SheetAction
-                icon="create-outline"
-                label={t("Edit message")}
-                onPress={() => beginEdit(actionMessage)}
-              />
-            ) : null}
-            <SheetAction
-              icon="trash-outline"
-              label={t("Unsend")}
-              onPress={() => confirmUnsend(actionMessage)}
-              tone="danger"
-            />
-          </>
-        ) : null}
-        {actionMessage?.sender.id !== user.id ? (
-          <SheetAction
-            icon="flag-outline"
-            label={t("Report message")}
-            onPress={() => beginReport(actionMessage!)}
-            tone="danger"
-          />
-        ) : null}
-      </BottomSheet>
+      {actionMessage && actionAnchor ? (
+        <ChatMessageActions
+          anchor={actionAnchor}
+          canEdit={Boolean(
+            actionMessage.sender.id === user.id &&
+              !actionMessage.unsentAt &&
+              actionWithinAuthorWindow &&
+              !interactionsBlocked &&
+              actionMessage.body,
+          )}
+          canReact={!actionMessage.unsentAt && !interactionsBlocked}
+          canReply={!actionMessage.unsentAt && !interactionsBlocked}
+          canReport={actionMessage.sender.id !== user.id}
+          canUnsend={Boolean(
+            actionMessage.sender.id === user.id &&
+              !actionMessage.unsentAt &&
+              actionWithinAuthorWindow,
+          )}
+          downloadLabel={actionDownloadLabel}
+          onDismiss={closeMessageActions}
+          onDownload={() => {
+            const media = actionSavableMedia;
+            closeMessageActions();
+            void saveMedia(chatId, media);
+          }}
+          onEdit={() => beginEdit(actionMessage)}
+          onReact={(reaction) => void react(actionMessage, reaction)}
+          onReply={() => beginReply(actionMessage)}
+          onReport={() => beginReport(actionMessage)}
+          onUnsend={() => confirmUnsend(actionMessage)}
+          reactionPending={reactionMutation.isPending}
+          viewerReaction={actionMessage.viewerReaction}
+        />
+      ) : null}
 
       <BottomSheet
         onClose={() => setReportMessage(null)}
@@ -835,6 +864,18 @@ export default function ChatRoomScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.background },
+  headerIdentity: {
+    maxWidth: 220,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  headerIdentityName: {
+    flexShrink: 1,
+    ...type.bodyStrong,
+    color: colors.ink,
+    fontWeight: "700",
+  },
   loading: {
     flex: 1,
     alignItems: "center",
@@ -856,8 +897,8 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: layout.maxWidth,
     alignSelf: "center",
-    paddingVertical: spacing.md,
-    gap: spacing.sm,
+    paddingVertical: spacing.sm,
+    gap: spacing.xs,
   },
   emptyMessages: { flexGrow: 1, justifyContent: "center" },
   empty: { alignItems: "center", gap: spacing.sm, padding: spacing.xl },
@@ -913,24 +954,6 @@ const styles = StyleSheet.create({
   typingDots: { ...type.bodyStrong, color: colors.faint, letterSpacing: 2 },
   typingText: { flex: 1, ...type.caption, color: colors.muted },
   pressed: { opacity: 0.72 },
-  reactionPicker: {
-    flexDirection: "row",
-    justifyContent: "space-around",
-    gap: spacing.xs,
-    paddingVertical: spacing.sm,
-    marginBottom: spacing.sm,
-    borderRadius: radii.lg,
-    backgroundColor: colors.surfaceSunken,
-  },
-  reactionChoice: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  reactionChoiceSelected: { backgroundColor: colors.primarySoft },
-  reactionEmoji: { fontSize: 24 },
   reportCategories: { gap: spacing.xs, marginBottom: spacing.md },
   reportCategory: {
     minHeight: 44,

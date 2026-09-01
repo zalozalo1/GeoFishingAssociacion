@@ -4,10 +4,7 @@ import {
   useAudioPlayer,
   useAudioPlayerStatus,
 } from "expo-audio";
-import { File } from "expo-file-system";
-import { Image } from "expo-image";
 import * as Sharing from "expo-sharing";
-import { useVideoPlayer, VideoView } from "expo-video";
 import {
   useCallback,
   useEffect,
@@ -23,20 +20,23 @@ import {
   StyleSheet,
   Text,
   View,
+  type GestureResponderEvent,
 } from "react-native";
+import { router, type Href } from "expo-router";
 
+import { AuthenticatedChatImage } from "@/components/authenticated-chat-image";
 import { colors, radii, spacing, type } from "@/constants/theme";
 import { useTranslation } from "@/i18n/use-translation";
 import { apiUrl, refreshAccessTokenNow } from "@/services/api";
 import { chatAttachmentContentPath } from "@/services/chat-api";
 import type { ChatAttachment } from "@/services/chat-contract";
-import { chatAttachmentDownloadDestination } from "@/services/chat-media-cache";
+import { serializeChatMediaRouteImages } from "@/services/chat-media-route";
+import { downloadChatAttachment } from "@/services/chat-media-save";
 import {
   clockDuration,
   humanFileSize,
 } from "@/services/chat-media-policy";
 import {
-  getAccessToken,
   getAccessTokenSnapshot,
   subscribeToAccessToken,
 } from "@/services/token-storage";
@@ -53,131 +53,131 @@ function useBearerToken(): string | null {
   );
 }
 
-function AuthenticatedChatImage({
-  attachment,
-  chatId,
-  compact,
-}: {
-  attachment: ChatAttachment;
-  chatId: string;
-  compact: boolean;
-}) {
-  const token = useBearerToken();
-  const recovered = useRef(false);
-  useEffect(() => {
-    recovered.current = false;
-  }, [attachment.id]);
-  const source = useMemo(
-    () =>
-      token
-        ? {
-            uri: attachmentUrl(chatId, attachment.id),
-            headers: { Authorization: `Bearer ${token}` },
-            cacheKey: `chat:${chatId}:${attachment.id}`,
-          }
-        : null,
-    [attachment.id, chatId, token],
-  );
-  return (
-    <Image
-      accessibilityLabel="Photo"
-      cachePolicy="memory-disk"
-      contentFit="cover"
-      onError={() => {
-        if (recovered.current) return;
-        recovered.current = true;
-        void refreshAccessTokenNow();
-      }}
-      recyclingKey={`chat:${chatId}:${attachment.id}`}
-      source={source}
-      style={compact ? styles.gridImage : styles.singleImage}
-      transition={140}
-    />
-  );
-}
-
 function ChatImageGrid({
   attachments,
   chatId,
+  onLongPress,
 }: {
   attachments: ChatAttachment[];
   chatId: string;
+  onLongPress?: (event: GestureResponderEvent) => void;
 }) {
+  const { t } = useTranslation();
   const compact = attachments.length > 1;
+  const longPressTriggered = useRef(false);
+  const open = () => {
+    router.push(
+      {
+        pathname: "/chat/[id]/media",
+        params: {
+          id: chatId,
+          images: serializeChatMediaRouteImages(attachments),
+          mode: compact ? "gallery" : "viewer",
+        },
+      } as unknown as Href,
+    );
+  };
+
   return (
-    <View style={[styles.imageGrid, !compact && styles.singleImageGrid]}>
-      {attachments.map((attachment) => (
-        <AuthenticatedChatImage
-          attachment={attachment}
-          chatId={chatId}
-          compact={compact}
-          key={attachment.id}
-        />
-      ))}
-    </View>
+    <Pressable
+      accessibilityLabel={t("Photo")}
+      accessibilityRole="button"
+      delayLongPress={300}
+      onLongPress={(event) => {
+        longPressTriggered.current = true;
+        onLongPress?.(event);
+      }}
+      onPress={() => {
+        if (!longPressTriggered.current) open();
+      }}
+      onPressIn={() => {
+        longPressTriggered.current = false;
+      }}
+      style={({ pressed }) => [
+        styles.imageGrid,
+        !compact && styles.singleImageGrid,
+        pressed && styles.imagePressed,
+      ]}
+    >
+      {attachments.map((attachment) => {
+        const ratio =
+          !compact && attachment.width && attachment.height
+            ? Math.min(4 / 3, Math.max(3 / 4, attachment.width / attachment.height))
+            : undefined;
+        return (
+          <AuthenticatedChatImage
+            accessibilityLabel={t("Photo")}
+            attachmentId={attachment.id}
+            chatId={chatId}
+            key={attachment.id}
+            style={
+              compact
+                ? styles.gridImage
+                : [styles.singleImage, ratio ? { aspectRatio: ratio } : null]
+            }
+          />
+        );
+      })}
+      {compact ? (
+        <View pointerEvents="none" style={styles.galleryBadge}>
+          <Ionicons color={colors.white} name="images" size={14} />
+          <Text style={styles.galleryBadgeText}>{attachments.length}</Text>
+        </View>
+      ) : null}
+    </Pressable>
   );
 }
 
 function ChatVideo({
   attachment,
   chatId,
+  onLongPress,
 }: {
   attachment: ChatAttachment;
   chatId: string;
+  onLongPress?: (event: GestureResponderEvent) => void;
 }) {
   const { t } = useTranslation();
-  const [started, setStarted] = useState(false);
-  if (!started) {
-    return (
-      <Pressable
-        accessibilityHint={t("Plays this video")}
-        accessibilityLabel={t("Video")}
-        accessibilityRole="button"
-        onPress={() => setStarted(true)}
-        style={({ pressed }) => [
-          styles.videoPoster,
-          pressed && styles.pressed,
-        ]}
-      >
-        <View style={styles.playBadge}>
-          <Ionicons color={colors.white} name="play" size={25} />
-        </View>
-        <Text style={styles.videoLabel}>{t("Video")}</Text>
-      </Pressable>
+  const longPressTriggered = useRef(false);
+  const open = () => {
+    router.push(
+      {
+        pathname: "/chat/[id]/video",
+        params: {
+          id: chatId,
+          attachmentId: attachment.id,
+          contentType: attachment.contentType,
+          fileName: attachment.fileName,
+        },
+      } as unknown as Href,
     );
-  }
-  return <ChatVideoPlayer attachment={attachment} chatId={chatId} />;
-}
-
-function ChatVideoPlayer({
-  attachment,
-  chatId,
-}: {
-  attachment: ChatAttachment;
-  chatId: string;
-}) {
-  const token = useBearerToken();
-  const source = useMemo(
-    () =>
-      token
-        ? {
-            uri: attachmentUrl(chatId, attachment.id),
-            headers: { Authorization: `Bearer ${token}` },
-            contentType: "progressive" as const,
-          }
-        : null,
-    [attachment.id, chatId, token],
-  );
-  const player = useVideoPlayer(source, (instance) => instance.play());
+  };
   return (
-    <VideoView
-      accessibilityLabel="Video"
-      contentFit="contain"
-      fullscreenOptions={{ enable: true }}
-      nativeControls
-      player={player}
-      style={styles.video}
-    />
+    <Pressable
+      accessibilityHint={t("Plays this video")}
+      accessibilityLabel={t("Video")}
+      accessibilityRole="button"
+      delayLongPress={300}
+      onLongPress={(event) => {
+        longPressTriggered.current = true;
+        onLongPress?.(event);
+      }}
+      onPress={() => {
+        if (!longPressTriggered.current) open();
+      }}
+      onPressIn={() => {
+        longPressTriggered.current = false;
+      }}
+      style={({ pressed }) => [
+        styles.videoPoster,
+        pressed && styles.pressed,
+      ]}
+    >
+      <View style={styles.playBadge}>
+        <Ionicons color={colors.white} name="play" size={25} />
+      </View>
+      <Text style={styles.videoLabel}>{t("Video")}</Text>
+    </Pressable>
   );
 }
 
@@ -279,38 +279,6 @@ function ChatVoice({
   );
 }
 
-async function downloadAttachment(
-  chatId: string,
-  attachment: ChatAttachment,
-): Promise<File> {
-  const destination = chatAttachmentDownloadDestination(attachment);
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const token = await getAccessToken();
-    if (!token) throw new Error("Your session is no longer available");
-    try {
-      return await File.downloadFileAsync(
-        attachmentUrl(chatId, attachment.id),
-        destination,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-          idempotent: true,
-        },
-      );
-    } catch (error) {
-      lastError = error;
-      if (attempt === 0 && (await refreshAccessTokenNow())) continue;
-      try {
-        if (destination.exists) destination.delete();
-      } catch {
-        // Android may leave a partial download; cleanup is best effort.
-      }
-      break;
-    }
-  }
-  throw lastError;
-}
-
 function ChatFile({
   attachment,
   chatId,
@@ -326,7 +294,7 @@ function ChatFile({
     if (busy) return;
     setBusy(true);
     try {
-      const file = await downloadAttachment(chatId, attachment);
+      const file = await downloadChatAttachment(chatId, attachment);
       if (!(await Sharing.isAvailableAsync()))
         throw new Error(t("File sharing is not available on this device."));
       await Sharing.shareAsync(file.uri, {
@@ -389,18 +357,32 @@ function ChatFile({
 export function ChatAttachments({
   attachments,
   chatId,
+  onLongPress,
   own,
 }: {
   attachments: ChatAttachment[];
   chatId: string;
+  onLongPress?: (event: GestureResponderEvent) => void;
   own: boolean;
 }) {
   if (!attachments.length) return null;
   if (attachments.every((attachment) => attachment.kind === "image"))
-    return <ChatImageGrid attachments={attachments} chatId={chatId} />;
+    return (
+      <ChatImageGrid
+        attachments={attachments}
+        chatId={chatId}
+        onLongPress={onLongPress}
+      />
+    );
   const attachment = attachments[0]!;
   if (attachment.kind === "video")
-    return <ChatVideo attachment={attachment} chatId={chatId} />;
+    return (
+      <ChatVideo
+        attachment={attachment}
+        chatId={chatId}
+        onLongPress={onLongPress}
+      />
+    );
   if (attachment.kind === "voice")
     return (
       <ChatVoice attachment={attachment} chatId={chatId} own={own} />
@@ -410,16 +392,45 @@ export function ChatAttachments({
 
 const styles = StyleSheet.create({
   imageGrid: {
-    width: 250,
+    width: 258,
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 3,
+    gap: 2,
     overflow: "hidden",
-    borderRadius: radii.md,
+    borderRadius: radii.lg,
+    backgroundColor: colors.surfaceSunken,
   },
-  singleImageGrid: { width: 250 },
-  singleImage: { width: 250, height: 190, backgroundColor: colors.surfaceSunken },
-  gridImage: { width: 123.5, height: 123.5, backgroundColor: colors.surfaceSunken },
+  singleImageGrid: { width: 258 },
+  singleImage: {
+    width: 258,
+    minHeight: 178,
+    maxHeight: 352,
+    aspectRatio: 4 / 3,
+    backgroundColor: colors.surfaceSunken,
+  },
+  gridImage: {
+    width: 128,
+    height: 128,
+    backgroundColor: colors.surfaceSunken,
+  },
+  imagePressed: { opacity: 0.9, transform: [{ scale: 0.99 }] },
+  galleryBadge: {
+    position: "absolute",
+    right: spacing.sm,
+    bottom: spacing.sm,
+    height: 28,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 9,
+    borderRadius: radii.pill,
+    backgroundColor: "rgba(5,36,48,0.72)",
+  },
+  galleryBadgeText: {
+    ...type.caption,
+    color: colors.white,
+    fontWeight: "800",
+  },
   videoPoster: {
     width: 250,
     height: 165,
@@ -427,12 +438,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: spacing.sm,
-    backgroundColor: colors.navyDeep,
-  },
-  video: {
-    width: 250,
-    height: 185,
-    borderRadius: radii.md,
     backgroundColor: colors.navyDeep,
   },
   playBadge: {

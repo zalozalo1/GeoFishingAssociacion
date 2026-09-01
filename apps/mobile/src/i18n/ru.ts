@@ -6,6 +6,16 @@ import type { TranslationKey } from '@/i18n/ka';
  * fail typechecking until Russian copy is added too.
  */
 export const ru: Record<TranslationKey, string> = {
+  'Save photo': 'Сохранить фото',
+  'Save video': 'Сохранить видео',
+  'Save all photos': 'Сохранить все фото',
+  'Saved to Photos': 'Сохранено в галерею',
+  '%{count} media saved to your device.': 'Сохранено медиафайлов на устройство: %{count}.',
+  'Could not save all media': 'Не удалось сохранить все медиафайлы',
+  '%{saved} of %{total} saved to your device.': 'Сохранено на устройство: %{saved} из %{total}.',
+  'Could not save media': 'Не удалось сохранить медиафайл',
+  'Allow photo and video saving in device settings.': 'Разрешите сохранение фото и видео в настройках устройства.',
+  'Install the latest app build to save photos and videos.': 'Установите последнюю сборку приложения, чтобы сохранять фото и видео.',
   'Try again': 'Попробовать снова',
   'Sign out': 'Выйти',
   'Close': 'Закрыть',

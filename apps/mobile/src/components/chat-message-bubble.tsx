@@ -1,9 +1,17 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useRef } from "react";
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type GestureResponderEvent,
+} from "react-native";
 
 import { AuthorAvatar } from "@/components/authenticated-avatar";
 import { ChatAttachments } from "@/components/chat-attachments";
+import type { MessageAnchor } from "@/components/chat-message-actions";
 import { colors, radii, spacing, type } from "@/constants/theme";
 import type { TranslationKey } from "@/i18n";
 import { useTranslation } from "@/i18n/use-translation";
@@ -53,7 +61,7 @@ export function ChatMessageBubble({
   showSender: boolean;
   lastOwnMessage: boolean;
   reactionsDisabled?: boolean;
-  onLongPress: (message: ChatMessage) => void;
+  onLongPress: (message: ChatMessage, anchor: MessageAnchor) => void;
   onReaction: (message: ChatMessage, reaction: ChatReaction | null) => void;
 }) {
   const { language, t } = useTranslation();
@@ -63,6 +71,14 @@ export function ChatMessageBubble({
     (id) => id !== viewerId,
   ).length;
   const edited = !unsent && message.updatedAt !== message.createdAt;
+  const visualMediaMessage =
+    !unsent &&
+    message.attachments.length > 0 &&
+    message.attachments.every(
+      (attachment) =>
+        attachment.kind === "image" || attachment.kind === "video",
+    );
+  const bubbleRef = useRef<View>(null);
   const accessibleContent = unsent
     ? t("Message unsent")
     : message.body ??
@@ -70,13 +86,28 @@ export function ChatMessageBubble({
         ? attachmentLabel(message.attachments[0], t)
         : t("Message"));
 
+  const openActions = (event: GestureResponderEvent) => {
+    const { pageX, pageY } = event.nativeEvent;
+    const fallback: MessageAnchor = {
+      x: Math.max(spacing.sm, pageX - 80),
+      y: Math.max(spacing.sm, pageY - 30),
+      width: 160,
+      height: 60,
+    };
+    if (!bubbleRef.current) return onLongPress(message, fallback);
+    bubbleRef.current.measureInWindow((x, y, width, height) => {
+      onLongPress(
+        message,
+        width > 0 && height > 0 ? { x, y, width, height } : fallback,
+      );
+    });
+  };
+
   return (
     <View style={[styles.messageRow, own && styles.ownRow]}>
-      {!own ? (
+      {!own && showSender ? (
         <View style={styles.avatarColumn}>
-          {showSender ? (
-            <AuthorAvatar author={message.sender} size={30} />
-          ) : null}
+          <AuthorAvatar author={message.sender} size={30} />
         </View>
       ) : null}
       <View style={[styles.messageColumn, own && styles.ownColumn]}>
@@ -90,15 +121,25 @@ export function ChatMessageBubble({
           accessibilityLabel={accessibleContent}
           accessibilityRole="button"
           delayLongPress={300}
-          onLongPress={() => onLongPress(message)}
+          onLongPress={openActions}
+          ref={bubbleRef}
           style={({ pressed }) => [
             styles.bubble,
             own ? styles.ownBubble : styles.otherBubble,
+            visualMediaMessage && styles.mediaMessageBubble,
             pressed && styles.pressed,
           ]}
         >
           {message.replyTo ? (
-            <View style={[styles.reply, own && styles.ownReply]}>
+            <View
+              style={[
+                styles.reply,
+                own && styles.ownReply,
+                visualMediaMessage && styles.mediaReply,
+                visualMediaMessage &&
+                  (own ? styles.ownMediaSurface : styles.otherMediaSurface),
+              ]}
+            >
               <Text
                 numberOfLines={1}
                 style={[styles.replyName, own && styles.ownReplyText]}
@@ -122,6 +163,7 @@ export function ChatMessageBubble({
             <ChatAttachments
               attachments={message.attachments}
               chatId={message.chatId}
+              onLongPress={openActions}
               own={own}
             />
           ) : null}
@@ -131,21 +173,14 @@ export function ChatMessageBubble({
                 styles.body,
                 own && styles.ownBody,
                 unsent && styles.unsent,
+                visualMediaMessage && styles.mediaCaption,
+                visualMediaMessage &&
+                  (own ? styles.ownMediaSurface : styles.otherMediaSurface),
               ]}
             >
               {unsent ? t("Message unsent") : message.body}
             </Text>
           ) : null}
-          <View style={styles.metaRow}>
-            {edited ? (
-              <Text style={[styles.meta, own && styles.ownMeta]}>
-                {t("edited")}
-              </Text>
-            ) : null}
-            <Text style={[styles.meta, own && styles.ownMeta]}>
-              {clockTime(message.createdAt, language)}
-            </Text>
-          </View>
         </Pressable>
         {message.reactions.length ? (
           <View style={[styles.reactions, own && styles.ownReactions]}>
@@ -177,6 +212,12 @@ export function ChatMessageBubble({
             ))}
           </View>
         ) : null}
+        <View style={[styles.metaRow, styles.metaBelow]}>
+          {edited ? <Text style={styles.meta}>{t("edited")}</Text> : null}
+          <Text style={styles.meta}>
+            {clockTime(message.createdAt, language)}
+          </Text>
+        </View>
         {own && lastOwnMessage && seenCount > 0 ? (
           <Text style={styles.seen}>
             {seenCount === 1
@@ -198,6 +239,16 @@ export function PendingMessageBubble({
 }) {
   const { language, t } = useTranslation();
   const failed = message.status === "failed";
+  const imageMessage =
+    message.attachments.length > 0 &&
+    message.attachments.every((attachment) => attachment.kind === "image");
+  const visualMediaMessage =
+    message.attachments.length > 0 &&
+    message.attachments.every(
+      (attachment) =>
+        attachment.kind === "image" || attachment.kind === "video",
+    );
+  const compactImages = imageMessage && message.attachments.length > 1;
   return (
     <View style={[styles.messageRow, styles.ownRow]}>
       <View style={[styles.messageColumn, styles.ownColumn]}>
@@ -206,10 +257,18 @@ export function PendingMessageBubble({
             styles.bubble,
             styles.ownBubble,
             failed && styles.failedBubble,
+            visualMediaMessage && styles.mediaMessageBubble,
           ]}
         >
           {message.replyTo ? (
-            <View style={[styles.reply, styles.ownReply]}>
+            <View
+              style={[
+                styles.reply,
+                styles.ownReply,
+                visualMediaMessage && styles.mediaReply,
+                visualMediaMessage && styles.ownMediaSurface,
+              ]}
+            >
               <Text
                 numberOfLines={1}
                 style={[styles.replyName, styles.ownReplyText]}
@@ -230,18 +289,48 @@ export function PendingMessageBubble({
             </View>
           ) : null}
           {message.attachments.length ? (
-            <View style={styles.pendingAttachments}>
-              {message.attachments.map((attachment) =>
-                attachment.kind === "image" ? (
+            <View
+              style={[
+                styles.pendingAttachments,
+                imageMessage && styles.pendingImageGrid,
+              ]}
+            >
+              {message.attachments.map((attachment) => {
+                if (attachment.kind === "image") {
+                  const ratio =
+                    !compactImages && attachment.width && attachment.height
+                      ? Math.min(
+                          4 / 3,
+                          Math.max(3 / 4, attachment.width / attachment.height),
+                        )
+                      : undefined;
+                  return (
                   <Image
                     accessibilityLabel={t("Photo")}
                     contentFit="cover"
                     key={attachment.id}
                     source={attachment.uri}
-                    style={styles.pendingImage}
+                    style={
+                      imageMessage
+                        ? compactImages
+                          ? styles.pendingGridImage
+                          : [
+                              styles.pendingSingleImage,
+                              ratio ? { aspectRatio: ratio } : null,
+                            ]
+                        : styles.pendingImage
+                    }
                   />
-                ) : (
-                  <View key={attachment.id} style={styles.pendingAttachment}>
+                  );
+                }
+                return (
+                  <View
+                    key={attachment.id}
+                    style={[
+                      styles.pendingAttachment,
+                      attachment.kind === "video" && styles.pendingVideo,
+                    ]}
+                  >
                     <Ionicons
                       color={colors.white}
                       name={
@@ -257,21 +346,32 @@ export function PendingMessageBubble({
                       {attachmentLabel(attachment, t)}
                     </Text>
                   </View>
-                ),
-              )}
+                );
+              })}
             </View>
           ) : null}
-          {message.body ? <Text style={styles.ownBody}>{message.body}</Text> : null}
-          <View style={styles.metaRow}>
-            <Text style={styles.ownMeta}>
-              {clockTime(message.createdAt, language)}
+          {message.body ? (
+            <Text
+              style={[
+                styles.body,
+                styles.ownBody,
+                visualMediaMessage && styles.mediaCaption,
+                visualMediaMessage && styles.ownMediaSurface,
+              ]}
+            >
+              {message.body}
             </Text>
-            <Ionicons
-              color="rgba(255,255,255,0.78)"
-              name={failed ? "alert-circle" : "time-outline"}
-              size={13}
-            />
-          </View>
+          ) : null}
+        </View>
+        <View style={[styles.metaRow, styles.metaBelow]}>
+          <Text style={styles.meta}>
+            {clockTime(message.createdAt, language)}
+          </Text>
+          <Ionicons
+            color={failed ? colors.danger : colors.faint}
+            name={failed ? "alert-circle" : "time-outline"}
+            size={11}
+          />
         </View>
         {failed ? (
           <Pressable
@@ -293,12 +393,12 @@ const styles = StyleSheet.create({
   messageRow: {
     flexDirection: "row",
     alignItems: "flex-start",
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
+    gap: 6,
+    paddingHorizontal: spacing.sm,
   },
   ownRow: { justifyContent: "flex-end" },
   avatarColumn: { width: 30, minHeight: 30 },
-  messageColumn: { maxWidth: "78%", alignItems: "flex-start", gap: 3 },
+  messageColumn: { maxWidth: "86%", alignItems: "flex-start", gap: 3 },
   ownColumn: { alignItems: "flex-end" },
   sender: {
     ...type.caption,
@@ -308,10 +408,10 @@ const styles = StyleSheet.create({
   },
   bubble: {
     maxWidth: "100%",
-    borderRadius: radii.lg,
+    borderRadius: 19,
     paddingHorizontal: spacing.md,
-    paddingVertical: 9,
-    gap: 5,
+    paddingVertical: spacing.sm,
+    gap: spacing.xs,
   },
   ownBubble: {
     backgroundColor: colors.primary,
@@ -321,6 +421,26 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderBottomLeftRadius: radii.xs,
   },
+  mediaMessageBubble: {
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    backgroundColor: "transparent",
+    borderRadius: 0,
+  },
+  mediaReply: {
+    marginBottom: 0,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: 18,
+  },
+  mediaCaption: {
+    overflow: "hidden",
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: 18,
+  },
+  ownMediaSurface: { backgroundColor: colors.primary },
+  otherMediaSurface: { backgroundColor: colors.surface },
   failedBubble: { backgroundColor: colors.danger },
   pressed: { opacity: 0.78 },
   body: { ...type.body, color: colors.ink },
@@ -332,8 +452,11 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
     gap: 5,
   },
-  meta: { ...type.caption, fontSize: 10, lineHeight: 12, color: colors.faint },
-  ownMeta: { color: "rgba(255,255,255,0.74)" },
+  metaBelow: {
+    minHeight: 13,
+    paddingHorizontal: spacing.sm,
+  },
+  meta: { ...type.caption, fontSize: 9, lineHeight: 11, color: colors.faint },
   reply: {
     borderLeftWidth: 3,
     borderLeftColor: colors.primary,
@@ -404,11 +527,39 @@ const styles = StyleSheet.create({
     borderRadius: radii.sm,
     backgroundColor: "rgba(255,255,255,0.16)",
   },
+  pendingImageGrid: {
+    width: 258,
+    maxWidth: 258,
+    gap: 2,
+    overflow: "hidden",
+    borderRadius: radii.lg,
+    backgroundColor: colors.surfaceSunken,
+  },
+  pendingSingleImage: {
+    width: 258,
+    minHeight: 178,
+    maxHeight: 352,
+    aspectRatio: 4 / 3,
+    backgroundColor: colors.surfaceSunken,
+  },
+  pendingGridImage: {
+    width: 128,
+    height: 128,
+    backgroundColor: colors.surfaceSunken,
+  },
   pendingAttachment: {
     maxWidth: 230,
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.xs,
+  },
+  pendingVideo: {
+    width: 250,
+    height: 132,
+    justifyContent: "center",
+    paddingHorizontal: spacing.lg,
+    borderRadius: radii.md,
+    backgroundColor: colors.navyDeep,
   },
   pendingAttachmentText: {
     flexShrink: 1,

@@ -1,6 +1,7 @@
 {
   "ios": {
     "CFBundleDisplayName": "GeoFishing",
+    "NSPhotoLibraryAddUsageDescription": "Allow GeoFishing to save photos and videos to your device.",
     "NSLocationWhenInUseUsageDescription": "GeoFishing uses your location to save the fishing spot for a completed trip.",
     "NSPhotoLibraryUsageDescription": "GeoFishing lets you add photos and videos to fishing trips and chats.",
     "NSCameraUsageDescription": "GeoFishing lets you take photos and record short videos for fishing trips and chats.",

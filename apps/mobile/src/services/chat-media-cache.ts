@@ -9,14 +9,27 @@ function safeExtension(fileName: string): string {
   return match ? `.${match[1]!.toLowerCase()}` : "";
 }
 
+function extensionForContentType(contentType: string): string {
+  const normalized = contentType.split(";", 1)[0]?.trim().toLowerCase();
+  if (normalized === "image/jpeg") return ".jpg";
+  if (normalized === "image/png") return ".png";
+  if (normalized === "image/webp") return ".webp";
+  if (normalized === "video/quicktime") return ".mov";
+  if (normalized === "video/mp4") return ".mp4";
+  return "";
+}
+
 /** Use only server-issued ids in cache paths; the member-facing name is display text. */
 export function chatAttachmentDownloadDestination(
-  attachment: Pick<ChatAttachment, "id" | "fileName">,
+  attachment: Pick<ChatAttachment, "id" | "fileName" | "contentType">,
 ): File {
   const safeId = attachment.id.replace(/[^a-z0-9-]/gi, "") || "unknown";
+  const extension =
+    extensionForContentType(attachment.contentType) ||
+    safeExtension(attachment.fileName);
   return new File(
     Paths.cache,
-    `${CHAT_ATTACHMENT_CACHE_PREFIX}${safeId}${safeExtension(attachment.fileName)}`,
+    `${CHAT_ATTACHMENT_CACHE_PREFIX}${safeId}${extension}`,
   );
 }
 

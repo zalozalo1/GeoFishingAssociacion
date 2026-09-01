@@ -1,5 +1,15 @@
 /** Georgian is the product language and the fallback for every first launch. */
 export const ka = {
+  'Save photo': 'ფოტოს შენახვა',
+  'Save video': 'ვიდეოს შენახვა',
+  'Save all photos': 'ყველა ფოტოს შენახვა',
+  'Saved to Photos': 'ფოტოებში შენახულია',
+  '%{count} media saved to your device.': 'თქვენს მოწყობილობაში შენახულია %{count} მედიაფაილი.',
+  'Could not save all media': 'ყველა მედიის შენახვა ვერ მოხერხდა',
+  '%{saved} of %{total} saved to your device.': 'თქვენს მოწყობილობაში შენახულია %{saved} / %{total}.',
+  'Could not save media': 'მედიის შენახვა ვერ მოხერხდა',
+  'Allow photo and video saving in device settings.': 'მოწყობილობის პარამეტრებში დაუშვით ფოტოებისა და ვიდეოების შენახვა.',
+  'Install the latest app build to save photos and videos.': 'ფოტოებისა და ვიდეოების შესანახად დააყენეთ აპის უახლესი ვერსია.',
   // Shared actions and states
   'GeoFishing': 'GeoFishing',
   'Try again': 'კიდევ სცადეთ',
