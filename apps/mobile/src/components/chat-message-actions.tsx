@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useMemo, useState } from "react";
 import {
   Animated,
-  Modal,
+  BackHandler,
   Pressable,
   StyleSheet,
   Text,
@@ -39,8 +39,7 @@ interface MessageAction {
 }
 
 const REACTION_HEIGHT = 58;
-const REACTION_GAP = 10;
-const FOCUS_PADDING = 3;
+const REACTION_GAP = 3;
 const ACTION_TRAY_HEIGHT = 112;
 
 /** Messenger-style message controls: reactions stay beside the message and actions stay by the thumb. */
@@ -82,6 +81,7 @@ export function ChatMessageActions({
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const { height, width } = useWindowDimensions();
+  const [overlayHeight, setOverlayHeight] = useState(height);
   const [reactionEntrance] = useState(() => new Animated.Value(0));
   const [actionEntrance] = useState(() => new Animated.Value(0));
 
@@ -151,6 +151,17 @@ export function ChatMessageActions({
     ]).start();
   }, [actionEntrance, reactionEntrance]);
 
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        onDismiss();
+        return true;
+      },
+    );
+    return () => subscription.remove();
+  }, [onDismiss]);
+
   const reactionWidth = Math.min(width - spacing.lg, 312);
   const reactionLeft = Math.min(
     width - reactionWidth - spacing.sm,
@@ -159,95 +170,27 @@ export function ChatMessageActions({
   const trayWidth = Math.min(width - spacing.lg, 430);
   const trayLeft = (width - trayWidth) / 2;
   const trayBottom = Math.max(insets.bottom, spacing.sm) + spacing.sm;
-  const trayTop = height - trayBottom - ACTION_TRAY_HEIGHT;
-  const focusLeft = Math.max(0, anchor.x - FOCUS_PADDING);
-  const focusTop = Math.max(0, anchor.y - FOCUS_PADDING);
-  const focusRight = Math.min(
-    width,
-    anchor.x + anchor.width + FOCUS_PADDING,
-  );
-  const focusBottom = Math.min(
-    height,
-    anchor.y + anchor.height + FOCUS_PADDING,
-  );
-  const focusWidth = Math.max(0, focusRight - focusLeft);
-  const focusHeight = Math.max(0, focusBottom - focusTop);
-  const reactionTopBelow = focusBottom + REACTION_GAP;
-  const hasRoomBelow =
-    reactionTopBelow + REACTION_HEIGHT <= trayTop - REACTION_GAP;
+  const trayTop = overlayHeight - trayBottom - ACTION_TRAY_HEIGHT;
   const reactionTop = Math.max(
-    insets.top + spacing.sm,
-    hasRoomBelow
-      ? reactionTopBelow
-      : Math.min(
-          focusTop - REACTION_GAP - REACTION_HEIGHT,
-          trayTop - REACTION_GAP - REACTION_HEIGHT,
-        ),
+    spacing.sm,
+    Math.min(
+      anchor.y - REACTION_GAP - REACTION_HEIGHT,
+      trayTop - REACTION_GAP - REACTION_HEIGHT,
+    ),
   );
 
   return (
-    <Modal
-      animationType="fade"
-      navigationBarTranslucent
-      onRequestClose={onDismiss}
-      statusBarTranslucent
-      transparent
-      visible
+    <View
+      accessibilityViewIsModal
+      onLayout={(event) => setOverlayHeight(event.nativeEvent.layout.height)}
+      style={styles.root}
     >
-      <View accessibilityViewIsModal style={styles.root}>
         <Pressable
           accessibilityLabel={t("Close")}
           accessibilityRole="button"
           onPress={onDismiss}
           style={styles.backdrop}
-        >
-          <View
-            style={[
-              styles.scrim,
-              { height: focusTop, left: 0, right: 0, top: 0 },
-            ]}
-          />
-          <View
-            style={[
-              styles.scrim,
-              { bottom: 0, left: 0, right: 0, top: focusBottom },
-            ]}
-          />
-          <View
-            style={[
-              styles.scrim,
-              {
-                height: focusHeight,
-                left: 0,
-                top: focusTop,
-                width: focusLeft,
-              },
-            ]}
-          />
-          <View
-            style={[
-              styles.scrim,
-              {
-                height: focusHeight,
-                left: focusRight,
-                right: 0,
-                top: focusTop,
-              },
-            ]}
-          />
-          <View
-            pointerEvents="none"
-            style={[
-              styles.messageFocus,
-              {
-                height: focusHeight,
-                left: focusLeft,
-                top: focusTop,
-                width: focusWidth,
-              },
-            ]}
-          />
-        </Pressable>
+        />
         {canReact ? (
           <Animated.View
             accessibilityRole="menu"
@@ -364,26 +307,22 @@ export function ChatMessageActions({
             </View>
           </Animated.View>
         ) : null}
-      </View>
-    </Modal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
+  root: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 100,
+    elevation: 100,
+  },
   backdrop: {
     ...StyleSheet.absoluteFill,
-  },
-  scrim: {
-    position: "absolute",
-    backgroundColor: "rgba(5,36,48,0.48)",
-  },
-  messageFocus: {
-    position: "absolute",
-    borderWidth: 1.5,
-    borderColor: "rgba(255,255,255,0.96)",
-    borderRadius: radii.lg,
-    backgroundColor: "transparent",
   },
   reactions: {
     position: "absolute",

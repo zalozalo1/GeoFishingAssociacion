@@ -93,6 +93,24 @@ type MessageRow =
   | { kind: "message"; message: ChatMessage }
   | { kind: "pending"; message: PendingChatMessage };
 
+const MESSAGE_CHUNK_GAP_MS = 5 * 60_000;
+
+function isSameMessageChunk(
+  row: MessageRow,
+  newerRow: MessageRow | undefined,
+  viewerId: string,
+): boolean {
+  if (!newerRow) return false;
+  const senderId =
+    row.kind === "message" ? row.message.sender.id : viewerId;
+  const newerSenderId =
+    newerRow.kind === "message" ? newerRow.message.sender.id : viewerId;
+  if (senderId !== newerSenderId) return false;
+  const gap =
+    Date.parse(newerRow.message.createdAt) - Date.parse(row.message.createdAt);
+  return Number.isFinite(gap) && gap >= 0 && gap <= MESSAGE_CHUNK_GAP_MS;
+}
+
 const REPORT_LABEL: Record<ChatReportCategory, TranslationKey> = {
   spam: "Spam",
   harassment: "Harassment",
@@ -159,9 +177,8 @@ export default function ChatRoomScreen() {
   const mounted = useRef(true);
   const attachmentDrafts = useRef<ChatAttachmentDraft[]>([]);
   const pendingMessages = useRef<PendingChatMessage[]>([]);
+  const screenRef = useRef<View>(null);
   const listRef = useRef<FlatList<MessageRow>>(null);
-  const currentScrollOffset = useRef(0);
-  const actionScrollOffset = useRef<number | null>(null);
 
   useEffect(() => {
     attachmentDrafts.current = attachments;
@@ -478,21 +495,24 @@ export default function ChatRoomScreen() {
     message: ChatMessage,
     anchor: MessageAnchor,
   ) => {
-    actionScrollOffset.current = currentScrollOffset.current;
-    setActionAnchor(anchor);
-    setActionMessage(message);
+    const showActions = (screenX = 0, screenY = 0) => {
+      setActionAnchor({
+        ...anchor,
+        x: anchor.x - screenX,
+        y: anchor.y - screenY,
+      });
+      setActionMessage(message);
+    };
+    if (!screenRef.current) {
+      showActions();
+      return;
+    }
+    screenRef.current.measureInWindow((x, y) => showActions(x, y));
   };
 
   const closeMessageActions = () => {
-    const offset = actionScrollOffset.current;
     setActionMessage(null);
     setActionAnchor(null);
-    if (offset === null) return;
-    requestAnimationFrame(() => {
-      listRef.current?.scrollToOffset({ animated: false, offset });
-      currentScrollOffset.current = offset;
-      actionScrollOffset.current = null;
-    });
   };
 
   const submitReport = async () => {
@@ -583,7 +603,7 @@ export default function ChatRoomScreen() {
     );
 
   return (
-    <View style={styles.flex}>
+    <View collapsable={false} ref={screenRef} style={styles.flex}>
       <Stack.Screen
         options={{
           title,
@@ -697,15 +717,15 @@ export default function ChatRoomScreen() {
           onEndReachedThreshold={0.35}
           onScroll={(event) => {
             const offset = event.nativeEvent.contentOffset.y;
-            currentScrollOffset.current = offset;
             setAtLatest(offset <= 80);
           }}
           ref={listRef}
-          renderItem={({ item }) =>
+          renderItem={({ index, item }) =>
             item.kind === "pending" ? (
               <PendingMessageBubble
                 message={item.message}
                 onRetry={(message) => void transmit(message)}
+                showTimestamp={!isSameMessageChunk(item, rows[index - 1], user.id)}
               />
             ) : (
               <ChatMessageBubble
@@ -717,6 +737,7 @@ export default function ChatRoomScreen() {
                 }
                 reactionsDisabled={interactionsBlocked}
                 showSender={details.kind !== "direct"}
+                showTimestamp={!isSameMessageChunk(item, rows[index - 1], user.id)}
                 viewerId={user.id}
               />
             )

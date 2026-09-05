@@ -37,6 +37,8 @@ export const CHAT_REACTION_LABEL: Record<ChatReaction, TranslationKey> = {
   angry: "Angry",
 };
 
+const DOUBLE_TAP_MS = 260;
+
 function attachmentLabel(
   attachment: { kind: "image" | "video" | "voice" | "file"; fileName: string },
   t: ReturnType<typeof useTranslation>["t"],
@@ -51,6 +53,7 @@ export function ChatMessageBubble({
   message,
   viewerId,
   showSender,
+  showTimestamp,
   lastOwnMessage,
   reactionsDisabled = false,
   onLongPress,
@@ -59,6 +62,7 @@ export function ChatMessageBubble({
   message: ChatMessage;
   viewerId: string;
   showSender: boolean;
+  showTimestamp: boolean;
   lastOwnMessage: boolean;
   reactionsDisabled?: boolean;
   onLongPress: (message: ChatMessage, anchor: MessageAnchor) => void;
@@ -79,6 +83,8 @@ export function ChatMessageBubble({
         attachment.kind === "image" || attachment.kind === "video",
     );
   const bubbleRef = useRef<View>(null);
+  const lastTap = useRef(0);
+  const longPressTriggered = useRef(false);
   const accessibleContent = unsent
     ? t("Message unsent")
     : message.body ??
@@ -87,6 +93,8 @@ export function ChatMessageBubble({
         : t("Message"));
 
   const openActions = (event: GestureResponderEvent) => {
+    longPressTriggered.current = true;
+    lastTap.current = 0;
     const { pageX, pageY } = event.nativeEvent;
     const fallback: MessageAnchor = {
       x: Math.max(spacing.sm, pageX - 80),
@@ -103,6 +111,22 @@ export function ChatMessageBubble({
     });
   };
 
+  const handleTap = () => {
+    if (longPressTriggered.current) {
+      longPressTriggered.current = false;
+      return;
+    }
+    const now = Date.now();
+    if (now - lastTap.current >= DOUBLE_TAP_MS) {
+      lastTap.current = now;
+      return;
+    }
+    lastTap.current = 0;
+    if (!reactionsDisabled && !unsent && message.viewerReaction !== "like") {
+      onReaction(message, "like");
+    }
+  };
+
   return (
     <View style={[styles.messageRow, own && styles.ownRow]}>
       {!own && showSender ? (
@@ -117,11 +141,15 @@ export function ChatMessageBubble({
           </Text>
         ) : null}
         <Pressable
-          accessibilityHint={t("Hold for message actions")}
+          accessibilityHint={`${t("Hold for message actions")}. ${t("Double tap to react")}`}
           accessibilityLabel={accessibleContent}
           accessibilityRole="button"
           delayLongPress={300}
           onLongPress={openActions}
+          onPress={handleTap}
+          onPressIn={() => {
+            longPressTriggered.current = false;
+          }}
           ref={bubbleRef}
           style={({ pressed }) => [
             styles.bubble,
@@ -212,12 +240,16 @@ export function ChatMessageBubble({
             ))}
           </View>
         ) : null}
-        <View style={[styles.metaRow, styles.metaBelow]}>
-          {edited ? <Text style={styles.meta}>{t("edited")}</Text> : null}
-          <Text style={styles.meta}>
-            {clockTime(message.createdAt, language)}
-          </Text>
-        </View>
+        {edited || showTimestamp ? (
+          <View style={[styles.metaRow, styles.metaBelow]}>
+            {edited ? <Text style={styles.meta}>{t("edited")}</Text> : null}
+            {showTimestamp ? (
+              <Text style={styles.meta}>
+                {clockTime(message.createdAt, language)}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
         {own && lastOwnMessage && seenCount > 0 ? (
           <Text style={styles.seen}>
             {seenCount === 1
@@ -233,9 +265,11 @@ export function ChatMessageBubble({
 export function PendingMessageBubble({
   message,
   onRetry,
+  showTimestamp,
 }: {
   message: PendingChatMessage;
   onRetry: (message: PendingChatMessage) => void;
+  showTimestamp: boolean;
 }) {
   const { language, t } = useTranslation();
   const failed = message.status === "failed";
@@ -364,9 +398,11 @@ export function PendingMessageBubble({
           ) : null}
         </View>
         <View style={[styles.metaRow, styles.metaBelow]}>
-          <Text style={styles.meta}>
-            {clockTime(message.createdAt, language)}
-          </Text>
+          {showTimestamp ? (
+            <Text style={styles.meta}>
+              {clockTime(message.createdAt, language)}
+            </Text>
+          ) : null}
           <Ionicons
             color={failed ? colors.danger : colors.faint}
             name={failed ? "alert-circle" : "time-outline"}
