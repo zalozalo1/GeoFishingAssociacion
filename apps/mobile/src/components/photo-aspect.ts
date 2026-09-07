@@ -1,6 +1,6 @@
-/** Tallest a journal photo may render; anything taller is cropped instead of filling the whole screen. */
+/** Tallest a journal photo frame may render; taller images are letterboxed inside it. */
 export const MIN_PHOTO_ASPECT_RATIO = 3 / 4;
-/** Widest a journal photo may render, so panoramas keep a readable height. */
+/** Widest a journal photo frame may render; wider images are letterboxed inside it. */
 export const MAX_PHOTO_ASPECT_RATIO = 16 / 9;
 /** Used until the real dimensions arrive with the loaded image. */
 export const DEFAULT_PHOTO_ASPECT_RATIO = 4 / 3;

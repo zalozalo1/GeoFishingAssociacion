@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "666084478750",
+    "project_id": "geofishingassociacion-6c5cb",
+    "storage_bucket": "geofishingassociacion-6c5cb.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:666084478750:android:3cd45f4f5334a672f5030f",
+        "android_client_info": {
+          "package_name": "ge.geofishing.association"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDmqm0isKXQOLZ-cm4p6_O3GJqtrUvTNqc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

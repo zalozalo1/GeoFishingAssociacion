@@ -141,6 +141,14 @@ export const useAuthStore = create<AuthState>((set) => ({
         set({ user: pendingUser, ready: true, verificationError: null });
         return;
       }
+      // A valid token pair and active cached profile are enough to paint the journal.
+      // Verify them immediately afterward, but do not hold every cold start behind a
+      // network round trip (or the Worker's first request after an idle period).
+      if (cached?.status === 'active') {
+        recordAuthenticatedUser(cached.id, generation);
+        assertSessionGeneration(generation);
+        set({ user: cached, ready: true, verificationError: null, error: null });
+      }
       try {
         const user = await api.getMe(generation);
         await saveCachedUser(user, generation);

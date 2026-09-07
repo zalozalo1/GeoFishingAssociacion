@@ -1,6 +1,7 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Redirect, Tabs } from 'expo-router';
 import { Platform, StyleSheet } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, spacing, type } from '@/constants/theme';
 import { useTranslation } from '@/i18n/use-translation';
@@ -18,17 +19,21 @@ const icons: Record<string, { active: keyof typeof Ionicons.glyphMap; idle: keyo
 
 export default function TabsLayout() {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   const user = useAuthStore((state) => state.user);
   const chatsQuery = useChatsQuery(user?.status === 'active');
   const totalUnread = chatsQuery.data?.pages[0]?.totalUnread ?? 0;
   if (user?.status !== 'active') return <Redirect href={user ? '/(auth)/pending' : '/(auth)/login'} />;
+  const bottomPadding = Platform.OS === 'ios'
+    ? Math.max(insets.bottom, spacing.xl)
+    : Math.max(insets.bottom, spacing.sm);
 
   return <Tabs
     screenOptions={({ route }) => ({
       headerShown: false,
       tabBarActiveTintColor: colors.primary,
       tabBarInactiveTintColor: colors.faint,
-      tabBarStyle: styles.bar,
+      tabBarStyle: [styles.bar, { height: 52 + bottomPadding, paddingBottom: bottomPadding }],
       tabBarItemStyle: styles.item,
       tabBarLabelStyle: styles.label,
       tabBarHideOnKeyboard: true,
@@ -56,9 +61,7 @@ export default function TabsLayout() {
 
 const styles = StyleSheet.create({
   bar: {
-    height: Platform.OS === 'ios' ? 84 : 68,
     paddingTop: spacing.sm,
-    paddingBottom: Platform.OS === 'ios' ? spacing.xl : spacing.sm,
     backgroundColor: colors.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: colors.border,

@@ -2,10 +2,15 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as Crypto from "expo-crypto";
 import { isRunningInExpoGo } from "expo";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 
 import { registerChatPushDevice, unregisterChatPushDevice } from "./chat-api";
-import { supportsRemoteChatNotifications } from "./chat-notification-runtime";
+import {
+  shouldPresentChatNotification,
+  supportsRemoteChatNotifications,
+  withPushTokenTimeout,
+} from "./chat-notification-runtime";
+import { assertSessionGeneration, getSessionGeneration } from "./token-storage";
 import {
   parseChatNotificationRoute,
   type ChatNotificationRoute,
@@ -34,7 +39,10 @@ function remoteNotificationsAvailable(): boolean {
  */
 function loadNotifications(): Promise<NotificationsModule | null> {
   if (!remoteNotificationsAvailable()) return Promise.resolve(null);
-  notificationsPromise ??= import("expo-notifications").catch(() => null);
+  notificationsPromise ??= import("expo-notifications").catch((error) => {
+    notificationsPromise = null;
+    throw error;
+  });
   return notificationsPromise;
 }
 
@@ -45,26 +53,34 @@ function loadNotifications(): Promise<NotificationsModule | null> {
 export function configureChatNotificationPresentation(): void {
   if (presentationConfigured || !remoteNotificationsAvailable()) return;
   presentationConfigured = true;
-  void loadNotifications().then((Notifications) => {
-    if (!Notifications) {
+  void loadNotifications()
+    .then((Notifications) => {
+      if (!Notifications) {
+        presentationConfigured = false;
+        return;
+      }
+      Notifications.setNotificationHandler({
+        handleNotification: async (notification) => {
+          const route = parseChatNotificationRoute(
+            notification.request.content.data,
+          );
+          const show = shouldPresentChatNotification(
+            route?.params.id ?? null,
+            getCurrentChatRoomId(),
+            AppState.currentState,
+          );
+          return {
+            shouldShowBanner: show,
+            shouldShowList: show,
+            shouldPlaySound: show,
+            shouldSetBadge: true,
+          };
+        },
+      });
+    })
+    .catch(() => {
       presentationConfigured = false;
-      return;
-    }
-    Notifications.setNotificationHandler({
-      handleNotification: async (notification) => {
-        const route = parseChatNotificationRoute(
-          notification.request.content.data,
-        );
-        const show = !route || route.params.id !== getCurrentChatRoomId();
-        return {
-          shouldShowBanner: show,
-          shouldShowList: show,
-          shouldPlaySound: false,
-          shouldSetBadge: true,
-        };
-      },
     });
-  });
 }
 
 async function deviceId(): Promise<string> {
@@ -93,16 +109,22 @@ function easProjectId(): string | null {
 }
 
 /** Permission denial and simulator limitations are valid outcomes, not session errors. */
-export async function registerChatPushNotifications(): Promise<boolean> {
+export async function registerChatPushNotifications(
+  generation = getSessionGeneration(),
+): Promise<boolean> {
+  assertSessionGeneration(generation);
   const platform = Platform.OS;
   if (platform !== "android" && platform !== "ios") return false;
   const Notifications = await loadNotifications();
+  assertSessionGeneration(generation);
   if (!Notifications) return false;
+  configureChatNotificationPresentation();
   if (platform === "android") {
     await Notifications.setNotificationChannelAsync(CHAT_NOTIFICATION_CHANNEL, {
       name: "Chat messages",
       description: "New direct, group, and community chat messages",
       importance: Notifications.AndroidImportance.HIGH,
+      sound: "default",
       vibrationPattern: [0, 200, 120, 200],
       lightColor: "#0A7570",
       showBadge: true,
@@ -112,16 +134,25 @@ export async function registerChatPushNotifications(): Promise<boolean> {
   let permission = await Notifications.getPermissionsAsync();
   if (!notificationPermissionGranted(Notifications, permission))
     permission = await Notifications.requestPermissionsAsync();
+  assertSessionGeneration(generation);
   if (!notificationPermissionGranted(Notifications, permission)) return false;
 
   const projectId = easProjectId();
-  if (!projectId) return false;
-  const pushToken = await Notifications.getExpoPushTokenAsync({ projectId });
-  await registerChatPushDevice({
-    deviceId: await deviceId(),
-    platform,
-    providerToken: pushToken.data,
-  });
+  if (!projectId) throw new Error("Chat push requires an EAS project ID");
+  const pushToken = await withPushTokenTimeout(
+    Notifications.getExpoPushTokenAsync({ projectId }),
+  );
+  assertSessionGeneration(generation);
+  const registrationDeviceId = await deviceId();
+  assertSessionGeneration(generation);
+  await registerChatPushDevice(
+    {
+      deviceId: registrationDeviceId,
+      platform,
+      providerToken: pushToken.data,
+    },
+    generation,
+  );
   return true;
 }
 
@@ -154,25 +185,27 @@ export function listenForChatNotificationRoutes(
   let stopped = false;
   let lastIdentifier: string | null = null;
   let responseSubscription: NotificationSubscription | null = null;
-  void loadNotifications().then((Notifications) => {
-    if (!Notifications || stopped) return;
-    const handle = (response: NotificationResponse | null) => {
-      if (!response || stopped) return;
-      const identifier = response.notification.request.identifier;
-      if (identifier === lastIdentifier) return;
-      const route = routeFromResponse(Notifications, response);
-      if (!route) return;
-      lastIdentifier = identifier;
-      onRoute(route);
-      void Notifications.clearLastNotificationResponse();
-    };
+  void loadNotifications()
+    .then((Notifications) => {
+      if (!Notifications || stopped) return;
+      const handle = (response: NotificationResponse | null) => {
+        if (!response || stopped) return;
+        const identifier = response.notification.request.identifier;
+        if (identifier === lastIdentifier) return;
+        const route = routeFromResponse(Notifications, response);
+        if (!route) return;
+        lastIdentifier = identifier;
+        onRoute(route);
+        void Notifications.clearLastNotificationResponse();
+      };
 
-    responseSubscription =
-      Notifications.addNotificationResponseReceivedListener(handle);
-    void Notifications.getLastNotificationResponseAsync()
-      .then(handle)
-      .catch(() => undefined);
-  });
+      responseSubscription =
+        Notifications.addNotificationResponseReceivedListener(handle);
+      void Notifications.getLastNotificationResponseAsync()
+        .then(handle)
+        .catch(() => undefined);
+    })
+    .catch(() => undefined);
   return () => {
     stopped = true;
     responseSubscription?.remove();
@@ -185,10 +218,37 @@ export function listenForChatPushTokenChanges(
 ): () => void {
   let stopped = false;
   let subscription: NotificationSubscription | null = null;
-  void loadNotifications().then((Notifications) => {
-    if (!Notifications || stopped) return;
-    subscription = Notifications.addPushTokenListener(onChange);
-  });
+  void loadNotifications()
+    .then((Notifications) => {
+      if (!Notifications || stopped) return;
+      subscription = Notifications.addPushTokenListener(onChange);
+    })
+    .catch(() => undefined);
+  return () => {
+    stopped = true;
+    subscription?.remove();
+  };
+}
+
+/** Receiving a banner must update unread badges/previews even outside the chat tab. */
+export function listenForChatNotifications(
+  onChat: (chatId: string) => void,
+): () => void {
+  let stopped = false;
+  let subscription: NotificationSubscription | null = null;
+  void loadNotifications()
+    .then((Notifications) => {
+      if (!Notifications || stopped) return;
+      subscription = Notifications.addNotificationReceivedListener(
+        (notification) => {
+          const route = parseChatNotificationRoute(
+            notification.request.content.data,
+          );
+          if (route && !stopped) onChat(route.params.id);
+        },
+      );
+    })
+    .catch(() => undefined);
   return () => {
     stopped = true;
     subscription?.remove();

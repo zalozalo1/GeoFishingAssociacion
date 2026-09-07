@@ -252,8 +252,8 @@ dev = [
     { name = "pytest", specifier = "==9.1.1" },
     { name = "pytest-asyncio", specifier = "==1.4.0" },
     { name = "ruff", specifier = "==0.16.2" },
-    { name = "workers-py", specifier = "==1.16.2" },
-    { name = "workers-runtime-sdk", specifier = "==1.6.13" },
+    { name = "workers-py", specifier = "==1.17.1" },
+    { name = "workers-runtime-sdk", specifier = "==1.8.2" },
 ]
 
 [[package]]
@@ -683,7 +683,7 @@ wheels = [
 
 [[package]]
 name = "workers-py"
-version = "1.16.2"
+version = "1.17.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -693,16 +693,16 @@ dependencies = [
     { name = "rich" },
     { name = "workers-runtime-sdk" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7a/68/b7a0c147a1d41aa7c1b1dfcc23f9509b64c68e68016959bf68e67808f4a1/workers_py-1.16.2.tar.gz", hash = "sha256:82c78a890e94e5079903dbc20a6e3c049a974cecd44143f0ea9219479e2f4a21", size = 139164, upload-time = "2026-08-04T03:12:48.117Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7d/c1/0567225d5e61214b568d0f9a61747c6453d71b7706ef4fa4df931757e4d4/workers_py-1.17.1.tar.gz", hash = "sha256:149e4ca2ac02f50d9f7c8f79bf92ac7472b374055ec22273899308e27d9c3212", size = 71047, upload-time = "2026-08-31T15:01:29.471Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5d/84/bad529c5a07702d59d49fa0483d77de53f0329703671b8414aba84aeccfc/workers_py-1.16.2-py3-none-any.whl", hash = "sha256:c35cfd01b37988f22dda1811a968700315ca37d4a0b79086d553778e0231d994", size = 16534, upload-time = "2026-08-04T03:12:46.578Z" },
+    { url = "https://files.pythonhosted.org/packages/64/41/2cb5176a2c867ae02cc2f969e1e9d7dac67035de6a13f2a1de02fc054f07/workers_py-1.17.1-py3-none-any.whl", hash = "sha256:60eab58bda4e22668074dd2ef5b31f9d0e69cc639f2c8b8733261bc438b41fc0", size = 17158, upload-time = "2026-08-31T15:01:27.199Z" },
 ]
 
 [[package]]
 name = "workers-runtime-sdk"
-version = "1.6.13"
+version = "1.8.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/1e/08/cbb240b7ae4b468c196b06304f15b6f1297a7b19864711ab7fdbd0e681fd/workers_runtime_sdk-1.6.13.tar.gz", hash = "sha256:26262b49696252f4216cc8f95d35f51bb8dd3e9ba83c9b36df735fcc4966ab87", size = 120289, upload-time = "2026-08-12T03:35:58.751Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b1/57/cd464d50249e7e27f01127f17efecb809ce7d1faeda3a131861a0d9c25e8/workers_runtime_sdk-1.8.2.tar.gz", hash = "sha256:b3d0661a5bf4d46846a2690e80a1393a8f9394867e3798c95fa06d00dd716d52", size = 134572, upload-time = "2026-08-31T15:01:30.473Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/49/bc/2f676f7f4b0ffadc3737098f12ae3ad02b47003b17d2bc3657c9e8c526bc/workers_runtime_sdk-1.6.13-py3-none-any.whl", hash = "sha256:bc76862651bea761ed14bce80afce104e2d8e73cae8b1069e76c789c38a8308d", size = 34448, upload-time = "2026-08-12T03:35:57.376Z" },
+    { url = "https://files.pythonhosted.org/packages/51/d9/b7632ded6d27edbaa4c9cad5cc104aba6cfa3bb2d93551d216b170834dbb/workers_runtime_sdk-1.8.2-py3-none-any.whl", hash = "sha256:45a429b71270d58923297fb9ffd34f3636e10bdebfcfa74e570da42d73117d7e", size = 35569, upload-time = "2026-08-31T15:01:28.433Z" },
 ]

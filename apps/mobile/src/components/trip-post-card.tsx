@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
@@ -126,8 +126,8 @@ function TripPostCardView({
       accessibilityRole="button"
       onPress={handlePhotoTap}
     >
-      {/* A card in a scrolling feed never mounts a player: a clip cover is a still frame
-          with a play badge, and tapping it opens the trip, where playback belongs. */}
+      {/* A clip cover renders one paused frame with a play badge. Tapping it opens the
+          trip, where playback controls belong. */}
       {item.coverMediaKind === 'video' ? <View style={[styles.media, styles.videoCover]}>
         <AuthenticatedVideo
           accessibilityLabel={t('Video from the trip at %{spot} by %{name}', {

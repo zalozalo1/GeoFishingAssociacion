@@ -249,10 +249,12 @@ async def messages(
     before: int | None = Query(default=None, ge=1),
     limit: int = Query(default=40, ge=1, le=MAX_MESSAGE_PAGE),
 ) -> ChatMessageListResponse:
-    items, next_before = await chat_call(
+    items, next_before, latest_event_sequence = await chat_call(
         services.chats.messages(str(chat_id), user["id"], before, limit)
     )
-    return ChatMessageListResponse(items=items, next_before=next_before)
+    return ChatMessageListResponse(
+        items=items, next_before=next_before, latest_event_sequence=latest_event_sequence
+    )
 
 
 @router.put(

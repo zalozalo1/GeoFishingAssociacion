@@ -30,7 +30,7 @@ function RootNavigator() {
   const hydratePreferences = usePreferencesStore((state) => state.hydrate);
   const preferencesHydrated = usePreferencesStore((state) => state.hydrated);
   const { t } = useTranslation();
-  useChatNotifications(user?.status === 'active' ? user.id : null);
+  useChatNotifications(ready && preferencesHydrated && !verificationError && user?.status === 'active' ? user.id : null);
   useEffect(() => { void bootstrap(); }, [bootstrap]);
   // Device preferences are not part of the session, so they load alongside it rather than
   // after it: they decide what the first screen renders, signed in or not.

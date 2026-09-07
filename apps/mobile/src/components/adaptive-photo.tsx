@@ -22,8 +22,8 @@ interface AdaptivePhotoProps {
 }
 
 /**
- * Renders a trip photo at its own shape: the frame starts at a neutral ratio and settles on the
- * image's real proportions as soon as it loads, so portrait and landscape shots both stay uncropped.
+ * Renders a trip photo inside a bounded feed frame. Extremely tall or wide images use
+ * letterboxing instead of losing their edges, while ordinary images settle into their own ratio.
  */
 export function AdaptivePhoto({ ownerId, photoId, version = 1, ...props }: AdaptivePhotoProps) {
   const cacheKey = `${ownerId}:${photoId}:${version}`;
@@ -47,7 +47,7 @@ function MeasuredPhoto({ accessibilityLabel, cacheKey, ownerId, photoId, version
   return <View style={[style, { aspectRatio }]}>
     <AuthenticatedImage
       accessibilityLabel={accessibilityLabel}
-      contentFit="cover"
+      contentFit="contain"
       onLoad={handleLoad}
       ownerId={ownerId}
       photoId={photoId}

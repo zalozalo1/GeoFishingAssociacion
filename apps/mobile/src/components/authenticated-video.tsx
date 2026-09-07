@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
@@ -11,7 +11,7 @@ import { getAccessTokenSnapshot, subscribeToAccessToken } from '@/services/token
 interface AuthenticatedVideoProps {
   accessibilityLabel: string;
   photoId: string;
-  /** `true` mounts a player with controls; `false` shows only the poster and a play badge. */
+  /** `true` enables playback after a tap; `false` renders a paused authenticated preview. */
   playable?: boolean;
   style?: StyleProp<ViewStyle>;
 }
@@ -19,21 +19,60 @@ interface AuthenticatedVideoProps {
 /**
  * A trip video, fetched through the same authenticated media endpoint as the photos.
  *
- * Playback stays opt-in. A player is a real resource -- a decoder, a surface and a network
- * reader -- so a list that mounted one per card would stutter long before it ran out of
- * memory. Until the member taps, this renders a still placeholder and nothing else; the
- * tap is what creates the player, and leaving the screen unmounts it again.
+ * Playback stays opt-in. Feed cards use a paused player so the first real frame is visible
+ * without playing sound or motion; detail screens create the controlled player only after
+ * the member taps.
  */
 export function AuthenticatedVideo({ accessibilityLabel, photoId, playable = true, style }: AuthenticatedVideoProps) {
   const [started, setStarted] = useState(false);
-  if (!playable || !started) {
+  if (!playable) {
+    return <VideoPreview accessibilityLabel={accessibilityLabel} photoId={photoId} style={style} />;
+  }
+  if (!started) {
     return <VideoPoster
       accessibilityLabel={accessibilityLabel}
-      onPress={playable ? () => setStarted(true) : undefined}
+      onPress={() => setStarted(true)}
       style={style}
     />;
   }
   return <VideoStage accessibilityLabel={accessibilityLabel} photoId={photoId} style={style} />;
+}
+
+function useAuthenticatedVideoSource(photoId: string) {
+  const token = useSyncExternalStore(subscribeToAccessToken, getAccessTokenSnapshot, getAccessTokenSnapshot);
+  return useMemo(() => (token ? {
+    uri: apiUrl(`/api/v1/photos/${encodeURIComponent(photoId)}/content`),
+    headers: { Authorization: `Bearer ${token}` },
+    contentType: 'progressive' as const,
+  } : null), [photoId, token]);
+}
+
+function VideoPreview({ accessibilityLabel, photoId, style }: {
+  accessibilityLabel: string;
+  photoId: string;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const source = useAuthenticatedVideoSource(photoId);
+  const player = useVideoPlayer(source, (instance) => {
+    instance.loop = false;
+    instance.muted = true;
+    instance.pause();
+  });
+
+  if (!source) return <VideoPoster accessibilityLabel={accessibilityLabel} style={style} />;
+  return <View accessibilityLabel={accessibilityLabel} style={[styles.poster, style]}>
+    <VideoView
+      contentFit="contain"
+      nativeControls={false}
+      player={player}
+      pointerEvents="none"
+      style={StyleSheet.absoluteFill}
+      surfaceType="textureView"
+    />
+    <View pointerEvents="none" style={styles.previewOverlay}>
+      <View style={styles.previewPlayBadge}><Ionicons color={colors.white} name="play" size={21} /></View>
+    </View>
+  </View>;
 }
 
 function VideoStage({ accessibilityLabel, photoId, style }: {
@@ -41,14 +80,9 @@ function VideoStage({ accessibilityLabel, photoId, style }: {
   photoId: string;
   style?: StyleProp<ViewStyle>;
 }) {
-  const token = useSyncExternalStore(subscribeToAccessToken, getAccessTokenSnapshot, getAccessTokenSnapshot);
   // Media bytes are behind the same bearer-token endpoint as the photos, and `expo-video`
   // sends the headers with its own request rather than through a signed URL.
-  const source = useMemo(() => (token ? {
-    uri: apiUrl(`/api/v1/photos/${encodeURIComponent(photoId)}/content`),
-    headers: { Authorization: `Bearer ${token}` },
-    contentType: 'progressive' as const,
-  } : null), [photoId, token]);
+  const source = useAuthenticatedVideoSource(photoId);
 
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = false;
@@ -100,5 +134,14 @@ const styles = StyleSheet.create({
     borderWidth: 2, borderColor: colors.onDarkSoft, alignItems: 'center', justifyContent: 'center',
   },
   posterText: { ...type.caption, fontWeight: '700', color: colors.onDarkSoft },
+  previewOverlay: {
+    ...StyleSheet.absoluteFill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewPlayBadge: {
+    width: 48, height: 48, borderRadius: 24, backgroundColor: colors.scrimSoft,
+    borderWidth: 1, borderColor: colors.onDarkSoft, alignItems: 'center', justifyContent: 'center',
+  },
   pressed: { opacity: 0.85 },
 });

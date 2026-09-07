@@ -459,7 +459,7 @@ export const ka = {
   'React': 'რეაქცია',
   'Shows how the club reacted': 'აჩვენებს კლუბის რეაქციებს',
   'Choose a reaction': 'აირჩიეთ რეაქცია',
-  'Hold and slide to choose another reaction': 'სხვა რეაქციის ასარჩევად გააჩერეთ და გადაუსვით',
+  'Hold to choose another reaction': 'სხვა რეაქციის ასარჩევად გააჩერეთ',
 
   // Pickers and maps
   'Choose your baits': 'აირჩიეთ სატყუარები',

@@ -550,13 +550,16 @@ class ChatRepository:
 
     async def messages(
         self, chat_id: str, user_id: str, before: int | None, limit: int
-    ) -> tuple[list[dict[str, Any]], int | None]:
-        await self.access(chat_id, user_id)
+    ) -> tuple[list[dict[str, Any]], int | None, int]:
+        access = await self.access(chat_id, user_id)
+        # Capture before reading messages: catch-up may replay an intervening write,
+        # but must never skip one missing from this snapshot.
+        latest_event_sequence = max(0, int(access["next_event_seq"]) - 1)
         rows = await self._message_rows(chat_id, before=before, limit=limit + 1)
         selected = rows[:limit]
         items = await self._hydrate_messages(selected, user_id)
         next_before = int(selected[-1]["message_seq"]) if len(rows) > limit and selected else None
-        return items, next_before
+        return items, next_before, latest_event_sequence
 
     async def message(self, chat_id: str, message_id: str, user_id: str) -> dict[str, Any]:
         await self.access(chat_id, user_id)

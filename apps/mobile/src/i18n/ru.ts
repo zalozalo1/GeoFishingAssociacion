@@ -435,7 +435,7 @@ export const ru: Record<TranslationKey, string> = {
   'React': 'Реагировать',
   'Shows how the club reacted': 'Показывает реакции клуба',
   'Choose a reaction': 'Выбрать реакцию',
-  'Hold and slide to choose another reaction': 'Удерживайте и проведите, чтобы выбрать другую реакцию',
+  'Hold to choose another reaction': 'Удерживайте, чтобы выбрать другую реакцию',
 
   'Choose your baits': 'Выберите наживки',
   '%{selected}/%{max} selected': 'Выбрано %{selected}/%{max}',

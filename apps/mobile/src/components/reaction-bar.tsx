@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
@@ -7,13 +7,10 @@ import {
   StyleSheet,
   Text,
   View,
-  type GestureResponderEvent,
 } from 'react-native';
 
 import {
   PinnedReactionTray,
-  ReactionTray,
-  slotAtPoint,
   TRAY_GAP,
   TRAY_HEIGHT,
   TRAY_WIDTH,
@@ -26,15 +23,6 @@ import { useTranslation } from '@/i18n/use-translation';
 import { REACTIONS, type Reaction, type ReactionCount } from '@/types/models';
 
 export { reactionLabel };
-
-/**
- * How long a press must be held before the island opens instead of counting as a tap.
- * Kept short because an iOS scroll view sits on a new touch for a moment before handing
- * it over, and that wait is added to this one.
- */
-const HOLD_MS = 160;
-/** Movement that turns a press into an aim rather than a tap. */
-const AIM_SLOP = 6;
 
 interface ReactionBarProps {
   reactionCount: number;
@@ -52,44 +40,26 @@ interface ReactionBarProps {
  *
  * Two rows, because they answer different questions: the first says what the club already
  * thought of this trip and is tappable for the detail, the second is where this member
- * adds their own. A tap applies the default reaction. Holding floats the full set just
- * above the button and keeps following the same finger, so sliding onto a reaction and
- * letting go picks it. Letting go without aiming leaves the island up and tappable rather
- * than snatching it away, and so does a scroll that interrupts the drag.
+ * adds their own. A tap applies the default reaction and a hold opens the full set in a
+ * modal tray. Using Pressable for both gestures is important on Android: Samsung's scroll
+ * containers can terminate raw responder gestures before their release handler fires.
  */
-/**
- * `drag` follows a finger that is still down; `pinned` is the same island left standing
- * once it is not, which is the only state that can take taps of its own.
- */
-type TrayMode = 'closed' | 'drag' | 'pinned';
-
 export function ReactionBar({
   reactionCount, commentCount, viewerReaction, summary, onReact, onOpenComments, onOpenBreakdown,
 }: ReactionBarProps) {
   const { language, t } = useTranslation();
-  const [trayMode, setTrayMode] = useState<TrayMode>('closed');
+  const [trayOpen, setTrayOpen] = useState(false);
   const [bounds, setBounds] = useState<TrayBounds | null>(null);
-  const [hovered, setHovered] = useState<number | null>(null);
-  const [pressing, setPressing] = useState(false);
   const [pop] = useState(() => new Animated.Value(0));
   const actionsRef = useRef<View>(null);
-  const boundsRef = useRef<TrayBounds | null>(null);
-  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const aimingRef = useRef(false);
-  const startRef = useRef({ x: 0, y: 0 });
+  const longPressTriggered = useRef(false);
   const previousReaction = useRef(viewerReaction);
   const active = viewerReaction ? reactionStyles[viewerReaction] : null;
 
-  // The gesture handlers read the live values through refs, so a re-render mid-drag
-  // cannot hand them a stale reaction or an already-closed island.
-  const trayModeRef = useRef<TrayMode>('closed');
   const viewerReactionRef = useRef(viewerReaction);
   const onReactRef = useRef(onReact);
-  useEffect(() => { trayModeRef.current = trayMode; }, [trayMode]);
   useEffect(() => { viewerReactionRef.current = viewerReaction; }, [viewerReaction]);
   useEffect(() => { onReactRef.current = onReact; }, [onReact]);
-
-  useEffect(() => () => { if (holdTimer.current) clearTimeout(holdTimer.current); }, []);
 
   useEffect(() => {
     if (previousReaction.current === viewerReaction) return;
@@ -111,9 +81,7 @@ export function ReactionBar({
   }, [t]);
 
   const closeTray = useCallback(() => {
-    aimingRef.current = false;
-    setTrayMode('closed');
-    setHovered(null);
+    setTrayOpen(false);
   }, []);
 
   const openTray = useCallback(() => {
@@ -125,78 +93,18 @@ export function ReactionBar({
         width: Math.min(TRAY_WIDTH, width),
         height: TRAY_HEIGHT,
       };
-      boundsRef.current = box;
-      aimingRef.current = false;
       setBounds(box);
-      setTrayMode('drag');
-      setHovered(null);
+      setTrayOpen(true);
     });
   }, []);
 
-  /** Leaves the island standing where it is, ready to be tapped. */
-  const pinTray = useCallback(() => {
-    aimingRef.current = false;
-    setHovered(null);
-    setTrayMode((mode) => (mode === 'drag' ? 'pinned' : mode));
-  }, []);
-
-  /** Applies the reaction the finger came to rest on, toggling one already given. */
+  /** Applies the selected reaction, toggling one already given. */
   const pickSlot = useCallback((slot: number) => {
     closeTray();
     const reaction = REACTIONS[slot];
     if (!reaction) return;
     apply(viewerReactionRef.current === reaction ? null : reaction);
   }, [apply, closeTray]);
-
-  const beginPress = useCallback((event: GestureResponderEvent) => {
-    const { pageX, pageY } = event.nativeEvent;
-    startRef.current = { x: pageX, y: pageY };
-    aimingRef.current = false;
-    setPressing(true);
-    if (holdTimer.current) clearTimeout(holdTimer.current);
-    holdTimer.current = setTimeout(openTray, HOLD_MS);
-    // Returning true blocks the native scroll view from claiming this touch. Without it
-    // the list snatches the drag the moment the finger moves and the island vanishes
-    // mid-choice; the cost is that a scroll started on this one small button is ignored.
-    return true;
-  }, [openTray]);
-
-  const trackPress = useCallback((event: GestureResponderEvent) => {
-    const { pageX, pageY } = event.nativeEvent;
-    const travel = Math.abs(pageX - startRef.current.x) + Math.abs(pageY - startRef.current.y);
-    if (trayModeRef.current !== 'drag') {
-      // Movement before the tray opens means the member is scrolling, not choosing.
-      if (travel > AIM_SLOP && holdTimer.current) clearTimeout(holdTimer.current);
-      return;
-    }
-    if (!aimingRef.current && travel < AIM_SLOP) return;
-    aimingRef.current = true;
-    setHovered(slotAtPoint(boundsRef.current, pageX, pageY));
-  }, []);
-
-  const endPress = useCallback((event: GestureResponderEvent) => {
-    const { pageX, pageY } = event.nativeEvent;
-    if (holdTimer.current) clearTimeout(holdTimer.current);
-    setPressing(false);
-    if (trayModeRef.current === 'drag') {
-      const slot = aimingRef.current ? slotAtPoint(boundsRef.current, pageX, pageY) : null;
-      // Released without aiming: the island stays up so it can simply be tapped.
-      if (slot == null) pinTray();
-      else pickSlot(slot);
-      return;
-    }
-    if (trayModeRef.current !== 'closed') return;
-    const travel = Math.abs(pageX - startRef.current.x) + Math.abs(pageY - startRef.current.y);
-    if (travel < AIM_SLOP) apply(viewerReactionRef.current ? null : DEFAULT_REACTION);
-  }, [apply, pickSlot, pinTray]);
-
-  // The scrolling list can take the touch away mid-drag. That ends the gesture, not the
-  // member's intent, so the island stays behind rather than vanishing under their finger.
-  const cancelPress = useCallback(() => {
-    if (holdTimer.current) clearTimeout(holdTimer.current);
-    setPressing(false);
-    if (trayModeRef.current === 'drag') pinTray();
-  }, [pinTray]);
 
   const scale = pop.interpolate({ inputRange: [0, 1], outputRange: [1, 1.35] });
   const hasSummary = reactionCount > 0 || commentCount > 0;
@@ -226,26 +134,26 @@ export function ReactionBar({
     </View> : null}
 
     <View collapsable={false} ref={actionsRef} style={styles.actions}>
-      <View
+      <Pressable
         accessibilityActions={[{ name: 'longpress', label: t('Choose a reaction') }]}
-        accessibilityHint={t('Hold and slide to choose another reaction')}
+        accessibilityHint={t('Hold to choose another reaction')}
         accessibilityLabel={active ? t('%{reaction}, added', { reaction: t(active.label) }) : t('React')}
         accessibilityRole="button"
         accessibilityState={{ selected: Boolean(viewerReaction) }}
         onAccessibilityAction={(event) => {
-          // A drag is not available to a screen reader, so the action opens the sheet,
-          // where every reaction is a full row.
-          if (event.nativeEvent.actionName === 'longpress') onOpenBreakdown?.();
+          if (event.nativeEvent.actionName === 'longpress') openTray();
         }}
-        onResponderGrant={beginPress}
-        onResponderMove={trackPress}
-        onResponderRelease={endPress}
-        onResponderTerminate={cancelPress}
-        // A scroll that begins on this button belongs to the list behind it — but once the
-        // island is open the drag is a choice being made, and the list may not take it.
-        onResponderTerminationRequest={() => trayModeRef.current === 'closed'}
-        onStartShouldSetResponder={() => true}
-        style={[styles.action, pressing && styles.actionPressed]}
+        delayLongPress={280}
+        onLongPress={() => {
+          longPressTriggered.current = true;
+          openTray();
+        }}
+        onPress={() => {
+          if (longPressTriggered.current) return;
+          apply(viewerReactionRef.current ? null : DEFAULT_REACTION);
+        }}
+        onPressIn={() => { longPressTriggered.current = false; }}
+        style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
       >
         <Animated.View style={{ transform: [{ scale }] }}>
           <Ionicons
@@ -257,7 +165,7 @@ export function ReactionBar({
         <Text numberOfLines={1} style={[styles.actionLabel, active ? { color: active.tint } : null]}>
           {active ? t(active.label) : t('React')}
         </Text>
-      </View>
+      </Pressable>
 
       <Pressable
         accessibilityLabel={t('Comment')}
@@ -269,10 +177,9 @@ export function ReactionBar({
         <Text numberOfLines={1} style={styles.actionLabel}>{t('Comment')}</Text>
       </Pressable>
 
-      {trayMode === 'drag' ? <ReactionTray hovered={hovered} viewerReaction={viewerReaction} /> : null}
     </View>
 
-    {trayMode === 'pinned' && bounds ? <PinnedReactionTray
+    {trayOpen && bounds ? <PinnedReactionTray
       bounds={bounds}
       onDismiss={closeTray}
       onPick={pickSlot}

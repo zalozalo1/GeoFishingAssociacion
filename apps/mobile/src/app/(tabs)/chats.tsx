@@ -1,5 +1,5 @@
 import { router } from "expo-router";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -27,6 +27,7 @@ export default function ChatsScreen() {
   const { t } = useTranslation();
   const user = useAuthStore((state) => state.user);
   const query = useChatsQuery(Boolean(user));
+  const [refreshing, setRefreshing] = useState(false);
   const chats = useMemo(() => {
     const byId = new Map<string, ChatSummary>();
     for (const chat of query.data?.pages.flatMap((page) => page.items) ?? [])
@@ -109,8 +110,11 @@ export default function ChatsScreen() {
         onEndReachedThreshold={0.5}
         refreshControl={
           <RefreshControl
-            onRefresh={() => void query.refetch()}
-            refreshing={query.isRefetching && !query.isFetchingNextPage}
+            onRefresh={() => {
+              setRefreshing(true);
+              void query.refetch().finally(() => setRefreshing(false));
+            }}
+            refreshing={refreshing}
             tintColor={colors.primary}
           />
         }

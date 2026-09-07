@@ -1,10 +1,11 @@
 import json
+import math
 import secrets
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from typing import Any
 
-from geofishing_api.time import isoformat, utc_now
+from geofishing_api.time import isoformat, parse_datetime, utc_now
 
 EXPO_BATCH = 100
 D1_MAX_BOUND_PARAMETERS = 100
@@ -36,7 +37,7 @@ async def _json(response: Any) -> dict[str, Any]:
 
 def _ensure_success(response: Any) -> None:
     """Treat an explicit non-2xx provider response as retryable delivery failure."""
-    status = getattr(response, "status", None)
+    status = getattr(response, "status", None) or getattr(response, "status_code", None)
     if status is not None and not 200 <= int(status) < 300:
         raise RuntimeError(f"Expo request failed with HTTP {int(status)}")
 
@@ -129,8 +130,8 @@ def _receipt_retry_statements(
 
 async def drain_push_outbox(services, fetcher: Fetcher) -> dict[str, int]:
     """Send at most one room event / 100 devices without delaying message acknowledgement."""
-    if not services.settings.expo_access_token:
-        return {"push_outbox": 0, "push_devices": 0, "retry_after_seconds": 0}
+    # Expo's access token is optional unless enhanced push security is enabled for the
+    # project. `_headers` adds it when configured; its absence must not strand the queue.
     now_value = utc_now()
     now = isoformat(now_value)
     claim_token = secrets.token_urlsafe(24)
@@ -155,7 +156,16 @@ async def drain_push_outbox(services, fetcher: Fetcher) -> dict[str, int]:
     )
     outbox = claim[0].rows[0] if claim and claim[0].rows else None
     if outbox is None:
-        return {"push_outbox": 0, "push_devices": 0, "retry_after_seconds": 0}
+        # Keep a durable wake-up for delayed retries and abandoned claims, even when
+        # another room wakes the coordinator before that work becomes eligible.
+        pending = await services.db.fetch_one(
+            "SELECT MIN(CASE WHEN claimed_until>available_at THEN claimed_until "
+            "ELSE available_at END) AS next_at FROM chat_push_outbox "
+            "WHERE delivered_at IS NULL AND attempts<?", (MAX_OUTBOX_ATTEMPTS,),
+        )
+        next_at = parse_datetime(pending["next_at"]) if pending and pending["next_at"] else None
+        retry_after = max(1, math.ceil((next_at - now_value).total_seconds())) if next_at else 0
+        return {"push_outbox": 0, "push_devices": 0, "retry_after_seconds": retry_after}
     devices = await services.db.fetch_all(
         """
         SELECT d.user_id,d.device_id,d.provider_token,e.actor_user_id
@@ -203,6 +213,8 @@ async def drain_push_outbox(services, fetcher: Fetcher) -> dict[str, int]:
             "title": "GeoFishing",
             "body": "You have a new chat message",
             "channelId": "chat-messages",
+            "priority": "high",
+            "sound": "default",
             "data": {
                 "type": "chat.message",
                 "chat_id": outbox["chat_id"],
@@ -224,18 +236,20 @@ async def drain_push_outbox(services, fetcher: Fetcher) -> dict[str, int]:
         if not isinstance(tickets, list) or len(tickets) != len(devices):
             raise ValueError("Expo returned an invalid ticket batch")
     except Exception as exc:
-        retry_at = isoformat(utc_now() + timedelta(minutes=1))
+        retry_seconds = min(300, 5 * 2 ** int(outbox["attempts"]))
+        retry_at = isoformat(utc_now() + timedelta(seconds=retry_seconds))
         await services.db.execute(
             "UPDATE chat_push_outbox SET attempts=attempts+1,last_error=?,available_at=?,"
             "claim_token=NULL,claimed_until=NULL "
             "WHERE id=? AND claim_token=? AND delivered_at IS NULL",
             (str(exc)[:1000], retry_at, outbox["id"], claim_token),
         )
-        return {"push_outbox": 0, "push_devices": 0, "retry_after_seconds": 60}
+        return {"push_outbox": 0, "push_devices": 0, "retry_after_seconds": retry_seconds}
 
     receipt_at = isoformat(utc_now() + RECEIPT_DELAY)
     receipt_rows: list[tuple[Any, ...]] = []
     invalid_device_keys: list[tuple[str, str]] = []
+    retry_devices = False
     for device, ticket in zip(devices, tickets, strict=True):
         status = ticket.get("status") if isinstance(ticket, dict) else "error"
         raw_ticket_id = ticket.get("id") if isinstance(ticket, dict) else None
@@ -243,6 +257,10 @@ async def drain_push_outbox(services, fetcher: Fetcher) -> dict[str, int]:
         details = ticket.get("details") if isinstance(ticket, dict) else None
         raw_error = details.get("error") if isinstance(details, dict) else None
         error = raw_error if isinstance(raw_error, str) else None
+        if error in {"MessageRateExceeded", "ExpoServerError"}:
+            # Save successful tickets below, then retry only recipients without one.
+            retry_devices = True
+            continue
         if status == "ok" and ticket_id:
             receipt_status = "pending"
             detail = None
@@ -269,7 +287,21 @@ async def drain_push_outbox(services, fetcher: Fetcher) -> dict[str, int]:
         *_receipt_insert_statements(receipt_rows),
         *_disable_device_statements(invalid_device_keys, now),
     ]
-    if len(devices) < EXPO_BATCH:
+    retry_seconds = min(300, 5 * 2 ** int(outbox["attempts"])) if retry_devices else 0
+    if retry_devices:
+        statements.append(
+            (
+                "UPDATE chat_push_outbox SET attempts=attempts+1,last_error=?,available_at=?,"
+                "claim_token=NULL,claimed_until=NULL WHERE id=? AND claim_token=? "
+                "AND delivered_at IS NULL",
+                (
+                    "Expo temporarily rejected a notification",
+                    isoformat(utc_now() + timedelta(seconds=retry_seconds)),
+                    outbox["id"], claim_token,
+                ),
+            )
+        )
+    elif len(devices) < EXPO_BATCH:
         statements.append(
             (
                 "UPDATE chat_push_outbox SET delivered_at=?,attempts=0,last_error=NULL,claim_token=NULL,"
@@ -286,12 +318,10 @@ async def drain_push_outbox(services, fetcher: Fetcher) -> dict[str, int]:
             )
         )
     await services.db.batch(statements)
-    return {"push_outbox": 1, "push_devices": len(devices), "retry_after_seconds": 0}
+    return {"push_outbox": 1, "push_devices": len(devices), "retry_after_seconds": retry_seconds}
 
 
 async def check_push_receipts(services, fetcher: Fetcher) -> dict[str, int]:
-    if not services.settings.expo_access_token:
-        return {"push_receipts": 0, "invalid_push_devices": 0}
     now = isoformat(utc_now())
     rows = await services.db.fetch_all(
         "SELECT * FROM chat_push_receipts WHERE status='pending' AND available_at<=? "

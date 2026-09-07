@@ -6,8 +6,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
-import asgi
-from workers import DurableObject, Response, WorkerEntrypoint
+from workers import DurableObject, Response, WorkerEntrypoint, asgi
 
 from geofishing_api.chat_push import check_push_receipts, drain_push_outbox
 from geofishing_api.chat_repository import COMMUNITY_CHAT_ID
@@ -47,6 +46,32 @@ def env_value(env: Any, name: str, default: Any = None) -> Any:
     if hasattr(value, "to_py"):
         value = value.to_py()
     return value
+
+
+def structured_clone_value(value: dict[str, Any]):
+    """Convert Python dictionaries before passing them to structured-clone APIs."""
+    from js import Object
+    from pyodide.ffi import to_js
+
+    return to_js(value, dict_converter=Object.fromEntries)
+
+
+def valid_websocket_close_code(code: int) -> bool:
+    """Return whether a received close code may be sent in a close frame."""
+    return code in {
+        1000,
+        1001,
+        1002,
+        1003,
+        1007,
+        1008,
+        1009,
+        1010,
+        1011,
+        1012,
+        1013,
+        1014,
+    } or 3000 <= code <= 4999
 
 
 def smtp_settings(env: Any) -> dict[str, Any]:
@@ -505,6 +530,9 @@ class PhotoIoDurableObject(DurableObject):
 class ApiRuntimeDurableObject(DurableObject):
     """Run every remaining FastAPI route outside the top-level Free CPU budget."""
 
+    async def warm(self) -> None:
+        """Private Cron RPC that keeps the general API isolate ready for members."""
+
     async def _notify_redacted_chat(self, report_id: str) -> None:
         """Signal the owning room after the general API transaction has committed."""
         try:
@@ -538,25 +566,22 @@ class ApiRuntimeDurableObject(DurableObject):
         response = await asgi.fetch(asgi_app, request, self.env)
         report_id = admin_chat_report_redaction_id(request)
         if report_id is not None and 200 <= int(response.status) < 300:
-            notification = self._notify_redacted_chat(report_id)
-            wait_until = getattr(self.ctx, "waitUntil", None)
-            if callable(wait_until):
-                wait_until(notification)
-            else:
-                await notification
+            await self._notify_redacted_chat(report_id)
         return response
 
 
 class PushDeliveryDurableObject(DurableObject):
     """Serialize global Expo outbox work away from latency-sensitive chat rooms."""
 
-    def _set_alarm(self, delay_seconds: float) -> None:
-        self.ctx.storage.setAlarm(int((time.time() + delay_seconds) * 1000))
+    async def _set_alarm(self, delay_seconds: float) -> None:
+        await self.ctx.storage.setAlarm(int((time.time() + delay_seconds) * 1000))
 
     async def schedule_delivery(self) -> None:
         """Private RPC used by room writes and Cron recovery to wake the outbox."""
-        if await self.ctx.storage.getAlarm() is None:
-            self._set_alarm(0)
+        scheduled = await self.ctx.storage.getAlarm()
+        # A new message must not sit behind another room's provider retry backoff.
+        if scheduled is None or scheduled > int(time.time() * 1000) + 1000:
+            await self._set_alarm(0)
 
     async def scheduled_maintenance(self) -> None:
         """Run one bounded receipt/retention pass and make sure delivery is awake."""
@@ -577,15 +602,15 @@ class PushDeliveryDurableObject(DurableObject):
             # Alarms only receive a finite automatic retry budget. Explicitly leave a
             # future alarm behind so a longer D1/provider incident cannot strand work.
             logger.exception("Alarm-driven chat push delivery failed")
-            self._set_alarm(_PUSH_ALARM_RETRY_SECONDS)
+            await self._set_alarm(_PUSH_ALARM_RETRY_SECONDS)
             return
         retry_after = int(result.get("retry_after_seconds") or 0)
         if retry_after > 0:
-            self._set_alarm(retry_after)
+            await self._set_alarm(retry_after)
         elif result["push_outbox"] or result["push_devices"]:
             # A full provider batch may have more recipients, and a completed row may
             # be followed by another outbox row. One empty pass ends the chain.
-            self._set_alarm(0)
+            await self._set_alarm(0)
 
 
 class ChatRoomDurableObject(DurableObject):
@@ -701,13 +726,15 @@ class ChatRoomDurableObject(DurableObject):
         client, server = WebSocketPair.new().object_values()
         self.ctx.acceptWebSocket(server)
         server.serializeAttachment(
-            {
-                "user_id": result.rows[0]["user_id"],
-                "display_name": identity["name"],
-                "connection_id": hashlib.sha256(ticket_values[0].encode()).hexdigest()[:16],
-                "session_expires_at": time.time() + _CHAT_CONNECTION_SECONDS,
-                "last_typing_at": 0.0,
-            }
+            structured_clone_value(
+                {
+                    "user_id": result.rows[0]["user_id"],
+                    "display_name": identity["name"],
+                    "connection_id": hashlib.sha256(ticket_values[0].encode()).hexdigest()[:16],
+                    "session_expires_at": time.time() + _CHAT_CONNECTION_SECONDS,
+                    "last_typing_at": 0.0,
+                }
+            )
         )
         return Response(
             None,
@@ -743,9 +770,11 @@ class ChatRoomDurableObject(DurableObject):
                 and room_id is not None
                 and path == f"/api/v1/chats/{room_id}/messages"
             ):
-                wait_until = getattr(self.ctx, "waitUntil", None)
-                if callable(wait_until):
-                    wait_until(self._schedule_push_delivery())
+                # Confirm the durable wake-up before acknowledging the write. Passing
+                # a bare Python coroutine to JS waitUntil destroys its borrowed proxy
+                # before it runs, silently leaving delivery to the five-minute Cron.
+                # This RPC only persists an alarm; Expo delivery runs in that alarm.
+                await self._schedule_push_delivery()
         return response
 
     async def webSocketMessage(self, ws, message):
@@ -781,7 +810,7 @@ class ChatRoomDurableObject(DurableObject):
             return
         attachment["last_typing_at"] = now
         attachment["display_name"] = identity["name"]
-        ws.serializeAttachment(attachment)
+        ws.serializeAttachment(structured_clone_value(attachment))
         self._broadcast(
             {
                 "type": "typing",
@@ -794,7 +823,11 @@ class ChatRoomDurableObject(DurableObject):
 
     async def webSocketClose(self, ws, code, reason, was_clean):
         self._broadcast_typing_stopped(ws)
-        ws.close(code, reason)
+        # Newer runtimes auto-reply before invoking this handler. Calling close is
+        # harmless there and preserves a complete handshake on Python runtimes that
+        # have not yet adopted that behavior. Never echo reserved codes such as 1006.
+        if valid_websocket_close_code(code):
+            ws.close(code, reason)
 
     async def webSocketError(self, ws, error):
         _ = error
@@ -846,8 +879,18 @@ class Default(WorkerEntrypoint):
             return service_unavailable_response("API service unavailable", request, self.env)
 
     async def scheduled(self, _controller, env, _ctx):
+        # Current Python Workers production may populate the entrypoint binding
+        # while passing None for the documented env argument. Support both forms.
+        event_env = env if env is not None else self.env
         try:
-            coordinator = env.PUSH_DELIVERY.getByName(_PUSH_DELIVERY_OBJECT_NAME)
+            api_runtime = event_env.API_RUNTIME.getByName(_API_RUNTIME_OBJECT_NAME)
+            await api_runtime.warm()
+        except Exception:
+            # Warming is an optimization. Push delivery and retention still need to
+            # run when this optional pass fails.
+            logger.exception("Scheduled API runtime warm-up failed")
+        try:
+            coordinator = event_env.PUSH_DELIVERY.getByName(_PUSH_DELIVERY_OBJECT_NAME)
             await coordinator.scheduled_maintenance()
         except Exception:
             logger.exception("Scheduled chat delivery/retention pass failed")

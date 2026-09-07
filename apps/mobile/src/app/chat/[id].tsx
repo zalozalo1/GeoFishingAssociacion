@@ -1,4 +1,4 @@
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useQueryClient } from "@tanstack/react-query";
 import * as Crypto from "expo-crypto";
 import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
@@ -48,6 +48,7 @@ import {
   useEditChatMessageMutation,
   useMarkChatReadMutation,
   useMessageReactionMutation,
+  usePendingMessageReactions,
   useReportChatMessageMutation,
   useSendChatMessageMutation,
   useUnsendChatMessageMutation,
@@ -73,6 +74,7 @@ import {
   type ChatAttachmentDraft,
 } from "@/services/chat-media";
 import { validateChatAttachmentSet } from "@/services/chat-media-policy";
+import { overlayPendingReactions } from "@/services/chat-reactions";
 import {
   connectChatRealtime,
   type ChatRealtimeConnection,
@@ -143,15 +145,13 @@ export default function ChatRoomScreen() {
   const isFocused = useIsFocused();
   const client = useQueryClient();
   const detailsQuery = useChatQuery(chatId);
-  // Seed from a details snapshot taken before messages load. Concurrent initial reads can
-  // otherwise advance the event cursor past a message missing from the message snapshot.
-  const messagesQuery = useChatMessagesQuery(
-    detailsQuery.data?.id === chatId ? chatId : undefined,
-  );
+  // Message pages carry their own safe event watermark, so these reads can run together.
+  const messagesQuery = useChatMessagesQuery(chatId);
   const sendMutation = useSendChatMessageMutation(chatId ?? "");
   const editMutation = useEditChatMessageMutation(chatId ?? "");
   const unsendMutation = useUnsendChatMessageMutation(chatId ?? "");
   const reactionMutation = useMessageReactionMutation(chatId ?? "");
+  const pendingReactions = usePendingMessageReactions(chatId ?? "");
   const readMutation = useMarkChatReadMutation(chatId ?? "");
   const reportMutation = useReportChatMessageMutation(chatId ?? "");
   const [draft, setDraft] = useState("");
@@ -201,10 +201,13 @@ export default function ChatRoomScreen() {
 
   const messages = useMemo(
     () =>
-      orderAndDedupeMessages(
-        messagesQuery.data?.pages.flatMap((page) => page.items) ?? [],
+      overlayPendingReactions(
+        orderAndDedupeMessages(
+          messagesQuery.data?.pages.flatMap((page) => page.items) ?? [],
+        ),
+        pendingReactions,
       ),
-    [messagesQuery.data],
+    [messagesQuery.data, pendingReactions],
   );
   const rows = useMemo<MessageRow[]>(
     () => [
@@ -235,11 +238,11 @@ export default function ChatRoomScreen() {
 
   useEffect(() => {
     if (!chatId || !details || !messagesQuery.data) return;
-    seedChatEventCursor(client, chatId, details.latestEventSequence);
+    seedChatEventCursor(client, chatId, messagesQuery.data.pages[0]?.latestEventSequence ?? 0);
   }, [chatId, client, details, messagesQuery.data]);
 
   useEffect(() => {
-    if (!chatId || !user || realtimeChatId !== chatId) return;
+    if (!isFocused || !chatId || !user || realtimeChatId !== chatId) return;
     const activeTypingTimers = typingTimers.current;
     const expireTyping = (userId: string) => {
       const existing = activeTypingTimers.get(userId);
@@ -282,7 +285,7 @@ export default function ChatRoomScreen() {
       activeTypingTimers.clear();
       setTypingUsers(new Map());
     };
-  }, [chatId, client, realtimeChatId, t, user]);
+  }, [chatId, client, isFocused, realtimeChatId, t, user]);
 
   useEffect(() => {
     lastReadRequest.current = 0;
@@ -421,10 +424,10 @@ export default function ChatRoomScreen() {
 
   const react = useCallback(
     async (message: ChatMessage, reaction: ChatReaction | null) => {
+      setActionMessage(null);
+      setActionAnchor(null);
       try {
         await reactionMutation.mutateAsync({ messageId: message.id, reaction });
-        setActionMessage(null);
-        setActionAnchor(null);
       } catch (error) {
         Alert.alert(
           t("Could not save your reaction"),
@@ -639,7 +642,7 @@ export default function ChatRoomScreen() {
           ),
         }}
       />
-      {phase === "waiting" || phase === "connecting" ? (
+      {phase === "waiting" ? (
         <View style={styles.connection}>
           <ActivityIndicator color={colors.warning} size="small" />
           <Text style={styles.connectionText}>{t("Reconnecting…")}</Text>

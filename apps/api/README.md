@@ -26,8 +26,8 @@ official documentation. Runtime pins are in `pyproject.toml`.
 | boto3 (optional R2 S3 adapter)                  |         1.43.70 |
 | pytest / pytest-asyncio                         |   9.1.1 / 1.4.0 |
 | Ruff                                            |          0.16.2 |
-| workers-py / workers-runtime-sdk                | 1.16.2 / 1.6.13 |
-| Wrangler                                        |         4.122.0 |
+| workers-py / workers-runtime-sdk                | 1.17.1 / 1.8.2 |
+| Wrangler                                        |         4.129.0 |
 | uv / Hatchling                                  | 0.12.3 / 1.32.0 |
 
 References: [PyPI](https://pypi.org/),
@@ -539,7 +539,7 @@ hardening paths. See `../../docs/architecture.md` for the evaluated trade-off.
 
 ## Manual Cloudflare setup (do not run until you intend to configure Cloudflare)
 
-1. Install the verified Wrangler 4.122.0 and `uv`, then install the Worker development group:
+1. Install the verified Wrangler 4.129.0 and `uv`, then install the Worker development group:
    `uv sync --group dev`.
 2. Copy `wrangler.toml.example` to `wrangler.toml`.
 3. Manually create D1 and R2 resources, keep R2 public-development/custom-domain access disabled,
@@ -552,9 +552,9 @@ hardening paths. See `../../docs/architecture.md` for the evaluated trade-off.
 4. Review the target account/database and every SQL file, capture a recoverable D1 backup/Time
    Travel point, then use Wrangler's migration ledger rather than executing files ad hoc. From
    `apps/api`, run
-   `npx wrangler@4.122.0 d1 migrations list <database-name> --remote`, inspect the exact pending
+   `npx wrangler@4.129.0 d1 migrations list <database-name> --remote`, inspect the exact pending
    set, and only then approve
-   `npx wrangler@4.122.0 d1 migrations apply <database-name> --remote`. The configured
+   `npx wrangler@4.129.0 d1 migrations apply <database-name> --remote`. The configured
    `d1_migrations` table records successful files and a failed migration is rolled back. Run `list`
    again and explicitly verify the expected tables, refresh-token `issued_at` column, journal
    indexes, foreign-key cascades, and a restore before deployment. Migrations `0007` and `0008` are

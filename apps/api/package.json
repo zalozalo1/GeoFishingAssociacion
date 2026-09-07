@@ -4,6 +4,6 @@
   "private": true,
   "description": "Pins the Wrangler CLI version verified against this app's Python Worker packages.",
   "devDependencies": {
-    "wrangler": "4.122.0"
+    "wrangler": "4.129.0"
   }
 }

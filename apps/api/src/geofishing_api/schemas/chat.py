@@ -105,6 +105,7 @@ class ChatListResponse(BaseModel):
 class ChatMessageListResponse(BaseModel):
     items: list[ChatMessageResponse]
     next_before: int | None = None
+    latest_event_sequence: int = Field(ge=0)
 
 
 class ChatEventResponse(BaseModel):

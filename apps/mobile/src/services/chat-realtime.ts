@@ -32,7 +32,7 @@ let active: { chatId: string; disconnect: () => void } | null = null;
 let currentRoomId: string | null = null;
 
 export function getCurrentChatRoomId(): string | null {
-  return currentRoomId;
+  return AppState.currentState === "active" ? currentRoomId : null;
 }
 
 function parseSignal(raw: unknown): SocketSignal | null {
@@ -79,6 +79,8 @@ export function connectChatRealtime(
   let opening = false;
   let pollingOnly = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let connectionTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastFallbackAt = 0;
   let lastTypingSent = 0;
   let lastTypingValue = false;
   const fallbackTimer = setInterval(() => {
@@ -86,8 +88,10 @@ export function connectChatRealtime(
       !stopped &&
       online &&
       foreground &&
-      socket?.readyState !== WebSocket.OPEN
+      (socket?.readyState !== WebSocket.OPEN ||
+        Date.now() - lastFallbackAt >= 30_000)
     ) {
+      lastFallbackAt = Date.now();
       options.onEventAvailable();
     }
   }, 10_000);
@@ -99,6 +103,8 @@ export function connectChatRealtime(
   };
 
   const closeSocket = () => {
+    if (connectionTimer) clearTimeout(connectionTimer);
+    connectionTimer = null;
     openEpoch += 1;
     opening = false;
     const current = socket;
@@ -146,8 +152,15 @@ export function connectChatRealtime(
         `ticket.${ticket.ticket}`,
       ]);
       socket = next;
+      connectionTimer = setTimeout(() => {
+        if (socket !== next || next.readyState === WebSocket.OPEN) return;
+        closeSocket();
+        scheduleConnect();
+      }, 10_000);
       next.onopen = () => {
         if (socket !== next) return;
+        if (connectionTimer) clearTimeout(connectionTimer);
+        connectionTimer = null;
         attempt = 0;
         options.onPhase?.("open");
         // The event that expired the previous server-side socket is intentionally not
@@ -166,9 +179,15 @@ export function connectChatRealtime(
           );
         }
       };
-      next.onerror = () => undefined;
+      next.onerror = () => {
+        if (socket !== next) return;
+        closeSocket();
+        scheduleConnect();
+      };
       next.onclose = () => {
         if (socket !== next) return;
+        if (connectionTimer) clearTimeout(connectionTimer);
+        connectionTimer = null;
         socket = null;
         openEpoch += 1;
         scheduleConnect();

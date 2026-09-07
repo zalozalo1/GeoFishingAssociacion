@@ -13,9 +13,9 @@ not used.
 | npm | 12.0.2 | Current stable npm; recorded in root `packageManager`. |
 | Python | 3.13.15 | Latest stable patch on the Python line supported by the current Worker/Pyodide dependency graph; pinned in `.python-version`. |
 | uv | 0.12.3 | Current stable Python project/package manager. |
-| Wrangler | 4.122.0 | Current stable Workers CLI. No deployment command is run by this repository. |
-| workers-py | 1.16.2 | Current Python Workers development package. |
-| workers-runtime-sdk | 1.6.13 | Current Python Workers runtime SDK. |
+| Wrangler | 4.129.0 | Current stable Workers CLI. No deployment command is run by this repository. |
+| workers-py | 1.17.1 | Current Python Workers development package. |
+| workers-runtime-sdk | 1.8.2 | Current Python Workers runtime SDK. |
 | Docker Desktop | 4.86.0 | Current stable desktop release used as the Docker/Compose baseline. |
 | Docker Engine | 29.7.2 | Engine bundled with the verified Docker Desktop release. |
 | Docker Compose | 5.3.1 | Current stable Compose plugin included in the verified desktop toolchain. |

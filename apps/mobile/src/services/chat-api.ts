@@ -59,7 +59,8 @@ export async function uploadChatAttachment(
   const webFile =
     Platform.OS === "web"
       ? await fetch(draft.uri).then(async (response) => {
-          if (!response.ok) throw new Error("The selected attachment could not be read");
+          if (!response.ok)
+            throw new Error("The selected attachment could not be read");
           const blob = await response.blob();
           return blob.type === draft.mimeType
             ? blob
@@ -170,10 +171,13 @@ export async function getChatMessages(
   const dto = await apiFetch<{
     items: ChatMessageDto[];
     next_before: number | null;
+    latest_event_sequence?: number;
   }>(`${chatPath(chatId, "/messages")}?${params.toString()}`, { signal });
   return {
     items: dto.items.map(mapChatMessageDto),
     nextBefore: dto.next_before,
+    // Older API deployments safely replay history rather than skip concurrent writes.
+    latestEventSequence: dto.latest_event_sequence ?? 0,
   };
 }
 
@@ -383,11 +387,14 @@ export async function reportChatMessage(
   );
 }
 
-export async function registerChatPushDevice(input: {
-  deviceId: string;
-  platform: "android" | "ios" | "web";
-  providerToken: string;
-}): Promise<void> {
+export async function registerChatPushDevice(
+  input: {
+    deviceId: string;
+    platform: "android" | "ios" | "web";
+    providerToken: string;
+  },
+  generation?: number,
+): Promise<void> {
   await apiFetch(
     `/api/v1/chat-push-devices/${encodeURIComponent(input.deviceId)}`,
     {
@@ -397,6 +404,9 @@ export async function registerChatPushDevice(input: {
         provider_token: input.providerToken,
       }),
     },
+    true,
+    undefined,
+    generation,
   );
 }
 

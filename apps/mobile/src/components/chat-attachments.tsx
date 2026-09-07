@@ -1,10 +1,11 @@
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import {
   setAudioModeAsync,
   useAudioPlayer,
   useAudioPlayerStatus,
 } from "expo-audio";
 import * as Sharing from "expo-sharing";
+import { useVideoPlayer, VideoView } from "expo-video";
 import {
   useCallback,
   useEffect,
@@ -109,6 +110,7 @@ function ChatImageGrid({
             accessibilityLabel={t("Photo")}
             attachmentId={attachment.id}
             chatId={chatId}
+            contentFit={compact ? "cover" : "contain"}
             key={attachment.id}
             style={
               compact
@@ -138,7 +140,24 @@ function ChatVideo({
   onLongPress?: (event: GestureResponderEvent) => void;
 }) {
   const { t } = useTranslation();
+  const token = useBearerToken();
   const longPressTriggered = useRef(false);
+  const source = useMemo(
+    () =>
+      token
+        ? {
+            uri: attachmentUrl(chatId, attachment.id),
+            headers: { Authorization: `Bearer ${token}` },
+            contentType: "progressive" as const,
+          }
+        : null,
+    [attachment.id, chatId, token],
+  );
+  const player = useVideoPlayer(source, (instance) => {
+    instance.loop = false;
+    instance.muted = true;
+    instance.pause();
+  });
   const open = () => {
     router.push(
       {
@@ -173,10 +192,22 @@ function ChatVideo({
         pressed && styles.pressed,
       ]}
     >
-      <View style={styles.playBadge}>
-        <Ionicons color={colors.white} name="play" size={25} />
+      {source ? (
+        <VideoView
+          contentFit="contain"
+          nativeControls={false}
+          player={player}
+          pointerEvents="none"
+          style={StyleSheet.absoluteFill}
+          surfaceType="textureView"
+        />
+      ) : null}
+      <View pointerEvents="none" style={styles.videoOverlay}>
+        <View style={styles.playBadge}>
+          <Ionicons color={colors.white} name="play" size={25} />
+        </View>
+        {!source ? <Text style={styles.videoLabel}>{t("Video")}</Text> : null}
       </View>
-      <Text style={styles.videoLabel}>{t("Video")}</Text>
     </Pressable>
   );
 }
@@ -439,6 +470,13 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: spacing.sm,
     backgroundColor: colors.navyDeep,
+    overflow: "hidden",
+  },
+  videoOverlay: {
+    ...StyleSheet.absoluteFill,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
   },
   playBadge: {
     width: 52,

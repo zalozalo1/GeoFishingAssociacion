@@ -9,7 +9,7 @@ import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme'
 import { useTranslation } from '@/i18n/use-translation';
 import { useAuthStore } from '@/stores/auth-store';
 
-const fishingScene = require('../../../assets/images/home-fishing-scene-transparent.png');
+const fishingScene = require('../../../assets/images/home-fishing-scene-transparent.webp');
 
 export default function Home() {
   const { t } = useTranslation();

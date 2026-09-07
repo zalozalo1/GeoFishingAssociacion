@@ -42,16 +42,13 @@ async def local_push_delivery_loop(services) -> None:
 @asynccontextmanager
 async def local_lifespan(app: FastAPI):
     await configure_local_services(app)
-    push_task = None
-    if app.state.services.settings.expo_access_token:
-        push_task = asyncio.create_task(local_push_delivery_loop(app.state.services))
+    push_task = asyncio.create_task(local_push_delivery_loop(app.state.services))
     try:
         yield
     finally:
-        if push_task is not None:
-            push_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await push_task
+        push_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await push_task
         # The local adapter keeps one connection open for the life of the process, so
         # shutdown is the only place that closes it. The Worker's D1 binding has nothing
         # to release, which is why this is asked for rather than assumed.

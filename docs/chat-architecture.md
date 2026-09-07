@@ -1,8 +1,9 @@
 # Chat architecture and implementation practices
 
-This document records the production boundary for GeoFishing chat. It was reviewed against the
-current Cloudflare Durable Objects, Workers, D1, Expo Notifications, OWASP WebSocket, Apple, and
-Google Play guidance on 2026-08-27.
+This document records the production boundary for GeoFishing chat. The original review covered
+Cloudflare Durable Objects, Workers, D1, Expo Notifications, OWASP WebSocket, Apple, and Google Play
+on 2026-08-27. Mobile synchronization and push reliability were reviewed against TanStack Query v5,
+Expo SDK 57, and Cloudflare guidance again on 2026-09-07.
 
 ## Product contract
 
@@ -172,12 +173,38 @@ ticket endpoint returns an explicit unavailable capability without minting a tic
 room then polls every 10 seconds without WebSocket retries; canonical chat remains usable but
 realtime typing is unavailable.
 
+Chat details and history load concurrently. Each message page includes `latest_event_sequence`,
+captured before its message reads, so initial catch-up cannot skip a write racing either request.
+An older API without that field falls back to sequence zero and canonical resynchronization.
+Room caches survive 30 minutes without an observer and are still cleared on session identity
+changes. Cached messages render during background refresh; only a first uncached load blocks the
+room. Automatic list refreshes do not activate the user's pull-to-refresh spinner.
+
+Incoming canonical snapshots win equal-version cache ties: reactions and read receipts do not
+increment the text-edit version. Pending reaction variables overlay that canonical state until
+acknowledgement/catch-up completes, so rapid taps remain visible and failed reactions cannot roll
+back newer text, other members' reactions, or seen receipts. Writes run in order. Catch-up is
+single-flight per QueryClient/room and discards responses after the room cache/session is cleared.
+A failed resync never advances the event cursor.
+
+Only a focused room owns the socket. Initial connection is quiet; a failed connection shows the
+reconnect status. A stalled socket handshake expires after 10 seconds, and a foreground open
+socket still checks REST every 30 seconds to recover a missed signal.
+
 Push registration happens only after an active session and explicit OS permission. Notifications
 route only through validated chat IDs, suppress foreground presentation for the room currently open,
 and contain the minimum preview data. A device registration must be disabled or transferred during
 logout/account change before another account can receive the previous member's notifications.
 Community notifications default to muted to avoid turning the universal room into an unavoidable
 alert source.
+
+Android creates the `chat-messages` high-importance channel before requesting permission/tokens.
+Visible chat pushes explicitly use high delivery priority and default sound. Foreground suppression
+applies only to the focused, active room. Receiving a notification refreshes chat previews/unread
+counts, while taps are handled only after authenticated navigation is mounted. Registration retries
+transient failures with capped backoff, preserves token-rollover signals arriving during a request,
+and times out stalled Expo token acquisition after 15 seconds. It pauses in background/offline and
+uses the original session generation for the device write.
 
 The composer stages selected media in app-owned cache storage so failed sends can be retried with
 the same IDs. Images are resized and re-encoded before upload; files are copied into the cache;
@@ -204,9 +231,21 @@ inserts and outcome/device updates are grouped into parameter-capped SQL stateme
 batch in which all 100 devices are invalid uses about 15 D1 queries, safely below the Free limit of
 50 per invocation. A singleton `PushDeliveryDurableObject` owns provider I/O and chains one bounded
 batch per alarm invocation, keeping network waits and backlog processing out of latency-sensitive
-room objects. Message writes wake it through private RPC; a five-minute cron is the recovery path,
-checks receipts, and purges retention. Local/Docker polls every five seconds only when the
-server-side Expo token is configured. Message acknowledgement never depends on the push provider.
+room objects. Message writes await the short private RPC that persists its wake-up alarm before
+acknowledging the message; a five-minute cron is the recovery path,
+checks receipts, and purges retention. Local/Docker polls every five seconds. The server-side Expo
+access token is optional unless enhanced push security is enabled for the EAS project. Message
+acknowledgement never depends on the push provider. Delayed retries and abandoned claims keep a
+future alarm scheduled; a new room message wakes the coordinator ahead of that backoff. Temporary
+per-device rejections retry only recipients without an accepted ticket, avoiding duplicate sends
+to recipients already accepted in the same batch.
+Do not pass bare Python coroutines into JavaScript `ctx.waitUntil`: the borrowed proxy can be
+destroyed before execution. Await the durable scheduling RPC; the provider request belongs in the
+coordinator alarm. The same rule applies to room signals after moderator redaction. Runtime smoke
+checks must exercise an actual message POST with a connected WebSocket and confirm that its outbox
+row drains without invoking Cron. Compare `chat_events.created_at` to the corresponding
+`chat_push_receipts.created_at` when diagnosing dispatch latency; an empty queue alone does not prove
+timely delivery, and a provider receipt does not prove the phone displayed a notification.
 Muted rooms, the sending member, suspended accounts, and the user's currently open room are
 excluded where the available server/device signal permits it. Completed and terminal delivery
 records are retained for 30 days for diagnosis, then purged with their receipt rows so notification
@@ -246,5 +285,8 @@ bookkeeping does not grow forever.
 - [Expo Video](https://docs.expo.dev/versions/v57.0.0/sdk/video/)
 - [Expo notifications API](https://docs.expo.dev/versions/v57.0.0/sdk/notifications/)
 - [Expo push delivery and receipt guidance](https://docs.expo.dev/push-notifications/sending-notifications/)
+- [Expo SDK 57 Notifications API](https://docs.expo.dev/versions/v57.0.0/sdk/notifications/)
+- [TanStack Query optimistic updates](https://tanstack.com/query/latest/docs/framework/react/guides/optimistic-updates)
+- [TanStack Query cache defaults](https://tanstack.com/query/latest/docs/framework/react/guides/important-defaults)
 - [Apple App Review Guidelines: user-generated content](https://developer.apple.com/app-store/review/guidelines/)
 - [Google Play policy: user-generated content](https://support.google.com/googleplay/android-developer/answer/9876937)

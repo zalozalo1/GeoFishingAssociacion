@@ -84,8 +84,7 @@ class Settings(BaseSettings):
     email_verification_max_attempts: int = Field(default=5, ge=1, le=20)
     email_verification_resend_seconds: int = Field(default=60, ge=0, le=3600)
 
-    # The acknowledged chat write only appends canonical outbox work. Immediate and recovery
-    # workers drain it only when this server-side Expo access token is explicitly configured.
+    # Optional credential for projects that enable Expo's enhanced push security.
     expo_access_token: SecretStr | None = None
     expo_push_url: str = "https://exp.host/--/api/v2/push/send"
     expo_receipts_url: str = "https://exp.host/--/api/v2/push/getReceipts"

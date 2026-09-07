@@ -107,6 +107,7 @@ export interface ChatListPage {
 export interface ChatMessagePage {
   items: ChatMessage[];
   nextBefore: number | null;
+  latestEventSequence: number;
 }
 
 export type ChatEventType =

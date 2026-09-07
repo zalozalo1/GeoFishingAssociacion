@@ -1,4 +1,4 @@
-import type { Ionicons } from '@expo/vector-icons';
+import type Ionicons from '@expo/vector-icons/Ionicons';
 
 import { colors } from '@/constants/theme';
 import type { TranslationKey } from '@/i18n';

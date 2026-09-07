@@ -67,12 +67,33 @@ def worker_module(monkeypatch):
     fake_workers.DurableObject = type("DurableObject", (), {})
     fake_workers.Response = FakeResponse
     fake_workers.WorkerEntrypoint = type("WorkerEntrypoint", (), {})
+    fake_workers.asgi = fake_asgi
 
     async def workers_fetch(*_args, **_kwargs):
         return FakeResponse()
 
     fake_workers.fetch = workers_fetch
+    fake_js = ModuleType("js")
+
+    class FakeStructuredClone(dict):
+        pass
+
+    dict_converter = object()
+    fake_js.Object = SimpleNamespace(fromEntries=dict_converter)
+    fake_js.FakeStructuredClone = FakeStructuredClone
+    fake_pyodide = ModuleType("pyodide")
+    fake_pyodide.__path__ = []
+    fake_ffi = ModuleType("pyodide.ffi")
+
+    def to_js(value, *, dict_converter):
+        assert dict_converter is fake_js.Object.fromEntries
+        return FakeStructuredClone(value)
+
+    fake_ffi.to_js = to_js
     monkeypatch.setitem(sys.modules, "asgi", fake_asgi)
+    monkeypatch.setitem(sys.modules, "js", fake_js)
+    monkeypatch.setitem(sys.modules, "pyodide", fake_pyodide)
+    monkeypatch.setitem(sys.modules, "pyodide.ffi", fake_ffi)
     monkeypatch.setitem(sys.modules, "workers", fake_workers)
 
     worker_path = Path(__file__).resolve().parents[1] / "src" / "worker.py"
@@ -964,7 +985,8 @@ async def test_api_runtime_signals_room_after_successful_admin_redaction(
     monkeypatch.setattr(module, "D1Database", Database)
     monkeypatch.setattr(module.asgi, "fetch", fetch)
     durable = module.ApiRuntimeDurableObject()
-    durable.ctx = SimpleNamespace()
+    # Model the production JS boundary: a borrowed coroutine cannot outlive the call.
+    durable.ctx = SimpleNamespace(waitUntil=lambda coroutine: coroutine.close())
     durable.env = SimpleNamespace(DB="database", CHAT_ROOM=Rooms())
     request = SimpleNamespace(
         method="POST",
@@ -1121,6 +1143,50 @@ async def test_chat_typing_rechecks_account_and_carries_identity(
         assert broadcasts == []
 
 
+def test_chat_attachment_is_converted_to_a_structured_clone_value(worker_module):
+    module, _ = worker_module
+    value = {"user_id": MEMBER_ID}
+
+    converted = module.structured_clone_value(value)
+
+    assert converted == value
+    assert type(converted).__name__ == "FakeStructuredClone"
+    assert converted is not value
+
+
+async def test_chat_close_handler_does_not_echo_reserved_close_code(worker_module):
+    module, _ = worker_module
+    calls = []
+
+    class Socket:
+        def close(self, *_args):
+            pytest.fail("A Durable Object close handler must not echo the close frame")
+
+    durable = module.ChatRoomDurableObject()
+    durable._broadcast_typing_stopped = lambda ws: calls.append(ws)
+    socket = Socket()
+
+    await durable.webSocketClose(socket, 1006, "", False)
+
+    assert calls == [socket]
+
+
+async def test_chat_close_handler_acknowledges_valid_close_code(worker_module):
+    module, _ = worker_module
+    closed = []
+
+    class Socket:
+        def close(self, code, reason):
+            closed.append((code, reason))
+
+    durable = module.ChatRoomDurableObject()
+    durable._broadcast_typing_stopped = lambda _ws: None
+
+    await durable.webSocketClose(Socket(), 1000, "complete", True)
+
+    assert closed == [(1000, "complete")]
+
+
 async def test_chat_room_wakes_isolated_push_coordinator(worker_module):
     module, _ = worker_module
     calls = []
@@ -1142,11 +1208,87 @@ async def test_chat_room_wakes_isolated_push_coordinator(worker_module):
     assert calls == ["scheduled"]
 
 
+@pytest.mark.parametrize("scheduling_fails", [False, True])
+async def test_chat_message_confirms_push_wakeup_before_acknowledgement(
+    worker_module, monkeypatch, scheduling_fails
+):
+    module, _ = worker_module
+    calls = []
+
+    class Coordinator:
+        async def schedule_delivery(self):
+            calls.append("wake-up")
+            if scheduling_fails:
+                raise RuntimeError("coordinator unavailable")
+
+    class Coordinators:
+        def getByName(self, _name):
+            return Coordinator()
+
+    async def fetch(_app, _request, _env):
+        calls.append("committed")
+        return FakeResponse(status=201)
+
+    monkeypatch.setattr(module.asgi, "fetch", fetch)
+    durable = module.ChatRoomDurableObject()
+    durable.env = SimpleNamespace(PUSH_DELIVERY=Coordinators())
+    durable.ctx = SimpleNamespace(waitUntil=lambda coroutine: coroutine.close())
+    durable._broadcast = lambda _payload: calls.append("socket signal")
+    request = SimpleNamespace(
+        method="POST",
+        url=f"https://api.example.com/api/v1/chats/{CHAT_ID}/messages",
+        headers={"content-length": "2"},
+    )
+
+    response = await durable.fetch(request)
+    calls.append("acknowledged")
+
+    # A failed wake-up must preserve the committed message and Cron recovery. A
+    # successful one must run even if the runtime drops background coroutine proxies.
+    assert response.status == 201
+    assert calls == ["committed", "socket signal", "wake-up", "acknowledged"]
+
+
+@pytest.mark.parametrize("method,status", [("POST", 409), ("GET", 200)])
+async def test_chat_read_or_rejected_message_does_not_schedule_delivery(
+    worker_module, monkeypatch, method, status
+):
+    module, _ = worker_module
+
+    async def fetch(_app, _request, _env):
+        return FakeResponse(status=status)
+
+    async def unexpected_wakeup():
+        pytest.fail("Only a committed message should wake notification delivery")
+
+    monkeypatch.setattr(module.asgi, "fetch", fetch)
+    durable = module.ChatRoomDurableObject()
+    durable.env = SimpleNamespace()
+    durable._schedule_push_delivery = unexpected_wakeup
+    durable._broadcast = lambda _payload: pytest.fail("No event was committed")
+    request = SimpleNamespace(
+        method=method,
+        url=f"https://api.example.com/api/v1/chats/{CHAT_ID}/messages",
+        headers={"content-length": "2"} if method == "POST" else {},
+    )
+
+    assert (await durable.fetch(request)).status == status
+
+
 async def test_scheduled_chat_pass_uses_event_env_and_propagates_failure(
     worker_module, monkeypatch
 ):
     module, _ = worker_module
     calls = []
+
+    class Runtime:
+        async def warm(self):
+            calls.append("warmed")
+
+    class Runtimes:
+        def getByName(self, name):
+            assert name == module._API_RUNTIME_OBJECT_NAME
+            return Runtime()
 
     class Coordinator:
         async def scheduled_maintenance(self):
@@ -1157,9 +1299,9 @@ async def test_scheduled_chat_pass_uses_event_env_and_propagates_failure(
             assert name == module._PUSH_DELIVERY_OBJECT_NAME
             return Coordinator()
 
-    expected_env = SimpleNamespace(PUSH_DELIVERY=Coordinators())
+    expected_env = SimpleNamespace(API_RUNTIME=Runtimes(), PUSH_DELIVERY=Coordinators())
     await module.Default().scheduled(SimpleNamespace(), expected_env, SimpleNamespace())
-    assert calls == ["scheduled"]
+    assert calls == ["warmed", "scheduled"]
 
     class FailingCoordinator:
         async def scheduled_maintenance(self):
@@ -1172,6 +1314,65 @@ async def test_scheduled_chat_pass_uses_event_env_and_propagates_failure(
     expected_env.PUSH_DELIVERY = FailingCoordinators()
     with pytest.raises(RuntimeError, match="provider unavailable"):
         await module.Default().scheduled(SimpleNamespace(), expected_env, SimpleNamespace())
+
+
+async def test_scheduled_chat_pass_continues_when_optional_api_warmup_fails(
+    worker_module,
+):
+    module, _ = worker_module
+    calls = []
+
+    class FailingRuntime:
+        async def warm(self):
+            raise RuntimeError("warmup unavailable")
+
+    class Runtimes:
+        def getByName(self, name):
+            assert name == module._API_RUNTIME_OBJECT_NAME
+            return FailingRuntime()
+
+    class Coordinator:
+        async def scheduled_maintenance(self):
+            calls.append("scheduled")
+
+    class Coordinators:
+        def getByName(self, name):
+            assert name == module._PUSH_DELIVERY_OBJECT_NAME
+            return Coordinator()
+
+    env = SimpleNamespace(API_RUNTIME=Runtimes(), PUSH_DELIVERY=Coordinators())
+    await module.Default().scheduled(SimpleNamespace(), env, SimpleNamespace())
+
+    assert calls == ["scheduled"]
+
+
+async def test_scheduled_pass_falls_back_to_entrypoint_env(worker_module):
+    module, _ = worker_module
+    calls = []
+
+    class Runtime:
+        async def warm(self):
+            calls.append("warmed")
+
+    class Runtimes:
+        def getByName(self, name):
+            assert name == module._API_RUNTIME_OBJECT_NAME
+            return Runtime()
+
+    class Coordinator:
+        async def scheduled_maintenance(self):
+            calls.append("scheduled")
+
+    class Coordinators:
+        def getByName(self, name):
+            assert name == module._PUSH_DELIVERY_OBJECT_NAME
+            return Coordinator()
+
+    entrypoint = module.Default()
+    entrypoint.env = SimpleNamespace(API_RUNTIME=Runtimes(), PUSH_DELIVERY=Coordinators())
+    await entrypoint.scheduled(SimpleNamespace(), None, SimpleNamespace())
+
+    assert calls == ["warmed", "scheduled"]
 
 
 async def test_push_delivery_object_uses_alarm_chain_and_bounded_maintenance(
@@ -1189,7 +1390,7 @@ async def test_push_delivery_object_uses_alarm_chain_and_bounded_maintenance(
         async def getAlarm(self):
             return self.alarm
 
-        def setAlarm(self, value):
+        async def setAlarm(self, value):
             self.alarm = value
             self.set_calls.append(value)
 
@@ -1227,6 +1428,10 @@ async def test_push_delivery_object_uses_alarm_chain_and_bounded_maintenance(
     assert first_alarm is not None
     await durable.schedule_delivery()
     assert storage.set_calls == [first_alarm]
+
+    storage.alarm = first_alarm + 60_000
+    await durable.schedule_delivery()
+    assert storage.alarm < first_alarm + 1_000
 
     storage.alarm = None
     await durable.alarm()
