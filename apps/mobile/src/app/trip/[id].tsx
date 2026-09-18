@@ -19,6 +19,7 @@ import { MemberProfileLink } from '@/components/member-profile-link';
 import { AuthenticatedImage } from '@/components/authenticated-image';
 import { AuthenticatedVideo } from '@/components/authenticated-video';
 import { CommentsSheet } from '@/components/comments-sheet';
+import { DirectionsButton } from '@/components/directions-button';
 import { LocationPickerMap } from '@/components/LocationPickerMap';
 import {
   clampPhotoAspectRatio,
@@ -243,6 +244,9 @@ export default function Detail() {
           longitude={trip.longitude}
           onLocationChange={() => {}}
         />
+      </View>
+      <View style={styles.directions}>
+        <DirectionsButton latitude={trip.latitude} longitude={trip.longitude} />
       </View>
       {trip.spot ? <Pressable
         accessibilityHint={t('Shows all visible trips linked to the current canonical spot')}
@@ -556,6 +560,7 @@ const styles = StyleSheet.create({
   conditionValue: { ...type.bodyStrong, fontWeight: '700', color: colors.ink, textAlign: 'center' },
   conditionLabel: { ...type.caption, fontSize: 10, color: colors.muted },
   map: { marginHorizontal: spacing.lg, borderRadius: radii.lg, overflow: 'hidden' },
+  directions: { marginHorizontal: spacing.lg },
   commentsLink: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginHorizontal: spacing.lg,
     minHeight: 68, paddingHorizontal: spacing.md, borderRadius: radii.lg,

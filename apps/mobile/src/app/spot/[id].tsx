@@ -4,6 +4,7 @@ import { useCallback, useMemo } from 'react';
 import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { LocationPickerMap } from '@/components/LocationPickerMap';
+import { DirectionsButton } from '@/components/directions-button';
 import { TripPostCard } from '@/components/trip-post-card';
 import { Card, EmptyState, ErrorState, InlineError, LoadingState } from '@/components/ui';
 import { colors, layout, shadow, spacing, type } from '@/constants/theme';
@@ -67,6 +68,9 @@ export default function SpotHistoryScreen() {
             onLocationChange={() => {}}
           />
         </View>
+        <View style={styles.directions}>
+          <DirectionsButton latitude={spot.latitude} longitude={spot.longitude} />
+        </View>
         <Card style={styles.coordinates} variant="flat">
           <Ionicons color={colors.primaryDark} name="location-outline" size={19} />
           <Text style={styles.coordinateText}>
@@ -126,6 +130,7 @@ const styles = StyleSheet.create({
   title: { ...type.display, color: colors.ink },
   subtitle: { ...type.callout, color: colors.muted },
   map: { height: 230, overflow: 'hidden' },
+  directions: { marginHorizontal: spacing.lg },
   coordinates: {
     marginHorizontal: spacing.lg, flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
   },
