@@ -66,6 +66,7 @@ function RootNavigator() {
         <Stack.Screen name="trip/log" options={{ title: t('How did you fish?'), presentation: 'modal' }} />
         <Stack.Screen name="trip/edit" options={{ title: t('Edit fishing trip'), presentation: 'modal' }} />
         <Stack.Screen name="trip/[id]" options={{ title: t('Trip') }} />
+        <Stack.Screen name="member/[id]" options={{ title: t('Profile') }} />
         <Stack.Screen name="spot/[id]" options={{ title: t('Fishing spot') }} />
         <Stack.Screen name="chat/new" options={{ title: t('New chat'), presentation: 'modal' }} />
         <Stack.Screen name="chat/[id]" options={{ title: t('Chat') }} />

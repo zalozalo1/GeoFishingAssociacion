@@ -74,6 +74,22 @@ class UserResponse(APIModel):
     updated_at: datetime
 
 
+class MemberProfileResponse(APIModel):
+    """The safe-to-share portion of a member's profile.
+
+    A member profile is visible to other signed-in, active members, unlike
+    ``UserResponse`` which also contains account and authorization information.
+    """
+
+    id: UUID
+    name: str
+    bio: str = ""
+    avatar_media_id: UUID | None = None
+    avatar_updated_at: datetime | None = None
+    cover_media_id: UUID | None = None
+    cover_updated_at: datetime | None = None
+
+
 class UpdateProfileRequest(APIModel):
     """A member editing their own display name and bio.
 

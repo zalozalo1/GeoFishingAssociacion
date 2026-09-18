@@ -2,7 +2,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useVideoPlayer, VideoView } from "expo-video";
-import { useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -15,12 +15,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { colors, spacing, type } from "@/constants/theme";
 import { useSaveChatMedia } from "@/hooks/use-save-chat-media";
 import { useTranslation } from "@/i18n/use-translation";
-import { apiUrl } from "@/services/api";
-import { chatAttachmentContentPath } from "@/services/chat-api";
-import {
-  getAccessTokenSnapshot,
-  subscribeToAccessToken,
-} from "@/services/token-storage";
+import { downloadChatAttachment } from "@/services/chat-media-save";
 
 function routeValue(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
@@ -41,21 +36,47 @@ export default function ChatVideoScreen() {
       ? "video/quicktime"
       : "video/mp4";
   const fileName = routeValue(params.fileName) || `${attachmentId}.mp4`;
-  const token = useSyncExternalStore(
-    subscribeToAccessToken,
-    getAccessTokenSnapshot,
-    getAccessTokenSnapshot,
-  );
+  const [localUri, setLocalUri] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [loading, setLoading] = useState(Boolean(chatId && attachmentId));
+  const [attempt, setAttempt] = useState(0);
+
+  /*
+   * expo-video delegates network work to the platform player. On Android that
+   * player does not reliably preserve our bearer header through every range
+   * request. Downloading through the authenticated app client first gives the
+   * player an ordinary local file and also lets the existing token-refresh
+   * retry handle expired sessions.
+  */
+  useEffect(() => {
+    if (!chatId || !attachmentId) return;
+    let active = true;
+    void Promise.resolve().then(async () => {
+      if (!active) return;
+      setLocalUri(null);
+      setLoadError(null);
+      setLoading(true);
+      try {
+        const file = await downloadChatAttachment(chatId, {
+          id: attachmentId,
+          fileName,
+          contentType,
+        });
+        if (active) setLocalUri(file.uri);
+      } catch (error) {
+        if (active) setLoadError(error);
+      } finally {
+        if (active) setLoading(false);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [attachmentId, attempt, chatId, contentType, fileName]);
+
   const source = useMemo(
-    () =>
-      chatId && attachmentId && token
-        ? {
-            uri: apiUrl(chatAttachmentContentPath(chatId, attachmentId)),
-            headers: { Authorization: `Bearer ${token}` },
-            contentType: "progressive" as const,
-          }
-        : null,
-    [attachmentId, chatId, token],
+    () => localUri,
+    [localUri],
   );
   const player = useVideoPlayer(source, (instance) => {
     instance.loop = false;
@@ -76,8 +97,24 @@ export default function ChatVideoScreen() {
           style={StyleSheet.absoluteFill}
           surfaceType="textureView"
         />
-      ) : (
+      ) : loading ? (
         <ActivityIndicator color={colors.white} size="large" />
+      ) : (
+        <View style={styles.unavailable}>
+          <Ionicons color={colors.onDarkSoft} name="warning-outline" size={42} />
+          <Text style={styles.unavailableText}>
+            {loadError instanceof Error ? loadError.message : t("Please try again.")}
+          </Text>
+          <Pressable
+            accessibilityLabel={t("Retry")}
+            accessibilityRole="button"
+            onPress={() => setAttempt((current) => current + 1)}
+            style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}
+          >
+            <Ionicons color={colors.white} name="refresh" size={20} />
+            <Text style={styles.retryText}>{t("Retry")}</Text>
+          </Pressable>
+        </View>
       )
     ) : (
       <View style={styles.unavailable}>
@@ -168,5 +205,15 @@ const styles = StyleSheet.create({
   },
   unavailable: { alignItems: "center", gap: spacing.sm },
   unavailableText: { ...type.body, color: colors.onDarkSoft },
+  retryButton: {
+    minHeight: 42,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    borderRadius: 21,
+    backgroundColor: "rgba(255,255,255,0.18)",
+  },
+  retryText: { ...type.callout, color: colors.white, fontWeight: "700" },
   pressed: { opacity: 0.72 },
 });

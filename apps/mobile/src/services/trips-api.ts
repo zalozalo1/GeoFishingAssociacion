@@ -136,6 +136,18 @@ export async function getTripPage(
   return mapTripPageDto(await apiFetch<TripPageDto>(buildTripPagePath(cursor, limit, scope), { signal }));
 }
 
+/** Page the shared journal narrowed to one member, for their public profile. */
+export async function getMemberTripPage(
+  memberId: string,
+  cursor: string | null,
+  limit = 20,
+  signal?: AbortSignal,
+): Promise<TripPage> {
+  const params = new URLSearchParams({ limit: String(limit), author: memberId });
+  if (cursor) params.set('cursor', cursor);
+  return mapTripPageDto(await apiFetch<TripPageDto>(`/api/v1/trips?${params.toString()}`, { signal }));
+}
+
 export async function getSpotTripPage(
   spotId: string,
   cursor: string | null,

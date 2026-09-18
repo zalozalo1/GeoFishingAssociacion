@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { AuthorAvatar } from '@/components/authenticated-avatar';
+import { MemberProfileLink } from '@/components/member-profile-link';
 import { BottomSheet, SheetAction } from '@/components/ui';
 import { colors, radii, spacing, type } from '@/constants/theme';
 import { useRepliesQuery } from '@/hooks/use-social';
@@ -33,7 +34,9 @@ export function CommentRow({ comment, canDelete, isReply = false, isOwn = false,
   const { language, t } = useTranslation();
 
   return <View style={[styles.row, isReply && styles.replyRow]}>
-    <AuthorAvatar author={comment.author} size={isReply ? 30 : 36} />
+    <MemberProfileLink member={comment.author}>
+      <AuthorAvatar author={comment.author} size={isReply ? 30 : 36} />
+    </MemberProfileLink>
     <View style={styles.copy}>
       <Pressable
         accessibilityHint={t('Long press for actions')}
@@ -44,7 +47,9 @@ export function CommentRow({ comment, canDelete, isReply = false, isOwn = false,
         style={({ pressed }) => [styles.bubble, isOwn && styles.ownBubble, pressed && styles.bubblePressed]}
       >
         <View style={styles.head}>
-          <Text numberOfLines={1} style={styles.author}>{comment.author.name}</Text>
+          <MemberProfileLink member={comment.author}>
+            <Text numberOfLines={1} style={styles.author}>{comment.author.name}</Text>
+          </MemberProfileLink>
           {isOwn ? <Text style={styles.youTag}>{t('You')}</Text> : null}
         </View>
         <Text style={styles.body}>{comment.body}</Text>

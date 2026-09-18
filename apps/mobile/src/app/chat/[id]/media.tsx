@@ -102,13 +102,18 @@ export default function ChatMediaScreen() {
           }
           pagingEnabled
           renderItem={({ item, index }) => (
-            <View style={{ width: windowWidth, height: windowHeight }}>
+            <View
+              style={[
+                styles.viewerImageStage,
+                { width: windowWidth, height: windowHeight },
+              ]}
+            >
               <AuthenticatedChatImage
                 accessibilityLabel={`${t("Photo")} ${index + 1}/${images.length}`}
                 attachmentId={item.id}
                 chatId={chatId}
                 contentFit="contain"
-                style={StyleSheet.absoluteFill}
+                style={{ width: windowWidth, height: windowHeight }}
               />
             </View>
           )}
@@ -321,6 +326,11 @@ const styles = StyleSheet.create({
   },
   photoPressed: { opacity: 0.92, transform: [{ scale: 0.995 }] },
   viewer: { flex: 1, backgroundColor: "#000000" },
+  viewerImageStage: {
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#000000",
+  },
   viewerControls: {
     flexDirection: "row",
     alignItems: "center",

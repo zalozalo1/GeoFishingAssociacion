@@ -29,6 +29,7 @@ from geofishing_api.schemas.journal import (
     TripResponse,
     TripUpdateRequest,
 )
+from geofishing_api.schemas.auth import MemberProfileResponse
 from geofishing_api.schemas.photos import PhotoResponse
 from geofishing_api.time import isoformat, parse_datetime, utc_now
 
@@ -86,6 +87,21 @@ async def list_members(
     return MemberListResponse.model_validate(
         {"items": await services.journal.search_members(user["id"], q, limit)}
     )
+
+
+@router.get("/members/{member_id}", response_model=MemberProfileResponse)
+async def member_profile(
+    member_id: UUID, user: CurrentUser, services: ServicesDep
+) -> MemberProfileResponse:
+    """Read the public profile for an active association member.
+
+    The current user dependency ensures this remains an in-club surface rather than a
+    directory endpoint, and the response deliberately excludes email and account role.
+    """
+    profile = await services.users.public_profile(str(member_id))
+    if profile is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Member not found")
+    return MemberProfileResponse.model_validate(profile)
 
 
 def resolve_author(author: str | None, user: dict) -> str | None:

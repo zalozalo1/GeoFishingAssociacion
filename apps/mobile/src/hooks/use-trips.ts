@@ -22,6 +22,7 @@ import {
   createTrip,
   deleteTrip,
   getJournalOverview,
+  getMemberTripPage,
   getTripDetails,
   getTripPage,
   getTripPoints,
@@ -41,6 +42,7 @@ export const tripKeys = {
   // the prefix after a write refreshes both without either page reading the other's rows.
   pagesRoot: ['trips', 'pages'] as const,
   pages: (scope: FeedScope) => ['trips', 'pages', scope] as const,
+  memberPages: (memberId: string) => ['trips', 'member-pages', memberId] as const,
   // Every window the map has loaded lives under one prefix, so a write invalidates the
   // whole map cache without a screen having to know which windows are in it.
   points: ['trips', 'points'] as const,
@@ -140,6 +142,16 @@ export function useTripPointsQuery(bounds: MapViewport | null, enabled = true) {
     queryFn: ({ signal }) => getTripPoints(bounds, signal),
     enabled,
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useMemberTripsQuery(memberId: string | undefined, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: tripKeys.memberPages(memberId ?? ''),
+    queryFn: ({ pageParam, signal }) => getMemberTripPage(memberId!, pageParam, 20, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled: enabled && Boolean(memberId),
   });
 }
 

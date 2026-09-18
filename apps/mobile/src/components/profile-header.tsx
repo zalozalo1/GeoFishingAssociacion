@@ -1,13 +1,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Modal, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { AuthenticatedAvatar } from '@/components/authenticated-avatar';
 import { AuthenticatedImage } from '@/components/authenticated-image';
 import { Badge, IconButton } from '@/components/ui';
 import { colors, radii, spacing, type } from '@/constants/theme';
 import { useTranslation } from '@/i18n/use-translation';
-import type { User } from '@/types/models';
+import type { MemberProfile, User } from '@/types/models';
 
 /** How much of the avatar hangs below the cover. Half of it, so the circle straddles the seam. */
 const AVATAR_SIZE = 96;
@@ -24,8 +24,10 @@ const BIO_PREVIEW_LINES = 3;
  * initials tint -- so a profile with nothing uploaded still looks finished rather than
  * broken, and there is no empty grey box inviting an upload the member may not want.
  */
-export function ProfileHeader({ user, onOpenSettings, onEditPhoto, style }: {
-  user: User;
+export function ProfileHeader({ user, onBack, onOpenSettings, onEditPhoto, style }: {
+  user: User | MemberProfile;
+  /** A public profile supplies this so its back control can sit over the cover image. */
+  onBack?: () => void;
   /** Omitted on someone else's profile, where there is nothing to configure. */
   onOpenSettings?: () => void;
   /** Omitted likewise: only the member themselves can change their pictures. */
@@ -34,22 +36,43 @@ export function ProfileHeader({ user, onOpenSettings, onEditPhoto, style }: {
 }) {
   const { t } = useTranslation();
   const [bioExpanded, setBioExpanded] = useState(false);
+  const [preview, setPreview] = useState<'avatar' | 'cover' | null>(null);
   const bio = user.bio.trim();
+  const previewImage = preview ? user[preview] : null;
+  // Editing a personal picture remains the existing profile-settings action. On a member
+  // profile, either stored image opens at its full size instead.
+  const openAvatar = onEditPhoto ?? (user.avatar ? () => setPreview('avatar') : undefined);
 
   return <View style={style}>
     <View style={styles.cover}>
-      {user.cover
-        ? <AuthenticatedImage
-          accessibilityLabel={t('%{name} cover image', { name: user.name })}
-          ownerId={user.id}
-          photoId={user.cover.mediaId}
-          style={StyleSheet.absoluteFill}
-          version={user.cover.version}
-        />
-        : <CoverFallback />}
-      {/* The scrim is drawn over both states: it is what keeps a white settings glyph
-          legible on a bright photo without dimming the whole image. */}
-      <View style={styles.coverScrim} />
+      <Pressable
+        accessibilityLabel={t('%{name} cover image', { name: user.name })}
+        accessibilityRole={user.cover && !onOpenSettings ? 'button' : 'image'}
+        disabled={!user.cover || Boolean(onOpenSettings)}
+        onPress={() => setPreview('cover')}
+        style={StyleSheet.absoluteFill}
+      >
+        {user.cover
+          ? <AuthenticatedImage
+            accessibilityLabel=""
+            ownerId={user.id}
+            photoId={user.cover.mediaId}
+            style={StyleSheet.absoluteFill}
+            version={user.cover.version}
+          />
+          : <CoverFallback />}
+        {/* The scrim is drawn over both states: it is what keeps a white settings glyph
+            legible on a bright photo without dimming the whole image. */}
+        <View pointerEvents="none" style={styles.coverScrim} />
+      </Pressable>
+      {onBack ? <IconButton
+        color={colors.white}
+        icon="chevron-back"
+        label={t('Back')}
+        onPress={onBack}
+        style={styles.backButton}
+        tone="plain"
+      /> : null}
       {onOpenSettings ? <IconButton
         color={colors.white}
         icon="settings-outline"
@@ -64,9 +87,9 @@ export function ProfileHeader({ user, onOpenSettings, onEditPhoto, style }: {
       <Pressable
         accessibilityHint={onEditPhoto ? t('Opens your profile images') : undefined}
         accessibilityLabel={t('%{name} profile picture', { name: user.name })}
-        accessibilityRole={onEditPhoto ? 'button' : 'image'}
-        disabled={!onEditPhoto}
-        onPress={onEditPhoto}
+        accessibilityRole={openAvatar ? 'button' : 'image'}
+        disabled={!openAvatar}
+        onPress={openAvatar}
         style={({ pressed }) => [styles.avatarWrap, pressed && styles.pressed]}
       >
         <AuthenticatedAvatar
@@ -82,12 +105,13 @@ export function ProfileHeader({ user, onOpenSettings, onEditPhoto, style }: {
       </Pressable>
 
       <Text numberOfLines={1} style={styles.name}>{user.name}</Text>
-      <Text numberOfLines={1} style={styles.email}>{user.email}</Text>
-
-      <View style={styles.badges}>
-        <Badge tone={user.status === 'active' ? 'success' : 'accent'}>{t(user.status)}</Badge>
-        {user.role === 'admin' ? <Badge tone="brand">{t('admin')}</Badge> : null}
-      </View>
+      {'email' in user ? <>
+        <Text numberOfLines={1} style={styles.email}>{user.email}</Text>
+        <View style={styles.badges}>
+          <Badge tone={user.status === 'active' ? 'success' : 'accent'}>{t(user.status)}</Badge>
+          {user.role === 'admin' ? <Badge tone="brand">{t('admin')}</Badge> : null}
+        </View>
+      </> : null}
 
       {bio ? <Pressable
         accessibilityLabel={t('Biography: %{bio}', { bio })}
@@ -100,6 +124,35 @@ export function ProfileHeader({ user, onOpenSettings, onEditPhoto, style }: {
         >{bio}</Text>
       </Pressable> : null}
     </View>
+
+    <Modal
+      animationType="fade"
+      onRequestClose={() => setPreview(null)}
+      statusBarTranslucent
+      transparent
+      visible={Boolean(previewImage)}
+    >
+      <View style={styles.preview}>
+        {previewImage ? <AuthenticatedImage
+          accessibilityLabel={preview === 'cover'
+            ? t('%{name} cover image', { name: user.name })
+            : t('%{name} profile picture', { name: user.name })}
+          contentFit="contain"
+          ownerId={user.id}
+          photoId={previewImage.mediaId}
+          style={styles.previewImage}
+          version={previewImage.version}
+        /> : null}
+        <IconButton
+          color={colors.white}
+          icon="close"
+          label={t('Close')}
+          onPress={() => setPreview(null)}
+          style={styles.closePreview}
+          tone="plain"
+        />
+      </View>
+    </Modal>
   </View>;
 }
 
@@ -132,6 +185,7 @@ const styles = StyleSheet.create({
   coverGlyph: { position: 'absolute', left: spacing.lg, bottom: spacing.lg, opacity: 0.5 },
   coverScrim: { ...StyleSheet.absoluteFill, backgroundColor: colors.scrimSoft },
   settingsButton: { position: 'absolute', right: spacing.sm, top: spacing.sm },
+  backButton: { position: 'absolute', left: spacing.sm, top: spacing.sm, zIndex: 2, elevation: 2 },
   identity: {
     alignItems: 'center', paddingHorizontal: spacing.lg, gap: 3,
     marginTop: -(AVATAR_SIZE / 2),
@@ -151,4 +205,7 @@ const styles = StyleSheet.create({
     ...type.body, color: colors.inkSoft, textAlign: 'center',
     marginTop: spacing.md, paddingHorizontal: spacing.sm, borderRadius: radii.xs,
   },
+  preview: { flex: 1, backgroundColor: '#000000', alignItems: 'center', justifyContent: 'center' },
+  previewImage: { width: '100%', height: '100%' },
+  closePreview: { position: 'absolute', top: spacing.xl, right: spacing.md },
 });

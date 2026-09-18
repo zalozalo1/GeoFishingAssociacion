@@ -4,6 +4,7 @@ import { Animated, Pressable, StyleSheet, Text, View, type ViewStyle } from 'rea
 
 import { AdaptivePhoto } from '@/components/adaptive-photo';
 import { AuthorAvatar } from '@/components/authenticated-avatar';
+import { MemberProfileLink } from '@/components/member-profile-link';
 import { AuthenticatedVideo } from '@/components/authenticated-video';
 import { CommentsSheet } from '@/components/comments-sheet';
 import { ReactionBar } from '@/components/reaction-bar';
@@ -102,8 +103,9 @@ function TripPostCardView({
 
   return <View style={styles.card}>
     <View style={styles.header}>
-      <AuthorAvatar author={item.author} size={38} />
-      <View style={styles.headerCopy}>
+      <MemberProfileLink member={item.author} style={styles.authorLink}>
+        <AuthorAvatar author={item.author} size={38} />
+        <View style={styles.headerCopy}>
         <View style={styles.nameRow}>
           <Text numberOfLines={1} style={styles.author}>{item.author.name}</Text>
           {isOwn ? <View style={styles.youTag}><Text style={styles.youTagText}>{t('You')}</Text></View> : null}
@@ -111,7 +113,8 @@ function TripPostCardView({
         <Text numberOfLines={1} style={styles.meta}>
           {item.spotName} · {relativeTime(item.startedAt, language)}
         </Text>
-      </View>
+        </View>
+      </MemberProfileLink>
       <IconButton
         icon="ellipsis-horizontal"
         label={t('More actions for the trip at %{spot}', { spot: item.spotName })}
@@ -300,6 +303,7 @@ const styles = StyleSheet.create({
   // Pulled outward so the glyph, not the touch target, lines up with the content edge.
   menuButton: { marginRight: -spacing.sm },
   headerCopy: { flex: 1, gap: 2 },
+  authorLink: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   author: { ...type.bodyStrong, fontWeight: '700', color: colors.ink, flexShrink: 1 },
   youTag: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: radii.xs, backgroundColor: colors.primaryFaint },

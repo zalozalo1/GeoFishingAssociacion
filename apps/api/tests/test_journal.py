@@ -842,6 +842,21 @@ async def test_tagged_members_are_snapshot_from_the_directory_not_the_request(co
     assert (await client.get("/api/v1/members?limit=0", headers=headers)).status_code == 422
     assert (await client.get("/api/v1/members")).status_code == 401
 
+    profile = await client.get(f"/api/v1/members/{companion_id}", headers=headers)
+    assert profile.status_code == 200
+    assert profile.json() == {
+        "id": companion_id,
+        "name": "Other Angler",
+        "bio": "",
+        "avatar_media_id": None,
+        "avatar_updated_at": None,
+        "cover_media_id": None,
+        "cover_updated_at": None,
+    }
+    # This remains a signed-in member surface and never exposes account-only fields.
+    assert (await client.get(f"/api/v1/members/{companion_id}")).status_code == 401
+    assert (await client.get(f"/api/v1/members/{uuid4()}", headers=headers)).status_code == 404
+
     trip_id = uuid4()
     body = trip_body(trip_id)
     # An id repeated, and one that belongs to nobody, are both requested.

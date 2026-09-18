@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 
 import { AuthorAvatar } from '@/components/authenticated-avatar';
+import { MemberProfileLink } from '@/components/member-profile-link';
 import { AuthenticatedImage } from '@/components/authenticated-image';
 import { AuthenticatedVideo } from '@/components/authenticated-video';
 import { CommentsSheet } from '@/components/comments-sheet';
@@ -126,14 +127,16 @@ export default function Detail() {
 
       <View style={styles.headline}>
         <View style={styles.authorRow}>
-          <AuthorAvatar author={trip.author} size={44} />
-          <View style={styles.authorCopy}>
+          <MemberProfileLink member={trip.author} style={styles.authorLink}>
+            <AuthorAvatar author={trip.author} size={44} />
+            <View style={styles.authorCopy}>
             <View style={styles.nameRow}>
               <Text numberOfLines={1} style={styles.author}>{trip.author.name}</Text>
               {isOwn ? <View style={styles.youTag}><Text style={styles.youTagText}>{t('You')}</Text></View> : null}
             </View>
             <Text numberOfLines={1} style={styles.authorMeta}>{longDate(trip.startedAt, language)}</Text>
-          </View>
+            </View>
+          </MemberProfileLink>
           <IconButton
             icon="ellipsis-horizontal"
             label={t('Trip actions')}
@@ -456,10 +459,10 @@ function CompanionsRow({ members, guests }: { members: Author[]; guests: string 
     <View style={styles.infoCopy}>
       <Text style={styles.infoLabel}>{t('Fishing with')}</Text>
       {members.length ? <View style={styles.companions}>
-        {members.map((member) => <View key={member.id} style={styles.companion}>
+        {members.map((member) => <MemberProfileLink key={member.id} member={member} style={styles.companion}>
           <AuthorAvatar author={member} size={22} />
           <Text numberOfLines={1} style={styles.companionName}>{member.name}</Text>
-        </View>)}
+        </MemberProfileLink>)}
       </View> : null}
       {guests ? <Text style={styles.infoValue}>{guests}</Text> : null}
     </View>
@@ -505,6 +508,7 @@ const styles = StyleSheet.create({
   dotActive: { width: 18, backgroundColor: colors.white },
   headline: { backgroundColor: colors.surface, padding: spacing.lg, gap: spacing.md },
   authorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  authorLink: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   authorCopy: { flex: 1, gap: 2 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   author: { ...type.bodyStrong, fontWeight: '700', color: colors.ink, flexShrink: 1 },

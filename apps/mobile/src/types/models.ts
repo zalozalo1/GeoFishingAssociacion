@@ -48,6 +48,12 @@ export interface Author {
   avatar: ProfileImage | null;
 }
 
+/** The shareable member data shown after tapping an author in the app. */
+export interface MemberProfile extends Author {
+  bio: string;
+  cover: ProfileImage | null;
+}
+
 /** The association-owned location a trip currently belongs to. */
 export interface Spot {
   id: string;

@@ -110,7 +110,11 @@ function ChatImageGrid({
             accessibilityLabel={t("Photo")}
             attachmentId={attachment.id}
             chatId={chatId}
-            contentFit={compact ? "cover" : "contain"}
+            // A single image's frame is already shaped from its stored
+            // dimensions. `cover` therefore fills it without cropping, while
+            // avoiding Expo Image's small, centered intrinsic-size rendering
+            // seen with `contain` on some Android devices.
+            contentFit="cover"
             key={attachment.id}
             style={
               compact
@@ -172,29 +176,10 @@ function ChatVideo({
     );
   };
   return (
-    <Pressable
-      accessibilityHint={t("Plays this video")}
-      accessibilityLabel={t("Video")}
-      accessibilityRole="button"
-      delayLongPress={300}
-      onLongPress={(event) => {
-        longPressTriggered.current = true;
-        onLongPress?.(event);
-      }}
-      onPress={() => {
-        if (!longPressTriggered.current) open();
-      }}
-      onPressIn={() => {
-        longPressTriggered.current = false;
-      }}
-      style={({ pressed }) => [
-        styles.videoPoster,
-        pressed && styles.pressed,
-      ]}
-    >
+    <View style={styles.videoPoster}>
       {source ? (
         <VideoView
-          contentFit="contain"
+          contentFit="cover"
           nativeControls={false}
           player={player}
           pointerEvents="none"
@@ -206,9 +191,30 @@ function ChatVideo({
         <View style={styles.playBadge}>
           <Ionicons color={colors.white} name="play" size={25} />
         </View>
-        {!source ? <Text style={styles.videoLabel}>{t("Video")}</Text> : null}
+        <Text style={styles.videoLabel}>{t("Video")}</Text>
       </View>
-    </Pressable>
+      {/* This sits above TextureView, so the player cannot steal tap or hold gestures. */}
+      <Pressable
+        accessibilityHint={t("Plays this video")}
+        accessibilityLabel={t("Video")}
+        accessibilityRole="button"
+        delayLongPress={300}
+        onLongPress={(event) => {
+          longPressTriggered.current = true;
+          onLongPress?.(event);
+        }}
+        onPress={() => {
+          if (!longPressTriggered.current) open();
+        }}
+        onPressIn={() => {
+          longPressTriggered.current = false;
+        }}
+        style={({ pressed }) => [
+          styles.videoTouchLayer,
+          pressed && styles.pressed,
+        ]}
+      />
+    </View>
   );
 }
 
@@ -471,6 +477,10 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     backgroundColor: colors.navyDeep,
     overflow: "hidden",
+  },
+  videoTouchLayer: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 2,
   },
   videoOverlay: {
     ...StyleSheet.absoluteFill,

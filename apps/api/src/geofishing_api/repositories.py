@@ -283,6 +283,14 @@ class UserRepository:
     async def get(self, user_id: str) -> dict | None:
         return await self.db.fetch_one("SELECT * FROM users WHERE id = ?", (user_id,))
 
+    async def public_profile(self, user_id: str) -> dict | None:
+        """Return a profile only while its owner remains an active member."""
+        return await self.db.fetch_one(
+            "SELECT id,name,bio,avatar_media_id,avatar_updated_at,cover_media_id,cover_updated_at "
+            "FROM users WHERE id=? AND status='active'",
+            (user_id,),
+        )
+
     async def by_email(self, email: str) -> dict | None:
         return await self.db.fetch_one("SELECT * FROM users WHERE email = ?", (email.lower(),))
 
