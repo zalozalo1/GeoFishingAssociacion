@@ -25,16 +25,16 @@ not used.
 
 | Package | Selected version |
 | --- | ---: |
-| Expo SDK | 57.0.15 |
+| Expo SDK | 57.0.23 |
 | React Native | 0.86.2 |
 | React | 19.2.3 |
-| Expo Router | 57.0.15 |
+| Expo Router | 57.0.21 |
 | TanStack Query | 5.101.4 |
-| expo-image | 57.0.3 |
-| expo-image-manipulator | 57.0.12 |
-| expo-secure-store | 57.0.1 |
-| expo-location | 57.0.12 |
-| expo-image-picker | 57.0.12 |
+| expo-image | 57.0.5 |
+| expo-image-manipulator | 57.0.18 |
+| expo-secure-store | 57.0.4 |
+| expo-location | 57.0.18 |
+| expo-image-picker | 57.0.18 |
 | NetInfo | 12.0.1 |
 | TypeScript | 6.0.3 |
 

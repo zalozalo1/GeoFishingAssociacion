@@ -13,7 +13,12 @@ from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from geofishing_api.dependencies import CurrentUser, ServicesDep
 from geofishing_api.maintenance import delete_or_defer
 from geofishing_api.routers.auth import user_response
-from geofishing_api.schemas import UpdateProfileRequest, UserResponse
+from geofishing_api.schemas import (
+    DeleteAccountRequest,
+    MessageResponse,
+    UpdateProfileRequest,
+    UserResponse,
+)
 from geofishing_api.time import isoformat, utc_now
 
 router = APIRouter(prefix="/me", tags=["Profile"])
@@ -23,6 +28,24 @@ router = APIRouter(prefix="/me", tags=["Profile"])
 allowed_profile_image_types = {"image/jpeg", "image/png", "image/webp"}
 
 ProfileMediaKind = Literal["avatar", "cover"]
+
+
+@router.delete("", response_model=MessageResponse)
+async def delete_account(
+    body: DeleteAccountRequest, user: CurrentUser, services: ServicesDep
+) -> MessageResponse:
+    """Permanently remove the caller's account and all data they own.
+
+    Password confirmation prevents somebody who briefly has an unlocked phone from
+    irreversibly erasing a membership.  Object storage is retired after the canonical
+    database transaction; a transient storage failure is kept in the cleanup ledger and
+    retried by normal maintenance rather than leaving an account half-deleted.
+    """
+    if not services.security.verify_password(user["password_hash"], body.current_password):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Password is incorrect")
+    storage_keys = await services.users.delete_account(user["id"], isoformat(utc_now()))
+    await delete_or_defer(services, storage_keys, "deleted account")
+    return MessageResponse(message="Your account and its data have been deleted.")
 
 
 @router.patch("", response_model=UserResponse)

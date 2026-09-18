@@ -16,6 +16,7 @@ REGISTRATION = {
     "name": "Angler",
     "email": "angler@example.com",
     "password": "StrongPassword123!",
+    "terms_accepted": True,
 }
 
 
@@ -44,6 +45,32 @@ async def test_registration_emails_a_code_and_reports_delivery(context):
     assert code not in str(record["code_hash"])
     # Nor is the password kept in the clear while the registration waits.
     assert REGISTRATION["password"] not in str(record["password_hash"])
+
+
+async def test_registration_requires_terms_and_persists_the_accepted_version(context):
+    client, services = context
+    base = {
+        "name": "Angler",
+        "email": "consent@example.com",
+        "password": "StrongPassword123!",
+    }
+    missing = await client.post("/api/v1/auth/register", json=base)
+    rejected = await client.post(
+        "/api/v1/auth/register", json={**base, "email": "declined@example.com", "terms_accepted": False}
+    )
+    assert missing.status_code == rejected.status_code == 422
+
+    await register_member(client, "consent@example.com")
+    pending = await services.registrations.get("consent@example.com")
+    assert pending is not None
+    assert pending["terms_accepted_at"]
+    assert pending["terms_version"] == "2026-09-18"
+
+    await verify_email(client, services, "consent@example.com")
+    user = await services.users.by_email("consent@example.com")
+    assert user is not None
+    assert user["terms_accepted_at"] == pending["terms_accepted_at"]
+    assert user["terms_version"] == "2026-09-18"
 
 
 async def test_wrong_code_is_rejected_then_the_right_one_succeeds(context):

@@ -48,6 +48,7 @@ async def test_registration_trims_name_and_rejects_blank(context):
     client, services = context
     blank = await client.post("/api/v1/auth/register", json={
         "name": "   ", "email": "blank@example.com", "password": "StrongPassword123!",
+        "terms_accepted": True,
     })
     assert blank.status_code == 422
     user = await registered_user(

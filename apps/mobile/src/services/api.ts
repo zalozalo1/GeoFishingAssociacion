@@ -220,7 +220,7 @@ export const mapUser = (user: ApiUser): User => ({
 
 // Registration creates no account, so there is nothing to cache: the address waits
 // server-side until the code proves it.
-export async function register(input: { name: string; email: string; password: string },
+export async function register(input: { name: string; email: string; password: string; terms_accepted: true },
   generation: number): Promise<RegistrationResult> {
   const data = await publicApiFetch<RegistrationResponse>('/api/v1/auth/register', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),

@@ -60,3 +60,12 @@ export async function deleteProfileImage(kind: ProfileImageKind): Promise<User> 
   const dto = await apiFetch<ApiUser>(`/api/v1/me/media/${kind}`, { method: 'DELETE' });
   return mapUser(dto);
 }
+
+/** Permanently remove the signed-in account after the member confirms their password. */
+export async function deleteAccount(currentPassword: string): Promise<void> {
+  await apiFetch<{ message: string }>('/api/v1/me', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ current_password: currentPassword }),
+  });
+}

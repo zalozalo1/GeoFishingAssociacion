@@ -271,10 +271,11 @@ class UserRepository:
         # pre-verified account (tests, admin bootstrap) passes it explicitly.
         await self.db.execute(
             "INSERT INTO users(id,name,email,password_hash,status,role,email_verified_at,"
-            "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            "terms_accepted_at,terms_version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (
                 values["id"], values["name"], values["email"], values["password_hash"],
                 values["status"], values["role"], values.get("email_verified_at"),
+                values.get("terms_accepted_at"), values.get("terms_version"),
                 values["created_at"], values["updated_at"],
             ),
         )
@@ -351,6 +352,124 @@ class UserRepository:
             (updated_at, user_id),
         )
         return previous[f"{column}_storage_key"] if previous else None
+
+    async def delete_account(self, user_id: str, updated_at: str) -> list[str]:
+        """Erase the member record and their owned content, returning orphaned object keys.
+
+        Database deletion is one transaction on both SQLite and D1.  Chat messages use a
+        restrictive author foreign key, so they and their attachments must be removed before
+        the account row.  Other chat members and their messages stay intact; an owned group
+        is handed to its longest-standing remaining member when there is one.
+        """
+        photo_rows = await self.db.fetch_all(
+            "SELECT storage_key FROM photos WHERE user_id=? AND storage_key IS NOT NULL",
+            (user_id,),
+        )
+        profile_rows = await self.db.fetch_all(
+            "SELECT avatar_storage_key AS storage_key FROM users WHERE id=? AND avatar_storage_key IS NOT NULL "
+            "UNION ALL SELECT cover_storage_key AS storage_key FROM users "
+            "WHERE id=? AND cover_storage_key IS NOT NULL",
+            (user_id, user_id),
+        )
+        attachment_rows = await self.db.fetch_all(
+            "SELECT storage_key FROM chat_attachments WHERE uploader_user_id=? OR message_id IN "
+            "(SELECT id FROM chat_messages WHERE author_user_id=?)",
+            (user_id, user_id),
+        )
+        participant_rows = await self.db.fetch_all(
+            "SELECT DISTINCT trip.id,trip.participant_members_json FROM trips AS trip, "
+            "json_each(trip.participant_members_json) AS member "
+            "WHERE json_extract(member.value,'$.id')=?",
+            (user_id,),
+        )
+        participant_updates: list[tuple[str, tuple[Any, ...]]] = []
+        for trip in participant_rows:
+            try:
+                members = json.loads(str(trip["participant_members_json"]))
+            except (TypeError, json.JSONDecodeError):  # Existing rows are validated on write.
+                continue
+            if not isinstance(members, list):
+                continue
+            kept = [member for member in members if not (
+                isinstance(member, dict) and member.get("id") == user_id
+            )]
+            if len(kept) != len(members):
+                participant_updates.append((
+                    "UPDATE trips SET participant_members_json=?,updated_at=? WHERE id=?",
+                    (json.dumps(kept, separators=(",", ":")), updated_at, str(trip["id"])),
+                ))
+        storage_keys = list(dict.fromkeys(
+            str(row["storage_key"])
+            for row in [*photo_rows, *profile_rows, *attachment_rows]
+            if row.get("storage_key")
+        ))
+
+        await self.db.batch([
+            *participant_updates,
+            # A group must not become ownerless just because its owner chose to leave.
+            (
+                "UPDATE chat_members SET role='member' WHERE user_id=? AND role='owner'",
+                (user_id,),
+            ),
+            (
+                "UPDATE chat_members AS candidate SET role='owner' WHERE candidate.rowid IN ("
+                "SELECT current.rowid FROM chat_members AS current JOIN chats AS chat ON chat.id=current.chat_id "
+                "WHERE chat.kind='group' AND current.user_id<>? AND current.left_at IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM chat_members AS owner WHERE owner.chat_id=current.chat_id "
+                "AND owner.role='owner' AND owner.left_at IS NULL) "
+                "AND current.rowid=(SELECT next_member.rowid FROM chat_members AS next_member "
+                "WHERE next_member.chat_id=current.chat_id AND next_member.user_id<>? "
+                "AND next_member.left_at IS NULL ORDER BY next_member.joined_at,next_member.user_id LIMIT 1))",
+                (user_id, user_id),
+            ),
+            # Push payloads and audit/event rows can contain a copy of message text.
+            (
+                "DELETE FROM chat_push_outbox WHERE target_user_id=? OR EXISTS("
+                "SELECT 1 FROM chat_events AS event WHERE event.chat_id=chat_push_outbox.chat_id "
+                "AND event.event_seq=chat_push_outbox.event_seq AND (event.actor_user_id=? "
+                "OR event.entity_id IN (SELECT id FROM chat_messages WHERE author_user_id=?) "
+                "OR event.payload_json LIKE ?))",
+                (user_id, user_id, user_id, f"%{user_id}%"),
+            ),
+            (
+                "DELETE FROM chat_push_receipts WHERE user_id=?",
+                (user_id,),
+            ),
+            (
+                "DELETE FROM chat_message_audit WHERE author_user_id=? OR message_id IN "
+                "(SELECT id FROM chat_messages WHERE author_user_id=?)",
+                (user_id, user_id),
+            ),
+            (
+                "DELETE FROM chat_events WHERE actor_user_id=? OR entity_id IN "
+                "(SELECT id FROM chat_messages WHERE author_user_id=?) OR payload_json LIKE ?",
+                (user_id, user_id, f"%{user_id}%"),
+            ),
+            (
+                "DELETE FROM chat_attachments WHERE uploader_user_id=? OR message_id IN "
+                "(SELECT id FROM chat_messages WHERE author_user_id=?)",
+                (user_id, user_id),
+            ),
+            (
+                "UPDATE chat_messages SET reply_snapshot_json=NULL WHERE reply_to_message_id IN "
+                "(SELECT id FROM chat_messages WHERE author_user_id=?)",
+                (user_id,),
+            ),
+            (
+                "DELETE FROM chat_messages WHERE author_user_id=?",
+                (user_id,),
+            ),
+            (
+                "DELETE FROM chat_reports WHERE reporter_user_id=? OR reported_author_user_id=? "
+                "OR reviewed_by_user_id=?",
+                (user_id, user_id, user_id),
+            ),
+            (
+                "DELETE FROM users WHERE id=?",
+                (user_id,),
+            ),
+        ])
+        return storage_keys
 
     async def transition_status(
         self, user_id: str, expected: UserStatus, status: UserStatus, updated_at: str
@@ -522,16 +641,15 @@ class PendingRegistrationRepository:
         # code stops being accepted.
         await self.db.execute(
             "INSERT INTO pending_registrations(email,name,password_hash,code_hash,attempts,"
-            "expires_at,sent_at,created_at) VALUES(?,?,?,?,0,?,?,?) "
+            "expires_at,sent_at,terms_accepted_at,terms_version,created_at) VALUES(?,?,?,?,0,?,?,?,?,?) "
             "ON CONFLICT(email) DO UPDATE SET name=excluded.name,"
             "password_hash=excluded.password_hash,code_hash=excluded.code_hash,attempts=0,"
-            "expires_at=excluded.expires_at,sent_at=excluded.sent_at",
-            tuple(
-                values[key]
-                for key in (
-                    "email", "name", "password_hash", "code_hash", "expires_at", "sent_at",
-                    "created_at",
-                )
+            "expires_at=excluded.expires_at,sent_at=excluded.sent_at,"
+            "terms_accepted_at=excluded.terms_accepted_at,terms_version=excluded.terms_version",
+            (
+                values["email"], values["name"], values["password_hash"], values["code_hash"],
+                values["expires_at"], values["sent_at"], values.get("terms_accepted_at"),
+                values.get("terms_version"), values["created_at"],
             ),
         )
 

@@ -174,6 +174,7 @@ async def test_registration_cannot_be_used_to_mail_an_address_without_limit(cont
                     "name": "Angler",
                     "email": f"target{index}@example.com",
                     "password": "StrongPassword123!",
+                    "terms_accepted": True,
                 },
             )
         ).status_code

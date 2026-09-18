@@ -96,6 +96,14 @@ async def test_profile_edit_requires_a_session(context):
     assert response.status_code == 401
 
 
+@pytest.mark.parametrize("path", ["/privacy", "/account-deletion", "/terms"])
+async def test_store_policy_pages_are_public(context, path):
+    client, _ = context
+    response = await client.get(path)
+    assert response.status_code == 200
+    assert "GeoFishing" in response.text
+
+
 @pytest.mark.parametrize("kind", ["avatar", "cover"])
 async def test_profile_image_round_trips_through_the_shared_photo_route(context, kind):
     client, services = context
@@ -263,6 +271,74 @@ async def test_a_member_cannot_write_another_members_profile(context):
     assert them["name"] == "Other Angler"
     assert them["avatar_media_id"] is not None
     assert (await services.users.get(ADMIN_ID))["avatar_media_id"] is None
+
+
+async def test_account_deletion_erases_owned_data_and_preserves_a_group_for_members(context):
+    client, services = context
+    member_id, member_headers = await create_active_user(services, "Leaving Angler")
+    other_id, other_headers = await create_active_user(services, "Remaining Angler")
+    avatar = await upload_media(client, member_headers, "avatar", b"private-face")
+    now = isoformat(utc_now())
+    chat_id = str(uuid4())
+    message_id = str(uuid4())
+    trip_id = str(uuid4())
+    trip = await client.post(
+        "/api/v1/trips", headers=other_headers,
+        json={
+            "id": trip_id,
+            "spot_name": "Tbilisi Sea",
+            "fishing_mode": "shore",
+            "latitude": 41.742,
+            "longitude": 44.847,
+            "participant_ids": [member_id],
+            "target_species": ["Carp"],
+            "equipment": "Feeder rod",
+            "baits": ["Corn"],
+            "notes": "",
+            "started_at": "2026-08-20T08:00:00Z",
+            "finished_at": "2026-08-20T12:00:00Z",
+        },
+    )
+    assert trip.status_code == 201, trip.text
+    await services.db.batch([
+        (
+            "INSERT INTO chats(id,kind,title,created_by_user_id,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?)",
+            (chat_id, "group", "Weekend anglers", member_id, now, now),
+        ),
+        (
+            "INSERT INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)",
+            (chat_id, member_id, "owner", now),
+        ),
+        (
+            "INSERT INTO chat_members(chat_id,user_id,role,joined_at) VALUES(?,?,?,?)",
+            (chat_id, other_id, "member", now),
+        ),
+        (
+            "INSERT INTO chat_messages(id,chat_id,message_seq,author_user_id,body,attachment_count,"
+            "create_payload_hash,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            (message_id, chat_id, 1, member_id, "Delete me", 0, "a" * 64, now, now),
+        ),
+    ])
+
+    deleted = await client.request(
+        "DELETE", "/api/v1/me", headers=member_headers,
+        json={"current_password": "AdminPassword123!"},
+    )
+    assert deleted.status_code == 200, deleted.text
+    assert await services.users.get(member_id) is None
+    assert await services.photos.get(
+        f"users/{member_id}/avatar/{avatar['avatar_media_id']}"
+    ) is None
+    assert await services.db.fetch_one("SELECT * FROM chat_messages WHERE id=?", (message_id,)) is None
+    owner = await services.db.fetch_one(
+        "SELECT user_id,role FROM chat_members WHERE chat_id=? AND user_id=?", (chat_id, other_id)
+    )
+    assert owner == {"user_id": other_id, "role": "owner"}
+    trip_after = await client.get(f"/api/v1/trips/{trip_id}", headers=other_headers)
+    assert trip_after.status_code == 200, trip_after.text
+    assert trip_after.json()["trip"]["participant_members"] == []
+    assert (await client.get("/api/v1/auth/me", headers=member_headers)).status_code == 401
 
 
 async def test_a_suspended_members_picture_leaves_the_shared_surfaces(context):

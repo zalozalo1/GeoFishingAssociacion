@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import EmailStr, Field, field_validator
@@ -11,6 +12,8 @@ class RegisterRequest(APIModel):
     name: str = Field(min_length=1, max_length=100)
     email: EmailStr
     password: str = Field(min_length=10, max_length=128)
+    # Literal rather than a plain bool makes omission and `false` both a validation error.
+    terms_accepted: Literal[True]
 
     @field_validator("name")
     @classmethod
@@ -33,6 +36,12 @@ class RefreshRequest(APIModel):
 class LogoutRequest(APIModel):
     refresh_token: str
     device_id: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class DeleteAccountRequest(APIModel):
+    """A deliberate, re-authenticated request to permanently remove an account."""
+
+    current_password: str = Field(min_length=1, max_length=128)
 
 
 class VerifyEmailRequest(APIModel):

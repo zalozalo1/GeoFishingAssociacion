@@ -49,6 +49,7 @@ INVALID_CODE_DETAIL = "That verification code is invalid or has expired. Request
 RESEND_MESSAGE = (
     "If that address has an account awaiting confirmation, a new code is on its way."
 )
+TERMS_VERSION = "2026-09-18"
 
 
 def user_response(user: dict) -> UserResponse:
@@ -60,7 +61,12 @@ def user_response(user: dict) -> UserResponse:
 
 
 async def issue_verification_code(
-    services: Any, email: str, name: str, password_hash: str
+    services: Any,
+    email: str,
+    name: str,
+    password_hash: str,
+    terms_accepted_at: str | None,
+    terms_version: str | None,
 ) -> bool:
     """Park the registration with a fresh challenge and mail the code.
 
@@ -77,6 +83,8 @@ async def issue_verification_code(
         ),
         "expires_at": verification.expiry(services.settings),
         "sent_at": now,
+        "terms_accepted_at": terms_accepted_at,
+        "terms_version": terms_version,
         "created_at": now,
     })
     return await send_best_effort(
@@ -212,7 +220,12 @@ async def register(
         # mid-registration, which the 409 above already reveals for a real account.
         return RegistrationResponse(email=email, verification_email_sent=True)
     sent = await issue_verification_code(
-        services, email, body.name, services.security.hash_password(body.password)
+        services,
+        email,
+        body.name,
+        services.security.hash_password(body.password),
+        isoformat(utc_now()),
+        TERMS_VERSION,
     )
     return RegistrationResponse(email=email, verification_email_sent=sent)
 
@@ -264,6 +277,8 @@ async def verify_email(
             # Accounts only ever reach `users` through this path, so the column is
             # never NULL for a row created here.
             "email_verified_at": now,
+            "terms_accepted_at": record.get("terms_accepted_at"),
+            "terms_version": record.get("terms_version"),
             "created_at": now,
             "updated_at": now,
         })
@@ -287,7 +302,12 @@ async def resend_verification(
     # for every address, so this cannot be used to probe for accounts.
     if record is not None and verification.resend_allowed(record, services.settings):
         await issue_verification_code(
-            services, email, str(record["name"]), str(record["password_hash"])
+            services,
+            email,
+            str(record["name"]),
+            str(record["password_hash"]),
+            record.get("terms_accepted_at"),
+            record.get("terms_version"),
         )
     return MessageResponse(message=RESEND_MESSAGE)
 

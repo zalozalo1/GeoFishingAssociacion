@@ -6,7 +6,7 @@ import json
 import sqlite3
 import tarfile
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 
@@ -79,6 +79,32 @@ def create_backup(database_path: Path, photos_path: Path, output_path: Path) -> 
     return final_archive
 
 
+def purge_expired_backups(output_path: Path, retention_days: int) -> list[Path]:
+    """Remove only dated archives this script created, plus their matching checksum.
+
+    Keeping unknown files untouched makes this safe for an operator's hand-written notes or
+    separately managed exports in the same directory. The policy pages promise a 30-day upper
+    bound; invoking the backup job therefore performs this retention pass before writing a new
+    snapshot.
+    """
+    if retention_days < 1:
+        raise ValueError("retention_days must be at least 1")
+    cutoff = datetime.now(UTC) - timedelta(days=retention_days)
+    removed: list[Path] = []
+    for archive in output_path.glob("geofishing-*.tar.gz"):
+        stamp = archive.name.removeprefix("geofishing-").removesuffix(".tar.gz")
+        try:
+            created_at = datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+        except ValueError:
+            continue
+        if created_at >= cutoff:
+            continue
+        archive.unlink()
+        archive.with_suffix(archive.suffix + ".sha256").unlink(missing_ok=True)
+        removed.append(archive)
+    return removed
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Create a SQLite-safe database and local-photo backup archive"
@@ -86,8 +112,15 @@ def main() -> None:
     parser.add_argument("--database", type=Path, default=Path("/data/geofishing.db"))
     parser.add_argument("--photos", type=Path, default=Path("/data/photos"))
     parser.add_argument("--output", type=Path, default=Path("/backups"))
+    parser.add_argument(
+        "--retention-days", type=int, default=30,
+        help="Delete dated GeoFishing archives older than this many days (default: 30)",
+    )
     args = parser.parse_args()
 
+    args.output.mkdir(parents=True, exist_ok=True)
+    for expired in purge_expired_backups(args.output, args.retention_days):
+        print(f"Removed expired {expired}")
     archive = create_backup(args.database, args.photos, args.output)
     print(f"Created {archive} and {archive}.sha256")
 

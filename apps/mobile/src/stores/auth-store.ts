@@ -31,13 +31,14 @@ interface AuthState {
   bootstrap: () => Promise<void>;
   retryVerification: () => Promise<void>;
   login: (email: string, password: string) => Promise<User>;
-  register: (name: string, email: string, password: string) => Promise<api.RegistrationResult>;
+  register: (name: string, email: string, password: string, termsAccepted: boolean) => Promise<api.RegistrationResult>;
   verifyEmail: (email: string, code: string) => Promise<string>;
   resendVerification: (email: string) => Promise<string>;
   refreshProfile: () => Promise<void>;
   saveProfile: (edit: profileApi.ProfileEdit) => Promise<void>;
   saveProfileImage: (kind: ProfileImageKind, draft: ProfileImageDraft) => Promise<void>;
   removeProfileImage: (kind: ProfileImageKind) => Promise<void>;
+  deleteAccount: (currentPassword: string) => Promise<void>;
   logout: () => Promise<void>;
   clearError: () => void;
 }
@@ -211,12 +212,14 @@ export const useAuthStore = create<AuthState>((set) => ({
       throw error;
     }
   },
-  register: async (name, email, password) => {
+  register: async (name, email, password, termsAccepted) => {
+    if (!termsAccepted) throw new Error('Accept the Privacy Policy and Terms of Use to register.');
     const generation = beginSessionTransition();
     set({ busy: true, error: null });
     try {
       const result = await api.register(
-        { name: name.trim(), email: email.trim().toLowerCase(), password },
+        { name: name.trim(), email: email.trim().toLowerCase(), password,
+          terms_accepted: true },
         generation,
       );
       assertSessionGeneration(generation);
@@ -289,6 +292,21 @@ export const useAuthStore = create<AuthState>((set) => ({
     () => profileApi.uploadProfileImage(kind, draft), 'Unable to upload that image'),
   removeProfileImage: (kind) => writeProfile(set,
     () => profileApi.deleteProfileImage(kind), 'Unable to remove that image'),
+  deleteAccount: async (currentPassword) => {
+    const generation = getSessionGeneration();
+    set({ busy: true, error: null });
+    try {
+      await profileApi.deleteAccount(currentPassword);
+      const clearing = beginPrivateSessionClear(generation);
+      set({ user: null, busy: false, error: null, verificationError: null, ready: true });
+      await clearing.cleanup;
+    } catch (error) {
+      if (isSessionCancelled(error)) return;
+      assertSessionGeneration(generation);
+      set({ busy: false, error: error instanceof Error ? error.message : 'Unable to delete your account' });
+      throw error;
+    }
+  },
   logout: async () => {
     set({ busy: true });
     try {

@@ -222,6 +222,10 @@ def body_bearing_api_request(method: str, normalized_path: str) -> bool:
     # is correctly absent: like a reaction removal, it carries no body.
     if method == "PATCH":
         return normalized_path == "/api/v1/me" or chat_body_route(method, normalized_path)
+    if method == "DELETE":
+        # Account erasure is re-authenticated with a password body. Profile-media deletion
+        # remains bodyless and is intentionally not included.
+        return normalized_path == "/api/v1/me"
     if method != "PUT":
         return False
     if chat_attachment_upload_id(method, normalized_path) is not None:

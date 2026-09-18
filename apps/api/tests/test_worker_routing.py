@@ -112,11 +112,12 @@ def worker_module(monkeypatch):
         "https://api.example.com/api/v1/auth/register",
         "https://api.example.com/api/v1/auth/%6cogin",
         "https://api.example.com/api%2fv1/auth/register",
+        "https://api.example.com/api/v1/me",
     ],
 )
-def test_password_auth_matcher_accepts_only_exact_post_paths(worker_module, url):
+def test_password_auth_matcher_accepts_only_exact_password_paths(worker_module, url):
     module, _ = worker_module
-    request = SimpleNamespace(method="POST", url=url)
+    request = SimpleNamespace(method="DELETE" if url.endswith("/me") else "POST", url=url)
     assert module.is_password_auth_request(request)
 
 
@@ -126,6 +127,8 @@ def test_password_auth_matcher_accepts_only_exact_post_paths(worker_module, url)
         ("GET", "https://api.example.com/api/v1/auth/login"),
         ("POST", "https://api.example.com/api/v1/auth/login/"),
         ("POST", "https://api.example.com/api/v1/auth/refresh"),
+        ("POST", "https://api.example.com/api/v1/me"),
+        ("DELETE", "https://api.example.com/api/v1/me/"),
         ("POST", "https://api.example.com/other/api/v1/auth/register"),
     ],
 )

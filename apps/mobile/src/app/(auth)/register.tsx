@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Link, router } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -9,21 +9,30 @@ import { Button, Field } from '@/components/ui';
 import { colors, radii, spacing, type } from '@/constants/theme';
 import { useTranslation } from '@/i18n/use-translation';
 import { useAuthStore } from '@/stores/auth-store';
+import { usePreference } from '@/stores/preferences-store';
 
 const MIN_PASSWORD_LENGTH = 10;
 
 export default function RegisterScreen() {
   const { t } = useTranslation();
+  const language = usePreference('language');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const { register, busy, error } = useAuthStore();
-  const valid = name.trim().length >= 2 && /\S+@\S+\.\S+/.test(email) && password.length >= MIN_PASSWORD_LENGTH;
+  const valid = name.trim().length >= 2 && /\S+@\S+\.\S+/.test(email)
+    && password.length >= MIN_PASSWORD_LENGTH && termsAccepted;
+  const consent = language === 'ka'
+    ? { before: 'რეგისტრაციით ეთანხმებით მონაცემების დამუშავებას ', between: ' და ' }
+    : language === 'ru'
+      ? { before: 'Регистрируясь, вы соглашаетесь на обработку данных согласно ', between: ' и ' }
+      : { before: 'By registering, you agree that GeoFishing will process your information as described in our ', between: ' and ' };
 
   const submit = async () => {
     if (!valid) return;
     try {
-      const { email: address, verificationEmailSent } = await register(name, email, password);
+      const { email: address, verificationEmailSent } = await register(name, email, password, termsAccepted);
       router.replace({
         pathname: '/(auth)/verify-email',
         params: { email: address, emailSent: String(verificationEmailSent) },
@@ -74,6 +83,29 @@ export default function RegisterScreen() {
 
         {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
 
+        <View style={styles.agreement}>
+          <Pressable
+            accessibilityLabel={language === 'ka' ? 'ვეთანხმები კონფიდენციალურობის პოლიტიკასა და გამოყენების პირობებს'
+              : language === 'ru' ? 'Я принимаю Политику конфиденциальности и Условия использования'
+                : 'I agree to the Privacy Policy and Terms of Use'}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: termsAccepted }}
+            onPress={() => setTermsAccepted((accepted) => !accepted)}
+            style={({ pressed }) => [styles.checkbox, termsAccepted && styles.checkboxChecked, pressed && styles.checkboxPressed]}
+          >
+            {termsAccepted ? <Ionicons color={colors.white} name="checkmark" size={17} /> : null}
+          </Pressable>
+          <Text style={styles.privacy}>
+            {consent.before}<Link href="/settings/privacy" style={styles.link}>
+            {language === 'ka' ? 'კონფიდენციალურობის პოლიტიკის' : language === 'ru'
+              ? 'Политикой конфиденциальности' : 'Privacy policy'}
+            </Link>{consent.between}<Link href="/settings/terms" style={styles.link}>
+            {language === 'ka' ? 'გამოყენების პირობებს' : language === 'ru'
+              ? 'Условиями использования' : 'Terms of use'}
+            </Link>.
+          </Text>
+        </View>
+
         <Button busy={busy} disabled={!valid} size="lg" title={t('Submit registration')} onPress={() => void submit()} />
 
         <Text style={styles.footer}>
@@ -112,6 +144,17 @@ const styles = StyleSheet.create({
   stepLabel: { ...type.caption, fontSize: 10, color: colors.muted, textAlign: 'center' },
   stepLine: { height: 1, flex: 0.3, backgroundColor: colors.border, marginTop: 17 },
   error: { ...type.callout, color: colors.danger, marginBottom: spacing.md },
+  agreement: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm,
+    marginTop: spacing.lg, marginBottom: spacing.md,
+  },
+  checkbox: {
+    width: 24, height: 24, borderRadius: radii.sm, borderWidth: 1.5, borderColor: colors.border,
+    backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', marginTop: 1,
+  },
+  checkboxChecked: { borderColor: colors.primary, backgroundColor: colors.primary },
+  checkboxPressed: { opacity: 0.72 },
+  privacy: { ...type.caption, color: colors.muted, flex: 1, lineHeight: 18 },
   footer: { ...type.callout, textAlign: 'center', color: colors.muted, marginTop: spacing.xl },
   link: { color: colors.primary, fontWeight: '700' },
 });

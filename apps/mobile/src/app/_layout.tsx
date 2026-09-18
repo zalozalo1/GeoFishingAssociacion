@@ -58,6 +58,8 @@ function RootNavigator() {
       contentStyle: { backgroundColor: colors.background },
     }}>
       <Stack.Screen name="index" options={{ headerShown: false }} />
+      <Stack.Screen name="settings/privacy" options={{ title: 'Privacy policy' }} />
+      <Stack.Screen name="settings/terms" options={{ title: 'Terms of use' }} />
       <Stack.Protected guard={user?.status !== 'active'}>
         <Stack.Screen name="(auth)" options={{ headerShown: false }} />
       </Stack.Protected>
@@ -76,6 +78,8 @@ function RootNavigator() {
         <Stack.Screen name="settings/index" options={{ title: t('Settings') }} />
         <Stack.Screen name="settings/profile" options={{ title: t('Edit profile') }} />
         <Stack.Screen name="settings/about" options={{ title: t('About') }} />
+        <Stack.Screen name="settings/legal" options={{ title: 'Privacy & account deletion' }} />
+        <Stack.Screen name="settings/delete-account" options={{ title: 'Delete account' }} />
       </Stack.Protected>
     </Stack>
   </>;

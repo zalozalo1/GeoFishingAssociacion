@@ -34,6 +34,7 @@ async def test_abandoned_registration_can_simply_be_repeated(context):
     await let_the_code_go_stale(services)
     again = await client.post("/api/v1/auth/register", json={
         "name": "Second Try", "email": EMAIL, "password": PASSWORD,
+        "terms_accepted": True,
     })
     assert again.status_code == 201, again.text
 
@@ -55,6 +56,7 @@ async def test_repeating_a_registration_replaces_the_password(context):
     await let_the_code_go_stale(services)
     await client.post("/api/v1/auth/register", json={
         "name": "Angler", "email": EMAIL, "password": "ADifferentPassword456!",
+        "terms_accepted": True,
     })
     await verify_email(client, services, EMAIL)
 
@@ -86,6 +88,7 @@ async def test_an_expired_registration_does_not_hold_the_address(context):
 
     retried = await client.post("/api/v1/auth/register", json={
         "name": "Angler", "email": EMAIL, "password": PASSWORD,
+        "terms_accepted": True,
     })
     assert retried.status_code == 201
     await verify_email(client, services, EMAIL)
@@ -98,6 +101,7 @@ async def test_a_verified_account_still_blocks_reregistration(context):
 
     conflict = await client.post("/api/v1/auth/register", json={
         "name": "Impostor", "email": EMAIL, "password": "YetAnotherPassword789!",
+        "terms_accepted": True,
     })
     assert conflict.status_code == 409
     assert "already exists" in conflict.json()["detail"]
@@ -182,6 +186,7 @@ async def test_registering_again_at_once_neither_mails_nor_replaces_anything(con
     for _ in range(4):
         repeated = await client.post("/api/v1/auth/register", json={
             "name": "Someone Else", "email": EMAIL, "password": "ADifferentPassword456!",
+            "terms_accepted": True,
         })
         assert repeated.status_code == 201, repeated.text
         # Truthful, and the same answer for every caller: a code for this address is out.
@@ -210,6 +215,7 @@ async def test_a_superseded_code_cannot_create_the_account_it_no_longer_describe
     await let_the_code_go_stale(services)
     await client.post("/api/v1/auth/register", json={
         "name": "Someone Else", "email": EMAIL, "password": "ADifferentPassword456!",
+        "terms_accepted": True,
     })
     second_code = services.emails.verification_code(EMAIL)
 

@@ -123,7 +123,10 @@ def is_password_auth_request(request: Any) -> bool:
     # URL.pathname when creating scope["path"]. Mirror that normalization here so
     # an encoded spelling such as /auth/%6cogin cannot reach Argon2 in Default.
     normalized_path = normalized_request_path(request)
-    return str(request.method) == "POST" and normalized_path in _PASSWORD_AUTH_PATHS
+    return (
+        (str(request.method) == "POST" and normalized_path in _PASSWORD_AUTH_PATHS)
+        or (str(request.method) == "DELETE" and normalized_path == "/api/v1/me")
+    )
 
 
 def request_header_values(request: Any, header_name: str) -> list[str | bytes]:

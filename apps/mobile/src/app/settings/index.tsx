@@ -11,6 +11,7 @@ import {
   type SegmentOption,
 } from '@/components/ui';
 import { colors, spacing, type } from '@/constants/theme';
+import { legalCopy } from '@/content/legal';
 import { LANGUAGE_OPTIONS, type TranslationKey } from '@/i18n';
 import { useTranslation } from '@/i18n/use-translation';
 import { useAuthStore } from '@/stores/auth-store';
@@ -43,6 +44,7 @@ export default function Settings() {
   const refreshProfile = useAuthStore((state) => state.refreshProfile);
   const busy = useAuthStore((state) => state.busy);
   const preferences = usePreferencesStore();
+  const legal = legalCopy[preferences.language];
   const [clearing, setClearing] = useState(false);
 
   if (!user) return null;
@@ -161,8 +163,15 @@ export default function Settings() {
           description={t('Frees space; media downloads again when you need it')}
           icon="trash-bin-outline"
           label={t('Clear cached media')}
-          last
           onPress={() => void clearMediaCache()}
+        />
+        <SettingsRow
+          description={legal.deletion.description}
+          icon="person-remove-outline"
+          label={legal.deletion.title}
+          last
+          onPress={() => router.push('/settings/delete-account')}
+          tone="danger"
         />
       </SettingsGroup>
 
@@ -171,8 +180,14 @@ export default function Settings() {
           description={t('Version, licences and how to reach the association')}
           icon="information-circle-outline"
           label={t('About GeoFishing')}
-          last
           onPress={() => router.push('/settings/about')}
+        />
+        <SettingsRow
+          description={legal.legal.privacyDescription}
+          icon="document-text-outline"
+          label={legal.legal.title}
+          last
+          onPress={() => router.push('/settings/legal')}
         />
       </SettingsGroup>
 

@@ -52,7 +52,8 @@ async def register_member(
     password: str = "StrongPassword123!",
 ) -> dict:
     response = await client.post(
-        "/api/v1/auth/register", json={"name": name, "email": email, "password": password}
+        "/api/v1/auth/register",
+        json={"name": name, "email": email, "password": password, "terms_accepted": True},
     )
     assert response.status_code == 201, response.text
     return response.json()
