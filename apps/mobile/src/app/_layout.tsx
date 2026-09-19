@@ -1,8 +1,9 @@
 import { Stack } from 'expo-router';
+import * as NavigationBar from 'expo-navigation-bar';
 import { StatusBar } from 'expo-status-bar';
 import * as Updates from 'expo-updates';
 import { useEffect } from 'react';
-import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, StyleSheet, Text, View } from 'react-native';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -15,10 +16,30 @@ import { useAuthStore } from '@/stores/auth-store';
 import { usePreferencesStore } from '@/stores/preferences-store';
 
 export default function RootLayout() {
+  useKeepAndroidNavigationBarVisible();
   useApplyAvailableUpdate();
   return <KeyboardProvider>
     <ServerStateProvider><RootNavigator /></ServerStateProvider>
   </KeyboardProvider>;
+}
+
+/** Keep Android's system navigation visible, including after returning from full-screen media. */
+function useKeepAndroidNavigationBarVisible(): void {
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+
+    const showNavigationBar = () => {
+      void NavigationBar.setVisibilityAsync('visible').catch(() => {
+        // The system can reject this briefly while an Activity is changing state.
+      });
+    };
+
+    showNavigationBar();
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') showNavigationBar();
+    });
+    return () => appState.remove();
+  }, []);
 }
 
 /**

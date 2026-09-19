@@ -2,7 +2,7 @@
   "expo": {
     "name": "GeoFishingAssociacion",
     "slug": "geofishing-associacion",
-    "version": "1.1.5",
+    "version": "1.6.0",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -17,7 +17,7 @@
     "userInterfaceStyle": "light",
     "ios": {
       "bundleIdentifier": "ge.geofishing.association",
-      "buildNumber": "4",
+      "buildNumber": "5",
       "infoPlist": {
         "CFBundleAllowMixedLocalizations": true,
         "NSLocationWhenInUseUsageDescription": "GeoFishing uses your location to save the fishing spot for a completed trip.",
@@ -28,13 +28,14 @@
       }
     },
     "android": {
+      "icon": "./assets/images/geofishing-icon-foreground.png",
       "adaptiveIcon": {
         "backgroundColor": "#052430",
-        "foregroundImage": "./assets/images/geofishing-icon.png"
+        "foregroundImage": "./assets/images/geofishing-icon-foreground.png"
       },
       "package": "ge.geofishing.association",
       "googleServicesFile": "../../google-services.json",
-      "versionCode": 9,
+      "versionCode": 12,
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "android.permission.CAMERA",
@@ -47,6 +48,16 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
+      [
+        "expo-navigation-bar",
+        {
+          "hidden": false,
+          "position": "relative",
+          "behavior": "inset-swipe",
+          "style": "dark",
+          "backgroundColor": "#F4FAF9"
+        }
+      ],
       [
         "expo-audio",
         {
