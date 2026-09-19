@@ -2,7 +2,7 @@
   "expo": {
     "name": "GeoFishingAssociacion",
     "slug": "geofishing-associacion",
-    "version": "1.6.0",
+    "version": "1.6.1",
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -17,7 +17,7 @@
     "userInterfaceStyle": "light",
     "ios": {
       "bundleIdentifier": "ge.geofishing.association",
-      "buildNumber": "5",
+      "buildNumber": "6",
       "infoPlist": {
         "CFBundleAllowMixedLocalizations": true,
         "NSLocationWhenInUseUsageDescription": "GeoFishing uses your location to save the fishing spot for a completed trip.",
@@ -35,7 +35,7 @@
       },
       "package": "ge.geofishing.association",
       "googleServicesFile": "../../google-services.json",
-      "versionCode": 12,
+      "versionCode": 13,
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "android.permission.CAMERA",
@@ -48,6 +48,7 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
+      "./plugins/with-persistent-navigation-bar",
       [
         "expo-navigation-bar",
         {

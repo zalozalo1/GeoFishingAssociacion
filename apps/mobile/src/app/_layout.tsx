@@ -35,10 +35,16 @@ function useKeepAndroidNavigationBarVisible(): void {
     };
 
     showNavigationBar();
+    const navigationBar = NavigationBar.addVisibilityListener(({ visibility }) => {
+      if (visibility === 'hidden') showNavigationBar();
+    });
     const appState = AppState.addEventListener('change', (state) => {
       if (state === 'active') showNavigationBar();
     });
-    return () => appState.remove();
+    return () => {
+      navigationBar.remove();
+      appState.remove();
+    };
   }, []);
 }
 
