@@ -26,6 +26,12 @@ import {
 import { router, type Href } from "expo-router";
 
 import { AuthenticatedChatImage } from "@/components/authenticated-chat-image";
+import {
+  CHAT_IMAGE_FRAME_WIDTH,
+  CHAT_IMAGE_GRID_CELL_SIZE,
+  chatImageGridFrameHeight,
+  chatMediaFrameSize,
+} from "@/components/chat-image-layout";
 import { colors, radii, spacing, type } from "@/constants/theme";
 import { useTranslation } from "@/i18n/use-translation";
 import { apiUrl, refreshAccessTokenNow } from "@/services/api";
@@ -65,6 +71,13 @@ function ChatImageGrid({
 }) {
   const { t } = useTranslation();
   const compact = attachments.length > 1;
+  const firstAttachment = attachments[0];
+  const frameSize = compact
+    ? {
+        width: CHAT_IMAGE_FRAME_WIDTH,
+        height: chatImageGridFrameHeight(attachments.length),
+      }
+    : chatMediaFrameSize(firstAttachment?.width, firstAttachment?.height);
   const longPressTriggered = useRef(false);
   const open = () => {
     router.push(
@@ -96,34 +109,24 @@ function ChatImageGrid({
       }}
       style={({ pressed }) => [
         styles.imageGrid,
-        !compact && styles.singleImageGrid,
+        frameSize,
         pressed && styles.imagePressed,
       ]}
     >
-      {attachments.map((attachment) => {
-        const ratio =
-          !compact && attachment.width && attachment.height
-            ? Math.min(4 / 3, Math.max(3 / 4, attachment.width / attachment.height))
-            : undefined;
-        return (
+      {attachments.map((attachment) => (
+        <View
+          key={attachment.id}
+          style={compact ? styles.gridImageFrame : styles.singleImageFrame}
+        >
           <AuthenticatedChatImage
             accessibilityLabel={t("Photo")}
             attachmentId={attachment.id}
             chatId={chatId}
-            // A single image's frame is already shaped from its stored
-            // dimensions. `cover` therefore fills it without cropping, while
-            // avoiding Expo Image's small, centered intrinsic-size rendering
-            // seen with `contain` on some Android devices.
             contentFit="cover"
-            key={attachment.id}
-            style={
-              compact
-                ? styles.gridImage
-                : [styles.singleImage, ratio ? { aspectRatio: ratio } : null]
-            }
+            style={styles.image}
           />
-        );
-      })}
+        </View>
+      ))}
       {compact ? (
         <View pointerEvents="none" style={styles.galleryBadge}>
           <Ionicons color={colors.white} name="images" size={14} />
@@ -162,6 +165,7 @@ function ChatVideo({
     instance.muted = true;
     instance.pause();
   });
+  const frameSize = chatMediaFrameSize(attachment.width, attachment.height);
   const open = () => {
     router.push(
       {
@@ -176,7 +180,7 @@ function ChatVideo({
     );
   };
   return (
-    <View style={styles.videoPoster}>
+    <View style={[styles.videoPoster, frameSize]}>
       {source ? (
         <VideoView
           contentFit="cover"
@@ -429,7 +433,6 @@ export function ChatAttachments({
 
 const styles = StyleSheet.create({
   imageGrid: {
-    width: 258,
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 2,
@@ -437,19 +440,17 @@ const styles = StyleSheet.create({
     borderRadius: radii.lg,
     backgroundColor: colors.surfaceSunken,
   },
-  singleImageGrid: { width: 258 },
-  singleImage: {
-    width: 258,
-    minHeight: 178,
-    maxHeight: 352,
-    aspectRatio: 4 / 3,
-    backgroundColor: colors.surfaceSunken,
+  singleImageFrame: {
+    width: "100%",
+    height: "100%",
+    overflow: "hidden",
   },
-  gridImage: {
-    width: 128,
-    height: 128,
-    backgroundColor: colors.surfaceSunken,
+  gridImageFrame: {
+    width: CHAT_IMAGE_GRID_CELL_SIZE,
+    height: CHAT_IMAGE_GRID_CELL_SIZE,
+    overflow: "hidden",
   },
+  image: { ...StyleSheet.absoluteFill },
   imagePressed: { opacity: 0.9, transform: [{ scale: 0.99 }] },
   galleryBadge: {
     position: "absolute",
@@ -469,8 +470,6 @@ const styles = StyleSheet.create({
     fontWeight: "800",
   },
   videoPoster: {
-    width: 250,
-    height: 165,
     borderRadius: radii.md,
     alignItems: "center",
     justifyContent: "center",

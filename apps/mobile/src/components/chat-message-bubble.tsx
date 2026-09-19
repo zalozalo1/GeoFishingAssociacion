@@ -1,7 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { Image } from "expo-image";
 import { useRef } from "react";
 import {
+  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -11,6 +11,12 @@ import {
 
 import { AuthorAvatar } from "@/components/authenticated-avatar";
 import { ChatAttachments } from "@/components/chat-attachments";
+import {
+  CHAT_IMAGE_FRAME_WIDTH,
+  CHAT_IMAGE_GRID_CELL_SIZE,
+  chatImageGridFrameHeight,
+  chatMediaFrameSize,
+} from "@/components/chat-image-layout";
 import type { MessageAnchor } from "@/components/chat-message-actions";
 import { colors, radii, spacing, type } from "@/constants/theme";
 import type { TranslationKey } from "@/i18n";
@@ -283,6 +289,15 @@ export function PendingMessageBubble({
         attachment.kind === "image" || attachment.kind === "video",
     );
   const compactImages = imageMessage && message.attachments.length > 1;
+  const firstAttachment = message.attachments[0];
+  const imageFrameSize = imageMessage
+    ? compactImages
+      ? {
+          width: CHAT_IMAGE_FRAME_WIDTH,
+          height: chatImageGridFrameHeight(message.attachments.length),
+        }
+      : chatMediaFrameSize(firstAttachment?.width, firstAttachment?.height)
+    : undefined;
   return (
     <View style={[styles.messageRow, styles.ownRow]}>
       <View style={[styles.messageColumn, styles.ownColumn]}>
@@ -327,34 +342,40 @@ export function PendingMessageBubble({
               style={[
                 styles.pendingAttachments,
                 imageMessage && styles.pendingImageGrid,
+                imageFrameSize,
               ]}
             >
               {message.attachments.map((attachment) => {
                 if (attachment.kind === "image") {
-                  const ratio =
-                    !compactImages && attachment.width && attachment.height
-                      ? Math.min(
-                          4 / 3,
-                          Math.max(3 / 4, attachment.width / attachment.height),
-                        )
-                      : undefined;
+                  if (imageMessage) {
+                    return (
+                      <View
+                        key={attachment.id}
+                        style={
+                          compactImages
+                            ? styles.pendingGridImageFrame
+                            : styles.pendingSingleImageFrame
+                        }
+                      >
+                        <Image
+                          accessibilityLabel={t("Photo")}
+                          fadeDuration={0}
+                          resizeMode="cover"
+                          source={{ uri: attachment.uri }}
+                          style={styles.pendingFramedImage}
+                        />
+                      </View>
+                    );
+                  }
                   return (
-                  <Image
-                    accessibilityLabel={t("Photo")}
-                    contentFit="cover"
-                    key={attachment.id}
-                    source={attachment.uri}
-                    style={
-                      imageMessage
-                        ? compactImages
-                          ? styles.pendingGridImage
-                          : [
-                              styles.pendingSingleImage,
-                              ratio ? { aspectRatio: ratio } : null,
-                            ]
-                        : styles.pendingImage
-                    }
-                  />
+                    <Image
+                      accessibilityLabel={t("Photo")}
+                      fadeDuration={0}
+                      key={attachment.id}
+                      resizeMode="cover"
+                      source={{ uri: attachment.uri }}
+                      style={styles.pendingImage}
+                    />
                   );
                 }
                 return (
@@ -363,6 +384,9 @@ export function PendingMessageBubble({
                     style={[
                       styles.pendingAttachment,
                       attachment.kind === "video" && styles.pendingVideo,
+                      attachment.kind === "video"
+                        ? chatMediaFrameSize(attachment.width, attachment.height)
+                        : null,
                     ]}
                   >
                     <Ionicons
@@ -552,7 +576,7 @@ const styles = StyleSheet.create({
   },
   retryText: { ...type.caption, color: colors.danger, fontWeight: "700" },
   pendingAttachments: {
-    maxWidth: 250,
+    maxWidth: CHAT_IMAGE_FRAME_WIDTH,
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 4,
@@ -564,25 +588,22 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.16)",
   },
   pendingImageGrid: {
-    width: 258,
-    maxWidth: 258,
     gap: 2,
     overflow: "hidden",
     borderRadius: radii.lg,
     backgroundColor: colors.surfaceSunken,
   },
-  pendingSingleImage: {
-    width: 258,
-    minHeight: 178,
-    maxHeight: 352,
-    aspectRatio: 4 / 3,
-    backgroundColor: colors.surfaceSunken,
+  pendingSingleImageFrame: {
+    width: "100%",
+    height: "100%",
+    overflow: "hidden",
   },
-  pendingGridImage: {
-    width: 128,
-    height: 128,
-    backgroundColor: colors.surfaceSunken,
+  pendingGridImageFrame: {
+    width: CHAT_IMAGE_GRID_CELL_SIZE,
+    height: CHAT_IMAGE_GRID_CELL_SIZE,
+    overflow: "hidden",
   },
+  pendingFramedImage: { ...StyleSheet.absoluteFill },
   pendingAttachment: {
     maxWidth: 230,
     flexDirection: "row",
@@ -590,8 +611,7 @@ const styles = StyleSheet.create({
     gap: spacing.xs,
   },
   pendingVideo: {
-    width: 250,
-    height: 132,
+    maxWidth: CHAT_IMAGE_FRAME_WIDTH,
     justifyContent: "center",
     paddingHorizontal: spacing.lg,
     borderRadius: radii.md,

@@ -2,12 +2,14 @@
   "expo": {
     "name": "GeoFishingAssociacion",
     "slug": "geofishing-associacion",
-    "version": "1.1.4",
+    "version": "1.1.5",
     "runtimeVersion": {
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/cb5ff88f-d1bf-490d-90ad-84240e9c254c"
+      "url": "https://u.expo.dev/cb5ff88f-d1bf-490d-90ad-84240e9c254c",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 5000
     },
     "orientation": "default",
     "icon": "./assets/images/geofishing-icon.png",
@@ -32,7 +34,7 @@
       },
       "package": "ge.geofishing.association",
       "googleServicesFile": "../../google-services.json",
-      "versionCode": 7,
+      "versionCode": 9,
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "android.permission.CAMERA",

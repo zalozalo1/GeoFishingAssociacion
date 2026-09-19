@@ -1,7 +1,8 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import * as Updates from 'expo-updates';
 import { useEffect } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-native';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -14,9 +15,49 @@ import { useAuthStore } from '@/stores/auth-store';
 import { usePreferencesStore } from '@/stores/preferences-store';
 
 export default function RootLayout() {
+  useApplyAvailableUpdate();
   return <KeyboardProvider>
     <ServerStateProvider><RootNavigator /></ServerStateProvider>
   </KeyboardProvider>;
+}
+
+/**
+ * The native updater checks during launch. This foreground check is a second path for
+ * internal-distribution APKs: it downloads a compatible update and immediately switches
+ * to it instead of depending on the user force-closing the app twice.
+ */
+function useApplyAvailableUpdate(): void {
+  useEffect(() => {
+    if (__DEV__ || !Updates.isEnabled) return;
+    let mounted = true;
+    let checking = false;
+
+    const apply = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const available = await Updates.checkForUpdateAsync();
+        if (!mounted || !available.isAvailable) return;
+        const fetched = await Updates.fetchUpdateAsync();
+        if (!mounted || !fetched.isNew) return;
+        await Updates.reloadAsync();
+      } catch {
+        // A network failure must never prevent the embedded app from opening. The native
+        // launch check and the next foreground launch will retry automatically.
+      } finally {
+        checking = false;
+      }
+    };
+
+    void apply();
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void apply();
+    });
+    return () => {
+      mounted = false;
+      appState.remove();
+    };
+  }, []);
 }
 
 function RootNavigator() {
