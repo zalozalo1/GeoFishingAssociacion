@@ -36,6 +36,7 @@ interface PhotoDto {
   trip_id: string;
   content_type: string;
   byte_size: number;
+  purpose?: 'gallery' | 'setup';
   captured_at: string;
   version: number;
   updated_at: string;
@@ -111,6 +112,7 @@ function mapPhoto(dto: PhotoDto): PhotoRecord {
     tripId: dto.trip_id,
     contentType: dto.content_type,
     byteSize: dto.byte_size,
+    purpose: dto.purpose ?? 'gallery',
     capturedAt: dto.captured_at,
     version: dto.version,
     updatedAt: dto.updated_at,
@@ -271,7 +273,11 @@ export async function deleteTrip(id: string, version: number, photoCount: number
  * The endpoint is the same for both kinds -- the API tells them apart by the declared
  * content type -- so a retry after a lost response is still idempotent on the draft's id.
  */
-export async function uploadTripMedia(tripId: string, draft: MediaDraft): Promise<PhotoRecord> {
+export async function uploadTripMedia(
+  tripId: string,
+  draft: MediaDraft,
+  purpose: 'gallery' | 'setup' = 'gallery',
+): Promise<PhotoRecord> {
   // Built on demand rather than once: a retried upload needs a body that has not already
   // been handed to fetch, and the draft's id keeps the second attempt idempotent.
   const buildForm = () => {
@@ -282,6 +288,7 @@ export async function uploadTripMedia(tripId: string, draft: MediaDraft): Promis
       type: draft.mimeType,
     } as unknown as Blob);
     form.append('captured_at', draft.capturedAt);
+    form.append('purpose', purpose);
     return form;
   };
   const dto = await uploadApiForm<PhotoDto>(

@@ -15,6 +15,7 @@ from geofishing_api.repositories import (
     MAX_TRIP_POINTS,
     MapBounds,
 )
+from geofishing_api.schemas.auth import MemberProfileResponse
 from geofishing_api.schemas.journal import (
     DeleteTripResponse,
     JournalOverviewResponse,
@@ -29,7 +30,6 @@ from geofishing_api.schemas.journal import (
     TripResponse,
     TripUpdateRequest,
 )
-from geofishing_api.schemas.auth import MemberProfileResponse
 from geofishing_api.schemas.photos import PhotoResponse
 from geofishing_api.time import isoformat, parse_datetime, utc_now
 
@@ -327,11 +327,15 @@ async def put_photo(
     services: ServicesDep,
     file: UploadFile = File(...),
     captured_at: datetime | None = Form(default=None),
+    purpose: str = Form(default="gallery"),
 ) -> PhotoResponse:
     trip_id_text = str(trip_id)
     photo_id_text = str(photo_id)
     if not await services.journal.get_trip(trip_id_text, user["id"]):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Trip not found")
+
+    if purpose not in {"gallery", "setup"}:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown media purpose")
 
     existing = await services.journal.photo_by_id(photo_id_text)
     if existing:
@@ -352,6 +356,7 @@ async def put_photo(
                     "trip_id": existing["trip_id"],
                     "content_type": existing["content_type"],
                     "byte_size": existing["byte_size"],
+                    "purpose": existing.get("purpose", "gallery"),
                     "captured_at": existing["captured_at"],
                     "version": existing["version"],
                     "updated_at": existing["updated_at"],
@@ -373,6 +378,8 @@ async def put_photo(
     content_type = (file.content_type or "application/octet-stream").split(";", 1)[0].lower()
     if content_type not in allowed_media_types:
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Unsupported media format")
+    if purpose == "setup" and content_type not in allowed_photo_types:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Setup media must be a photo")
     # A clip gets its own ceiling. Reading the whole body is what the storage adapters take,
     # so the ceiling is also the memory this request costs the Worker: keep it deliberate.
     is_video = content_type in allowed_video_types
@@ -408,6 +415,7 @@ async def put_photo(
         storage_key=storage_key,
         content_type=content_type,
         byte_size=len(body),
+        purpose=purpose,
         captured_at=isoformat(captured_at or utc_now()),
     )
     if outcome == "existing":

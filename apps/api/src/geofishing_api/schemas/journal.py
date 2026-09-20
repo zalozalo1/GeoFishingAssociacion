@@ -228,6 +228,7 @@ class TripResponse(TripFields):
     version: int
     updated_at: datetime
     photo_count: int
+    gallery_media_count: int
     cover_photo_id: UUID | None
     cover_content_type: str | None = None
     reaction_count: int

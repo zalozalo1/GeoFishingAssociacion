@@ -276,9 +276,9 @@ function MediaOverlay({ burstStyle, icon, item }: {
   const { t } = useTranslation();
   return <>
     <View style={styles.mediaOverlay}>
-      {item.photoCount > 1 ? <View style={styles.mediaBadge}>
+      {item.galleryMediaCount > 1 ? <View style={styles.mediaBadge}>
         <Ionicons color={colors.white} name="images" size={13} />
-        <Text style={styles.mediaBadgeText}>{item.photoCount}</Text>
+        <Text style={styles.mediaBadgeText}>{item.galleryMediaCount}</Text>
       </View> : null}
       {item.coverMediaKind === 'video' ? <View style={styles.mediaBadge}>
         <Ionicons color={colors.white} name="videocam" size={13} />

@@ -5,6 +5,7 @@ import { useState } from 'react';
 import {
   Alert,
   FlatList,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -13,6 +14,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AuthorAvatar } from '@/components/authenticated-avatar';
 import { MemberProfileLink } from '@/components/member-profile-link';
@@ -29,6 +31,7 @@ import {
 } from '@/components/photo-aspect';
 import { ReactionBar } from '@/components/reaction-bar';
 import { ReactionSummarySheet } from '@/components/reaction-summary-sheet';
+import { BAIT_OPTIONS } from '@/constants/baits';
 import {
   BottomSheet,
   Card,
@@ -81,6 +84,8 @@ export default function Detail() {
 
   const details = detailsQuery.data;
   const { trip } = details;
+  const setupPhoto = details.photos.find((photo) => photo.purpose === 'setup');
+  const galleryPhotos = details.photos.filter((photo) => photo.purpose === 'gallery');
   const isOwn = trip.userId === user.id;
   const duration = durationLabel(trip.startedAt, trip.endedAt, language);
 
@@ -124,7 +129,7 @@ export default function Detail() {
         <InlineError body={detailsQuery.error.message} onRetry={() => void detailsQuery.refetch()} />
       </View> : null}
 
-      <Gallery photos={details.photos} ownerId={trip.userId} spotName={trip.spotName} width={mediaWidth} />
+      <Gallery photos={galleryPhotos} ownerId={trip.userId} spotName={trip.spotName} width={mediaWidth} />
 
       <View style={styles.headline}>
         <View style={styles.authorRow}>
@@ -179,26 +184,17 @@ export default function Detail() {
         <Text style={styles.notes}>{trip.notes}</Text>
       </Card> : null}
 
-      <View style={styles.metrics}>
-        <Metric icon="images-outline" label={t('media')} value={details.photos.length} />
-        <Metric icon="chatbubble-outline" label={t('comments')} value={trip.commentCount} />
-        <Metric icon="heart-outline" label={t('reactions')} value={trip.reactionCount} />
-      </View>
-
       <SectionHeader style={styles.section} title={t('Trip setup')} />
-      <Card style={styles.block}>
+      <View style={styles.setupSection}>
         <InfoRow icon="options-outline" label={t('Rod and setup')} value={trip.equipment} />
-        {trip.baits.length ? <InfoRow
-          icon="bug-outline"
-          label={t(trip.baits.length === 1 ? 'Bait' : 'Baits')}
-          value={trip.baits.join(', ')}
-        /> : null}
+        {setupPhoto ? <SetupPhoto ownerId={trip.userId} photo={setupPhoto} /> : null}
+        {trip.baits.length ? <BaitsRow baits={trip.baits} /> : null}
         {trip.targetSpecies ? <InfoRow icon="locate-outline" label={t('Target species')} value={trip.targetSpecies} /> : null}
         {trip.participantMembers.length || trip.participants ? <CompanionsRow
           guests={trip.participants}
           members={trip.participantMembers}
         /> : null}
-      </Card>
+      </View>
 
       {hasConditions || trip.weatherDescription ? <>
         <SectionHeader
@@ -236,34 +232,34 @@ export default function Detail() {
         style={styles.section}
         title={t('Fishing spot')}
       />
-      <View style={[styles.map, shadow.sm]}>
-        <LocationPickerMap
-          editable={false}
-          height={220}
-          latitude={trip.latitude}
-          longitude={trip.longitude}
-          onLocationChange={() => {}}
-        />
-      </View>
-      <View style={styles.directions}>
+      <View style={styles.spotStack}>
+        <View style={[styles.map, shadow.sm]}>
+          <LocationPickerMap
+            editable={false}
+            height={220}
+            latitude={trip.latitude}
+            longitude={trip.longitude}
+            onLocationChange={() => {}}
+          />
+        </View>
         <DirectionsButton latitude={trip.latitude} longitude={trip.longitude} />
+        {trip.spot ? <Pressable
+          accessibilityHint={t('Shows all visible trips linked to the current canonical spot')}
+          accessibilityLabel={t('View history for %{spot}', { spot: trip.spot.name })}
+          accessibilityRole="button"
+          onPress={() => router.push({ pathname: '/spot/[id]', params: { id: trip.spot!.id } })}
+          style={({ pressed }) => [styles.commentsLink, styles.spotHistory, pressed && styles.pressed]}
+        >
+          <View style={styles.commentsIcon}>
+            <Ionicons color={colors.primaryDark} name="map-outline" size={20} />
+          </View>
+          <View style={styles.commentsCopy}>
+            <Text style={styles.commentsTitle}>{t('View spot history')}</Text>
+            <Text style={styles.commentsBody}>{t('Current canonical spot: %{spot}', { spot: trip.spot.name })}</Text>
+          </View>
+          <Ionicons color={colors.faint} name="chevron-forward" size={18} />
+        </Pressable> : null}
       </View>
-      {trip.spot ? <Pressable
-        accessibilityHint={t('Shows all visible trips linked to the current canonical spot')}
-        accessibilityLabel={t('View history for %{spot}', { spot: trip.spot.name })}
-        accessibilityRole="button"
-        onPress={() => router.push({ pathname: '/spot/[id]', params: { id: trip.spot!.id } })}
-        style={({ pressed }) => [styles.commentsLink, pressed && styles.pressed]}
-      >
-        <View style={styles.commentsIcon}>
-          <Ionicons color={colors.primaryDark} name="map-outline" size={20} />
-        </View>
-        <View style={styles.commentsCopy}>
-          <Text style={styles.commentsTitle}>{t('View spot history')}</Text>
-          <Text style={styles.commentsBody}>{t('Current canonical spot: %{spot}', { spot: trip.spot.name })}</Text>
-        </View>
-        <Ionicons color={colors.faint} name="chevron-forward" size={18} />
-      </Pressable> : null}
 
       <SectionHeader style={styles.section} title={t('Comments')} />
       <Pressable
@@ -447,11 +443,90 @@ function photoKey(ownerId: string, photo: PhotoRecord): string {
   return `${ownerId}:${photo.id}:${photo.version}`;
 }
 
-function Metric({ icon, value, label }: { icon: keyof typeof Ionicons.glyphMap; value: number; label: string }) {
-  return <View accessibilityLabel={`${value} ${label}`} style={styles.metric}>
-    <Ionicons color={colors.primaryDark} name={icon} size={17} />
-    <Text style={styles.metricValue}>{value}</Text>
-    <Text style={styles.metricLabel}>{label}</Text>
+/** A setup reference stays compact in the page, then opens without cropping on demand. */
+function SetupPhoto({ ownerId, photo }: { ownerId: string; photo: PhotoRecord }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+
+  return <>
+    <Pressable
+      accessibilityLabel={t('Bait or setup photo')}
+      accessibilityRole="imagebutton"
+      onPress={() => setOpen(true)}
+      style={({ pressed }) => [styles.setupPhotoButton, pressed && styles.pressed]}
+    >
+      <AuthenticatedImage
+        accessibilityLabel={t('Bait or setup photo')}
+        contentFit="cover"
+        ownerId={ownerId}
+        photoId={photo.id}
+        style={styles.setupPhotoThumb}
+        version={photo.version}
+      />
+      <View style={styles.setupPhotoExpand}>
+        <Ionicons color={colors.white} name="expand-outline" size={16} />
+      </View>
+    </Pressable>
+    <Modal
+      animationType="fade"
+      onRequestClose={() => setOpen(false)}
+      presentationStyle="fullScreen"
+      visible={open}
+    >
+      <SafeAreaView accessibilityViewIsModal style={styles.photoModal}>
+        <AuthenticatedImage
+          accessibilityLabel={t('Bait or setup photo')}
+          contentFit="contain"
+          ownerId={ownerId}
+          photoId={photo.id}
+          style={styles.photoModalImage}
+          version={photo.version}
+        />
+        <Pressable
+          accessibilityLabel={t('Close')}
+          accessibilityRole="button"
+          onPress={() => setOpen(false)}
+          style={({ pressed }) => [styles.photoModalClose, pressed && styles.pressed]}
+        >
+          <Ionicons color={colors.white} name="close" size={26} />
+        </Pressable>
+      </SafeAreaView>
+    </Modal>
+  </>;
+}
+
+function baitKey(value: string): string {
+  return value.trim().toLocaleLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+/** Preset baits use the same reference illustrations as the form; typed baits stay text. */
+function BaitsRow({ baits }: { baits: string[] }) {
+  const { t } = useTranslation();
+  const resolved = baits.map((bait) => ({
+    bait,
+    option: BAIT_OPTIONS.find((option) => option.image && (
+      baitKey(option.label) === baitKey(bait) || baitKey(option.id) === baitKey(bait)
+    )),
+  }));
+  const presets = resolved.filter((item) => item.option?.image);
+  const custom = resolved.filter((item) => !item.option?.image).map((item) => item.bait);
+
+  return <View style={[styles.infoRow, styles.setupInfoRow]}>
+    <Ionicons color={colors.primary} name="bug-outline" size={18} style={styles.infoIcon} />
+    <View style={[styles.infoCopy, styles.setupInfoCopy]}>
+      <Text style={styles.infoLabel}>{t(baits.length === 1 ? 'Bait' : 'Baits')}</Text>
+      {presets.length ? <View style={styles.baitGrid}>
+        {presets.map(({ bait, option }) => <View key={bait} style={styles.baitItem}>
+          <View style={styles.baitImageWrap}>
+            <Image contentFit="contain" source={option!.image} style={styles.baitImage} />
+          </View>
+          <Text numberOfLines={1} style={styles.baitName}>{t(option!.label)}</Text>
+        </View>)}
+      </View> : null}
+      {custom.length ? <View style={styles.customBaits}>
+        {custom.map((bait) => <Text key={bait} style={styles.customBait}>{bait}</Text>)}
+      </View> : null}
+    </View>
   </View>;
 }
 
@@ -474,11 +549,11 @@ function CompanionsRow({ members, guests }: { members: Author[]; guests: string 
 }
 
 function InfoRow({ icon, label, value }: { icon: keyof typeof Ionicons.glyphMap; label: string; value: string }) {
-  return <View style={styles.infoRow}>
+  return <View style={[styles.infoRow, styles.setupInfoRow]}>
     <Ionicons color={colors.primary} name={icon} size={18} style={styles.infoIcon} />
-    <View style={styles.infoCopy}>
+    <View style={[styles.infoCopy, styles.setupInfoCopy]}>
       <Text style={styles.infoLabel}>{label}</Text>
-      <Text style={styles.infoValue}>{value}</Text>
+      <Text style={[styles.infoValue, styles.setupInfoValue]}>{value}</Text>
     </View>
   </View>;
 }
@@ -530,21 +605,41 @@ const styles = StyleSheet.create({
   block: { marginHorizontal: spacing.lg, gap: spacing.sm },
   blockLabel: { ...type.overline, color: colors.muted },
   notes: { ...type.body, color: colors.inkSoft },
-  metrics: {
-    flexDirection: 'row', gap: spacing.sm, paddingHorizontal: spacing.lg, marginTop: spacing.md,
-  },
-  metric: {
-    flex: 1, minHeight: 76, borderRadius: radii.md, backgroundColor: colors.surface,
-    borderWidth: 1, borderColor: colors.borderSoft, alignItems: 'center', justifyContent: 'center', gap: 2,
-  },
-  metricValue: { ...type.subhead, color: colors.ink },
-  metricLabel: { ...type.caption, fontSize: 10, color: colors.muted },
   section: { marginTop: spacing.xl, marginBottom: spacing.sm, paddingHorizontal: spacing.lg },
+  setupSection: { marginHorizontal: spacing.lg, gap: spacing.lg },
   infoRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'flex-start' },
+  setupInfoRow: { paddingVertical: spacing.xs },
   infoIcon: { marginTop: 2 },
   infoCopy: { flex: 1, gap: 2 },
+  setupInfoCopy: { gap: spacing.xs },
   infoLabel: { ...type.overline, color: colors.muted },
   infoValue: { ...type.body, color: colors.ink },
+  setupInfoValue: { fontSize: 16, lineHeight: 24 },
+  setupPhotoButton: {
+    width: 132, height: 96, marginLeft: 30, marginTop: -spacing.sm, borderRadius: radii.md,
+    overflow: 'hidden', backgroundColor: colors.surfaceSunken,
+  },
+  setupPhotoThumb: { width: '100%', height: '100%' },
+  setupPhotoExpand: {
+    position: 'absolute', right: spacing.sm, bottom: spacing.sm, width: 28, height: 28,
+    borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.scrim,
+  },
+  photoModal: { flex: 1, justifyContent: 'center', backgroundColor: colors.navyDeep },
+  photoModalImage: { width: '100%', height: '100%' },
+  photoModalClose: {
+    position: 'absolute', top: spacing.lg, right: spacing.lg, width: 44, height: 44,
+    borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.scrim,
+  },
+  baitGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, marginTop: spacing.xs },
+  baitItem: { width: 82, alignItems: 'center', gap: spacing.xs },
+  baitImageWrap: {
+    width: 82, height: 70, borderRadius: radii.md, overflow: 'hidden',
+    alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface,
+  },
+  baitImage: { width: 74, height: 62 },
+  baitName: { ...type.caption, fontWeight: '700', color: colors.inkSoft, textAlign: 'center' },
+  customBaits: { gap: spacing.xs, marginTop: spacing.sm },
+  customBait: { ...type.body, color: colors.ink },
   companions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: 2 },
   companion: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm, maxWidth: '100%',
@@ -559,13 +654,14 @@ const styles = StyleSheet.create({
   },
   conditionValue: { ...type.bodyStrong, fontWeight: '700', color: colors.ink, textAlign: 'center' },
   conditionLabel: { ...type.caption, fontSize: 10, color: colors.muted },
-  map: { marginHorizontal: spacing.lg, borderRadius: radii.lg, overflow: 'hidden' },
-  directions: { marginHorizontal: spacing.lg },
+  spotStack: { paddingHorizontal: spacing.lg, gap: spacing.lg },
+  map: { borderRadius: radii.lg, overflow: 'hidden' },
   commentsLink: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.md, marginHorizontal: spacing.lg,
     minHeight: 68, paddingHorizontal: spacing.md, borderRadius: radii.lg,
     borderWidth: 1, borderColor: colors.borderSoft, backgroundColor: colors.surface,
   },
+  spotHistory: { marginHorizontal: 0 },
   commentsIcon: {
     width: 40, height: 40, borderRadius: radii.sm, backgroundColor: colors.primaryFaint,
     alignItems: 'center', justifyContent: 'center',

@@ -108,6 +108,8 @@ export interface Trip {
   updatedAt: string;
   version: number;
   photoCount: number;
+  /** Story media only; the small bait/setup reference photo is not part of the feed. */
+  galleryMediaCount: number;
   reactionCount: number;
   commentCount: number;
   viewerReaction: Reaction | null;
@@ -138,6 +140,7 @@ export interface DeleteTripResult {
 
 /** How a stored media item is rendered: a still frame, or a clip that needs a player. */
 export type MediaKind = 'image' | 'video';
+export type PhotoPurpose = 'gallery' | 'setup';
 
 export function mediaKindOf(contentType: string): MediaKind {
   return contentType.toLowerCase().startsWith('video/') ? 'video' : 'image';
@@ -148,6 +151,7 @@ export interface PhotoRecord {
   tripId: string;
   contentType: string;
   byteSize: number;
+  purpose: PhotoPurpose;
   capturedAt: string;
   updatedAt: string;
   version: number;

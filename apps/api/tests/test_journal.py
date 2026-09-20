@@ -470,6 +470,48 @@ async def test_photo_content_requires_a_live_parent_trip(context):
     ).status_code == 404
 
 
+async def test_setup_photo_stays_out_of_the_story_gallery_and_feed_cover(context):
+    client, _services = context
+    headers = await auth_headers(client)
+    trip_id, setup_id, gallery_id = uuid4(), uuid4(), uuid4()
+    assert (
+        await client.post("/api/v1/trips", headers=headers, json=trip_body(trip_id))
+    ).status_code == 201
+
+    setup = await client.put(
+        f"/api/v1/trips/{trip_id}/photos/{setup_id}",
+        headers=headers,
+        data={"purpose": "setup"},
+        files={"file": ("rig.jpg", b"setup-reference", "image/jpeg")},
+    )
+    assert setup.status_code == 200, setup.text
+    assert setup.json()["purpose"] == "setup"
+
+    setup_only = (await client.get(f"/api/v1/trips/{trip_id}", headers=headers)).json()
+    assert setup_only["trip"]["photo_count"] == 1
+    assert setup_only["trip"]["gallery_media_count"] == 0
+    assert setup_only["trip"]["cover_photo_id"] is None
+    assert setup_only["photos"][0]["purpose"] == "setup"
+
+    gallery = await client.put(
+        f"/api/v1/trips/{trip_id}/photos/{gallery_id}",
+        headers=headers,
+        files={"file": ("catch.jpg", b"story-photo", "image/jpeg")},
+    )
+    assert gallery.status_code == 200, gallery.text
+    assert gallery.json()["purpose"] == "gallery"
+
+    mixed = (await client.get(f"/api/v1/trips/{trip_id}", headers=headers)).json()
+    assert mixed["trip"]["photo_count"] == 2
+    assert mixed["trip"]["gallery_media_count"] == 1
+    assert mixed["trip"]["cover_photo_id"] == str(gallery_id)
+    assert {photo["purpose"] for photo in mixed["photos"]} == {"gallery", "setup"}
+
+    feed_trip = (await client.get("/api/v1/trips", headers=headers)).json()["items"][0]
+    assert feed_trip["gallery_media_count"] == 1
+    assert feed_trip["cover_photo_id"] == str(gallery_id)
+
+
 async def test_delete_is_authoritative_when_object_cleanup_fails(context):
     client, services = context
     headers = await auth_headers(client)

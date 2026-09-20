@@ -234,6 +234,7 @@ test('trip page response maps counts, cover photo, cursor, and nullable finish t
     version: 3,
     updated_at: '2026-08-20T10:01:00.000Z',
     photo_count: 1,
+    gallery_media_count: 0,
     cover_photo_id: '33333333-3333-4333-8333-333333333333',
     cover_content_type: 'image/jpeg',
     reaction_count: 4,
@@ -244,6 +245,7 @@ test('trip page response maps counts, cover photo, cursor, and nullable finish t
   assert.equal(result.nextCursor, 'next/opaque');
   assert.equal(result.items[0]?.coverPhotoId, trip.cover_photo_id);
   assert.equal(result.items[0]?.photoCount, 1);
+  assert.equal(result.items[0]?.galleryMediaCount, 0);
   assert.equal(result.items[0]?.coverMediaKind, 'image');
   assert.deepEqual(result.items[0]?.baits, ['worm', 'Sweet corn']);
   assert.equal(result.items[0]?.participants, 'Ana, Giorgi');

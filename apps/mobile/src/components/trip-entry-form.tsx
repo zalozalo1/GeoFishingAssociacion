@@ -365,11 +365,14 @@ export function TripEntryForm({ trip }: { trip?: Trip }) {
       const savedTrip = await saveMutation.mutateAsync({ id: draftTripId, version: serverTrip?.version, input });
       setServerTrip(savedTrip);
 
-      const drafts = [setupPhoto, ...tripMedia]
-        .filter((item): item is MediaDraft => item != null)
-        .filter((item, index, all) => all.findIndex((other) => other.id === item.id) === index);
-      if (drafts.length) {
-        const result = await uploadMutation.mutateAsync({ tripId: savedTrip.id, drafts });
+      const uploads = [
+        ...(setupPhoto ? [{ draft: setupPhoto, purpose: 'setup' as const }] : []),
+        ...tripMedia.map((draft) => ({ draft, purpose: 'gallery' as const })),
+      ].filter((item, index, all) => (
+        all.findIndex((other) => other.draft.id === item.draft.id) === index
+      ));
+      if (uploads.length) {
+        const result = await uploadMutation.mutateAsync({ tripId: savedTrip.id, uploads });
         const uploaded = new Set(result.uploadedIds);
         if (uploaded.size) {
           setServerTrip((current) => current ? {

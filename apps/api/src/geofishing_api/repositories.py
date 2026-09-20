@@ -117,6 +117,10 @@ SELECT
         WHERE p.trip_id=t.id AND p.user_id=t.user_id AND p.deleted_at IS NULL
           AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL
           AND p.byte_size IS NOT NULL) AS photo_count,
+    (SELECT COUNT(*) FROM photos p
+        WHERE p.trip_id=t.id AND p.user_id=t.user_id AND p.purpose='gallery'
+          AND p.deleted_at IS NULL AND p.storage_key IS NOT NULL
+          AND p.content_type IS NOT NULL AND p.byte_size IS NOT NULL) AS gallery_media_count,
     -- A still frame is what a feed card can draw without starting a player, so a trip that
     -- holds both kinds covers itself with a photo. Video-only trips still return their clip,
     -- and the content type is what lets the card badge it instead of trying to decode video
@@ -125,6 +129,7 @@ SELECT
     -- trip, and the second one could only ever find what the first had just found.
     (SELECT json_object('id',p.id,'content_type',p.content_type) FROM photos p
         WHERE p.trip_id=t.id AND p.user_id=t.user_id AND p.deleted_at IS NULL
+          AND p.purpose='gallery'
           AND p.storage_key IS NOT NULL AND p.content_type IS NOT NULL
           AND p.byte_size IS NOT NULL
         ORDER BY (substr(p.content_type,1,6)='video/') ASC,p.captured_at DESC,p.id DESC
@@ -216,6 +221,7 @@ def journal_trip(row: dict) -> dict:
         "version": int(row["version"]),
         "updated_at": row["updated_at"],
         "photo_count": int(row.get("photo_count", 0) or 0),
+        "gallery_media_count": int(row.get("gallery_media_count", 0) or 0),
         "cover_photo_id": cover["id"],
         "cover_content_type": cover["content_type"],
         "reaction_count": int(row.get("reaction_count", 0) or 0),
@@ -230,6 +236,7 @@ def journal_photo(row: dict) -> dict:
         "trip_id": row["trip_id"],
         "content_type": row["content_type"],
         "byte_size": int(row["byte_size"]),
+        "purpose": row.get("purpose", "gallery"),
         "captured_at": row["captured_at"],
         "version": int(row["version"]),
         "updated_at": row["updated_at"],
@@ -1405,7 +1412,7 @@ class JournalRepository:
                     (viewer_id, trip_id),
                 ),
                 (
-                    "SELECT p.id,p.trip_id,p.content_type,p.byte_size,p.captured_at,"
+                    "SELECT p.id,p.trip_id,p.content_type,p.byte_size,p.purpose,p.captured_at,"
                     "p.version,p.updated_at "
                     "FROM photos p JOIN trips t ON t.id=p.trip_id "
                     "WHERE p.trip_id=? AND p.user_id=t.user_id AND p.deleted_at IS NULL "
@@ -1719,19 +1726,20 @@ class JournalRepository:
         storage_key: str,
         content_type: str,
         byte_size: int,
+        purpose: str,
         captured_at: str,
     ) -> tuple[str, dict | None]:
         now = isoformat(utc_now())
         await self.db.execute(
             "INSERT INTO photos(id,user_id,trip_id,storage_key,content_type,byte_size,"
-            "captured_at,version,deleted_at,updated_at) "
-            "SELECT ?,?,?,?,?,?,?,1,NULL,? "
+            "purpose,captured_at,version,deleted_at,updated_at) "
+            "SELECT ?,?,?,?,?,?,?,?,1,NULL,? "
             "WHERE (SELECT COUNT(*) FROM photos WHERE trip_id=? AND user_id=? "
             "AND deleted_at IS NULL AND storage_key IS NOT NULL "
             "AND content_type IS NOT NULL AND byte_size IS NOT NULL) < ? "
             "ON CONFLICT(id) DO UPDATE SET "
             "storage_key=excluded.storage_key,content_type=excluded.content_type,"
-            "byte_size=excluded.byte_size,captured_at=excluded.captured_at,"
+            "byte_size=excluded.byte_size,purpose=excluded.purpose,captured_at=excluded.captured_at,"
             "updated_at=excluded.updated_at "
             "WHERE photos.user_id=excluded.user_id AND photos.trip_id=excluded.trip_id "
             "AND photos.deleted_at IS NULL AND photos.storage_key IS NULL",
@@ -1742,6 +1750,7 @@ class JournalRepository:
                 storage_key,
                 content_type,
                 byte_size,
+                purpose,
                 captured_at,
                 now,
                 trip_id,

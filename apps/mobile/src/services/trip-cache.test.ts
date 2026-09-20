@@ -42,6 +42,7 @@ function feedItem(id: string, overrides: Partial<TripFeedItem> = {}): TripFeedIt
     updatedAt: '2026-08-20T12:00:00Z',
     version: 1,
     photoCount: 0,
+    galleryMediaCount: 0,
     reactionCount: 0,
     commentCount: 3,
     viewerReaction: null,

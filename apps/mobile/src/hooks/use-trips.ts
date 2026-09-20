@@ -252,18 +252,26 @@ export interface MediaUploadFailure {
   retryable: boolean;
 }
 
+export interface TripMediaUpload {
+  draft: MediaDraft;
+  purpose: 'gallery' | 'setup';
+}
+
 export function useUploadTripMediaMutation() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async ({ tripId, drafts }: { tripId: string; drafts: MediaDraft[] }) => {
+    mutationFn: async ({ tripId, uploads }: { tripId: string; uploads: TripMediaUpload[] }) => {
       const uploadedIds: string[] = [];
       const failures: MediaUploadFailure[] = [];
-      for (let index = 0; index < drafts.length; index += 2) {
-        const batch = drafts.slice(index, index + 2);
-        const results = await Promise.allSettled(batch.map((draft) => uploadTripMedia(tripId, draft)));
+      for (let index = 0; index < uploads.length; index += 2) {
+        const batch = uploads.slice(index, index + 2);
+        const results = await Promise.allSettled(
+          batch.map(({ draft, purpose }) => uploadTripMedia(tripId, draft, purpose)),
+        );
         results.forEach((result, resultIndex) => {
-          const draft = batch[resultIndex];
-          if (!draft) return;
+          const upload = batch[resultIndex];
+          if (!upload) return;
+          const { draft } = upload;
           if (result.status === 'fulfilled') uploadedIds.push(draft.id);
           else if (isSessionCancelled(result.reason)
             || (result.reason instanceof ApiError && (result.reason.status === 401 || result.reason.status === 403))) {

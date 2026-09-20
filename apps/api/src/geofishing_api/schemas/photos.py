@@ -9,6 +9,7 @@ class PhotoResponse(APIModel):
     trip_id: UUID
     content_type: str
     byte_size: int
+    purpose: str
     captured_at: datetime
     version: int
     updated_at: datetime

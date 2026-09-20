@@ -52,6 +52,7 @@ export interface TripDto {
   version: number;
   updated_at: string;
   photo_count: number;
+  gallery_media_count?: number;
   cover_photo_id: string | null;
   cover_content_type: string | null;
   reaction_count: number;
@@ -275,6 +276,7 @@ export function mapTripDto(dto: TripDto): Trip {
     updatedAt: dto.updated_at,
     version: dto.version,
     photoCount: dto.photo_count,
+    galleryMediaCount: dto.gallery_media_count ?? dto.photo_count,
     reactionCount: dto.reaction_count,
     commentCount: dto.comment_count,
     viewerReaction: dto.viewer_reaction,
@@ -287,6 +289,7 @@ export function mapTripFeedDto(dto: TripDto): TripFeedItem {
     coverPhotoId: dto.cover_photo_id,
     coverMediaKind: mediaKindOf(dto.cover_content_type ?? ''),
     photoCount: dto.photo_count,
+    galleryMediaCount: dto.gallery_media_count ?? dto.photo_count,
   };
 }
 
