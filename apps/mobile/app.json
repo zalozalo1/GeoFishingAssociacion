@@ -35,7 +35,7 @@
       },
       "package": "ge.geofishing.association",
       "googleServicesFile": "../../google-services.json",
-      "versionCode": 13,
+      "versionCode": 14,
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "android.permission.CAMERA",
@@ -52,11 +52,9 @@
       [
         "expo-navigation-bar",
         {
+          "enforceContrast": false,
           "hidden": false,
-          "position": "relative",
-          "behavior": "inset-swipe",
-          "style": "dark",
-          "backgroundColor": "#F4FAF9"
+          "style": "dark"
         }
       ],
       [
