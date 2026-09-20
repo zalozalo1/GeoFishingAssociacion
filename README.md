@@ -162,12 +162,14 @@ Durable Object quota monitoring are release requirements. The detailed decision 
 [`docs/architecture.md`](docs/architecture.md).
 
 Chat follows the same server-authoritative boundary. D1/SQLite stores canonical rooms, ordered
-messages/events, membership, receipts, reports, audit evidence, socket tickets, and an Expo push
-outbox. One hibernatable `ChatRoomDurableObject` per room carries only small availability/typing
-signals; clients always recover content through authorized REST catch-up. Local Uvicorn/Docker
-keeps full chat functionality through a 10-second REST fallback, but realtime typing requires the
-Cloudflare room binding. A separate alarm-driven `PushDeliveryDurableObject` drains bounded Expo
-batches without blocking active rooms. Push delivery is opt-in through the server-only
+messages/events, membership, receipts, reports, audit evidence, socket tickets, durable social
+activity, and a shared Expo push outbox. One hibernatable `ChatRoomDurableObject` per room carries
+only small availability/typing signals; clients always recover content through authorized REST
+catch-up. Local Uvicorn/Docker keeps full chat functionality through a 10-second REST fallback, but
+realtime typing requires the Cloudflare room binding. A separate alarm-driven
+`PushDeliveryDurableObject` drains bounded Expo batches without blocking active rooms. Rapid chat
+messages debounce into room bursts; trip reactions, comments, and replies are deduplicated and use
+the same device and receipt pipeline. Push delivery is opt-in through the server-only
 `APP_EXPO_ACCESS_TOKEN`; community chat starts muted.
 
 Chat media uses a staged, idempotent flow. The app uploads each attachment under a stable client

@@ -102,10 +102,14 @@ polls every 10 seconds, so messages/reactions still update without noisy failed 
 is not realtime.
 
 Notification registration occurs only for an active authenticated account after OS permission.
-Routes accept only validated chat UUIDs, and a foreground banner is suppressed for the room already
-open. Logout removes the current physical device registration as part of the refresh-family revoke;
-the client also makes a best-effort delete before logout. The API's `APP_EXPO_ACCESS_TOKEN` is a
-server secret and must never be added to `EXPO_PUBLIC_*` configuration.
+The same registration receives grouped chat bursts plus reaction, comment, and reply activity.
+An authenticated activity screen owns server-backed read/unread state and links each item to the
+related trip (opening comments for comment activity); the app icon badge combines chat and activity
+unread totals. Routes accept only validated chat/trip UUIDs and notification IDs, and a foreground
+chat banner is suppressed for the room already open. Logout removes the current physical device
+registration as part of the refresh-family revoke; the client also makes a best-effort delete before
+logout. The API's `APP_EXPO_ACCESS_TOKEN` is a server secret and must never be added to
+`EXPO_PUBLIC_*` configuration.
 
 Remote push notifications require a native development/preview/production build with the project
 configured for Expo push credentials; Expo Go is suitable for the rest of the UI but is not the

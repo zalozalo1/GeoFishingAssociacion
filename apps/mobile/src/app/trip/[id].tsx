@@ -59,7 +59,7 @@ const fallback = require('../../../assets/images/fisherman-hero.jpg');
 
 export default function Detail() {
   const { language, t } = useTranslation();
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, comments } = useLocalSearchParams<{ id: string; comments?: string }>();
   const units = usePreference('units');
   const user = useAuthStore((state) => state.user);
   const detailsQuery = useTripDetailsQuery(id, Boolean(user));
@@ -67,7 +67,7 @@ export default function Detail() {
   const reactionMutation = useSetReactionMutation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [breakdownOpen, setBreakdownOpen] = useState(false);
-  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(comments === '1');
   const { width } = useWindowDimensions();
   const mediaWidth = Math.min(width, layout.wideMaxWidth);
 

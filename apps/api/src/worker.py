@@ -58,20 +58,24 @@ def structured_clone_value(value: dict[str, Any]):
 
 def valid_websocket_close_code(code: int) -> bool:
     """Return whether a received close code may be sent in a close frame."""
-    return code in {
-        1000,
-        1001,
-        1002,
-        1003,
-        1007,
-        1008,
-        1009,
-        1010,
-        1011,
-        1012,
-        1013,
-        1014,
-    } or 3000 <= code <= 4999
+    return (
+        code
+        in {
+            1000,
+            1001,
+            1002,
+            1003,
+            1007,
+            1008,
+            1009,
+            1010,
+            1011,
+            1012,
+            1013,
+            1014,
+        }
+        or 3000 <= code <= 4999
+    )
 
 
 def smtp_settings(env: Any) -> dict[str, Any]:
@@ -123,9 +127,23 @@ def is_password_auth_request(request: Any) -> bool:
     # URL.pathname when creating scope["path"]. Mirror that normalization here so
     # an encoded spelling such as /auth/%6cogin cannot reach Argon2 in Default.
     normalized_path = normalized_request_path(request)
-    return (
-        (str(request.method) == "POST" and normalized_path in _PASSWORD_AUTH_PATHS)
-        or (str(request.method) == "DELETE" and normalized_path == "/api/v1/me")
+    return (str(request.method) == "POST" and normalized_path in _PASSWORD_AUTH_PATHS) or (
+        str(request.method) == "DELETE" and normalized_path == "/api/v1/me"
+    )
+
+
+def creates_social_notification(request: Any) -> bool:
+    """Match only journal writes that can append to the shared notification outbox."""
+    method = str(request.method)
+    segments = normalized_request_path(request).split("/")
+    return bool(
+        len(segments) == 6
+        and segments[:4] == ["", "api", "v1", "trips"]
+        and segments[4]
+        and (
+            (method == "POST" and segments[5] == "comments")
+            or (method == "PUT" and segments[5] == "reaction")
+        )
     )
 
 
@@ -553,6 +571,15 @@ class ApiRuntimeDurableObject(DurableObject):
             # ordered D1 event, so a best-effort signal must not change the response.
             logger.exception("Redacted chat room notification failed")
 
+    async def _schedule_push_delivery(self) -> None:
+        """Wake the existing coordinator after a social outbox write commits."""
+        try:
+            coordinator = self.env.PUSH_DELIVERY.getByName(_PUSH_DELIVERY_OBJECT_NAME)
+            await coordinator.schedule_delivery()
+        except Exception:
+            # Cron is the durable recovery path; the social write itself already committed.
+            logger.exception("Immediate social notification scheduling failed")
+
     async def fetch(self, request):
         # Password and photo work have narrower execution boundaries. Refuse those
         # routes here even though this namespace is private so dispatch changes
@@ -570,11 +597,13 @@ class ApiRuntimeDurableObject(DurableObject):
         report_id = admin_chat_report_redaction_id(request)
         if report_id is not None and 200 <= int(response.status) < 300:
             await self._notify_redacted_chat(report_id)
+        if creates_social_notification(request) and 200 <= int(response.status) < 300:
+            await self._schedule_push_delivery()
         return response
 
 
 class PushDeliveryDurableObject(DurableObject):
-    """Serialize global Expo outbox work away from latency-sensitive chat rooms."""
+    """Serialize global Expo outbox work away from latency-sensitive API writes."""
 
     async def _set_alarm(self, delay_seconds: float) -> None:
         await self.ctx.storage.setAlarm(int((time.time() + delay_seconds) * 1000))
@@ -604,7 +633,7 @@ class PushDeliveryDurableObject(DurableObject):
         except Exception:
             # Alarms only receive a finite automatic retry budget. Explicitly leave a
             # future alarm behind so a longer D1/provider incident cannot strand work.
-            logger.exception("Alarm-driven chat push delivery failed")
+            logger.exception("Alarm-driven push delivery failed")
             await self._set_alarm(_PUSH_ALARM_RETRY_SECONDS)
             return
         retry_after = int(result.get("retry_after_seconds") or 0)
@@ -896,5 +925,5 @@ class Default(WorkerEntrypoint):
             coordinator = event_env.PUSH_DELIVERY.getByName(_PUSH_DELIVERY_OBJECT_NAME)
             await coordinator.scheduled_maintenance()
         except Exception:
-            logger.exception("Scheduled chat delivery/retention pass failed")
+            logger.exception("Scheduled notification delivery/retention pass failed")
             raise

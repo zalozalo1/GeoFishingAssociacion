@@ -11,7 +11,17 @@ from fastapi.responses import JSONResponse
 from geofishing_api.chat_push import check_push_receipts, drain_push_outbox
 from geofishing_api.dependencies import configure_local_services
 from geofishing_api.request_limits import RequestBodyLimitMiddleware
-from geofishing_api.routers import admin, auth, chat, journal, legal, photos, profile, social
+from geofishing_api.routers import (
+    admin,
+    auth,
+    chat,
+    journal,
+    legal,
+    notifications,
+    photos,
+    profile,
+    social,
+)
 
 logger = logging.getLogger(__name__)
 LOCAL_PUSH_POLL_SECONDS = 5
@@ -35,7 +45,7 @@ async def local_push_delivery_loop(services) -> None:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("Local chat push delivery pass failed")
+                logger.exception("Local notification delivery pass failed")
             await asyncio.sleep(LOCAL_PUSH_POLL_SECONDS)
 
 
@@ -75,11 +85,13 @@ def create_app(*, local_runtime: bool = True) -> FastAPI:
     app.include_router(photos.router, prefix="/api/v1")
     app.include_router(profile.router, prefix="/api/v1")
     app.include_router(social.router, prefix="/api/v1")
+    app.include_router(notifications.router, prefix="/api/v1")
     app.include_router(chat.router, prefix="/api/v1")
     app.include_router(legal.router)
     app.add_middleware(RequestBodyLimitMiddleware)
     if local_runtime:
         from geofishing_api.config import get_settings
+
         app.add_middleware(
             CORSMiddleware,
             allow_origins=get_settings().allowed_origins,

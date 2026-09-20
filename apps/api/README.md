@@ -376,15 +376,21 @@ unsupported upgrade or reconnect loop. Realtime typing is a Cloudflare-runtime f
 successful socket open also catches up, so the event that expired an old 15-minute connection cannot
 be lost.
 
-Push acknowledgement is decoupled from Expo by an atomic outbox. A Worker message write wakes the
-singleton `PushDeliveryDurableObject` through private RPC and the five-minute cron recovers failures;
-local/Docker polls every five seconds when `APP_EXPO_ACCESS_TOKEN` is set. The coordinator chains one
-bounded provider batch per Durable Object alarm, so Expo network waits never serialize an active
-room. Claims prevent duplicates, sends use Expo's 100-device batches, and receipt/device writes are
-combined into parameter-capped SQL statements so the worst batch remains below D1 Free's 50-query
-invocation ceiling. Receipts disable invalid tokens, and transient/missing results retry with a
-bound. Completed/terminal delivery history and its receipts are purged after 30 days. The token is
-a server secret; leaving it empty deliberately disables delivery.
+Push acknowledgement is decoupled from Expo by an atomic outbox. Migration
+`0020_notifications.sql` extends that same device, outbox, receipt, retry, and invalid-token pipeline
+to durable trip-reaction, trip-comment, and comment-reply activity. Chat writes use a five-second
+sliding debounce and one pending row per room, then Expo collapse/tag/thread keys keep each delivered
+room burst grouped in the system tray. Social writes are deduplicated by their source interaction,
+exclude self-actions, and reset the existing item to unread when a reaction changes.
+
+A Worker chat or social write wakes the singleton `PushDeliveryDurableObject` through private RPC,
+and the five-minute cron recovers failures; local/Docker polls every five seconds when
+`APP_EXPO_ACCESS_TOKEN` is set. The coordinator chains one bounded provider batch per Durable Object
+alarm, so Expo network waits never serialize an active room. Claims prevent duplicates, sends use
+Expo's 100-device batches, and receipt/device writes are combined into parameter-capped SQL
+statements so the worst batch remains below D1 Free's 50-query invocation ceiling. Completed and
+terminal delivery history is purged after 30 days. The token is a server secret; leaving it empty
+deliberately disables delivery.
 See `../../docs/chat-architecture.md` for the product decisions, threat boundaries, and release
 checklist.
 

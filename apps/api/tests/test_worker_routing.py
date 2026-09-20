@@ -956,6 +956,46 @@ async def test_api_runtime_executes_remaining_asgi_route(worker_module):
     assert asgi_calls == [(module.asgi_app, request, durable.env)]
 
 
+@pytest.mark.parametrize(
+    ("method", "suffix", "status", "expected_wakeups"),
+    [
+        ("POST", "comments", 201, 1),
+        ("PUT", "reaction", 200, 1),
+        ("DELETE", "reaction", 200, 0),
+        ("POST", "comments", 404, 0),
+    ],
+)
+async def test_api_runtime_wakes_push_delivery_after_social_activity_commit(
+    worker_module, monkeypatch, method, suffix, status, expected_wakeups
+):
+    module, _ = worker_module
+    wakeups = []
+
+    class Coordinator:
+        async def schedule_delivery(self):
+            wakeups.append("scheduled")
+
+    class Coordinators:
+        def getByName(self, name):
+            assert name == module._PUSH_DELIVERY_OBJECT_NAME
+            return Coordinator()
+
+    async def fetch(_app, _request, _env):
+        return FakeResponse(status=status)
+
+    monkeypatch.setattr(module.asgi, "fetch", fetch)
+    durable = module.ApiRuntimeDurableObject()
+    durable.env = SimpleNamespace(PUSH_DELIVERY=Coordinators())
+    request = SimpleNamespace(
+        method=method,
+        url=f"https://api.example.com/api/v1/trips/{CHAT_ID}/{suffix}",
+        headers={"content-length": "2"} if method in {"POST", "PUT"} else {},
+    )
+
+    assert (await durable.fetch(request)).status == status
+    assert wakeups == ["scheduled"] * expected_wakeups
+
+
 @pytest.mark.parametrize("status,expected_notifications", [(200, 1), (409, 0)])
 async def test_api_runtime_signals_room_after_successful_admin_redaction(
     worker_module, monkeypatch, status, expected_notifications

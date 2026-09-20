@@ -45,10 +45,10 @@ def _profile_media_kind(kind: str) -> str:
     return kind
 
 
-
 def _escape_like(value: str) -> str:
     """Neutralize LIKE wildcards so a typed `%` searches for that character."""
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
 
 # A member's public identity travels with every piece of shared content: the display name
 # and the pointer to their profile picture. `avatar_updated_at` rides along as the version
@@ -99,9 +99,12 @@ VISIBLE_TRIP = "t.deleted_at IS NULL AND u.status='active'"
 # ordering directly, turning each page into a bounded walk plus a primary-key seek per row.
 # Every predicate this prefix is used with is on `t`, so trips-first is also the right plan
 # for the single-trip reads built on it.
-TRIP_SELECT = """
+TRIP_SELECT = (
+    """
 SELECT
-    t.id,t.user_id,""" + AUTHOR_COLUMNS + """,t.spot_id,t.spot_name,t.fishing_mode,t.latitude,t.longitude,
+    t.id,t.user_id,"""
+    + AUTHOR_COLUMNS
+    + """,t.spot_id,t.spot_name,t.fishing_mode,t.latitude,t.longitude,
     s.id AS canonical_spot_id,s.name AS canonical_spot_name,
     s.latitude AS canonical_spot_latitude,s.longitude AS canonical_spot_longitude,
     s.version AS canonical_spot_version,
@@ -141,6 +144,7 @@ SELECT
 FROM trips t CROSS JOIN users u ON u.id=t.user_id
 LEFT JOIN fishing_spots s ON s.id=t.spot_id
 """
+)
 
 
 def trip_baits(row: dict) -> list[str]:
@@ -255,9 +259,7 @@ def _haversine_metres(
     longitude_delta = math.radians(((target_longitude - longitude + 180) % 360) - 180)
     value = (
         math.sin(latitude_delta / 2) ** 2
-        + math.cos(first_latitude)
-        * math.cos(second_latitude)
-        * math.sin(longitude_delta / 2) ** 2
+        + math.cos(first_latitude) * math.cos(second_latitude) * math.sin(longitude_delta / 2) ** 2
     )
     return radius * 2 * math.atan2(math.sqrt(value), math.sqrt(max(0.0, 1 - value)))
 
@@ -273,10 +275,17 @@ class UserRepository:
             "INSERT INTO users(id,name,email,password_hash,status,role,email_verified_at,"
             "terms_accepted_at,terms_version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (
-                values["id"], values["name"], values["email"], values["password_hash"],
-                values["status"], values["role"], values.get("email_verified_at"),
-                values.get("terms_accepted_at"), values.get("terms_version"),
-                values["created_at"], values["updated_at"],
+                values["id"],
+                values["name"],
+                values["email"],
+                values["password_hash"],
+                values["status"],
+                values["role"],
+                values.get("email_verified_at"),
+                values.get("terms_accepted_at"),
+                values.get("terms_version"),
+                values["created_at"],
+                values["updated_at"],
             ),
         )
         return await self.get(values["id"])
@@ -340,9 +349,7 @@ class UserRepository:
         )
         return previous[f"{column}_storage_key"] if previous else None
 
-    async def clear_profile_media(
-        self, user_id: str, kind: str, updated_at: str
-    ) -> str | None:
+    async def clear_profile_media(self, user_id: str, kind: str, updated_at: str) -> str | None:
         """Remove a member's avatar or cover, returning the storage key it freed."""
         column = _profile_media_kind(kind)
         previous = await self.get(user_id)
@@ -390,85 +397,95 @@ class UserRepository:
                 continue
             if not isinstance(members, list):
                 continue
-            kept = [member for member in members if not (
-                isinstance(member, dict) and member.get("id") == user_id
-            )]
+            kept = [
+                member
+                for member in members
+                if not (isinstance(member, dict) and member.get("id") == user_id)
+            ]
             if len(kept) != len(members):
-                participant_updates.append((
-                    "UPDATE trips SET participant_members_json=?,updated_at=? WHERE id=?",
-                    (json.dumps(kept, separators=(",", ":")), updated_at, str(trip["id"])),
-                ))
-        storage_keys = list(dict.fromkeys(
-            str(row["storage_key"])
-            for row in [*photo_rows, *profile_rows, *attachment_rows]
-            if row.get("storage_key")
-        ))
+                participant_updates.append(
+                    (
+                        "UPDATE trips SET participant_members_json=?,updated_at=? WHERE id=?",
+                        (json.dumps(kept, separators=(",", ":")), updated_at, str(trip["id"])),
+                    )
+                )
+        storage_keys = list(
+            dict.fromkeys(
+                str(row["storage_key"])
+                for row in [*photo_rows, *profile_rows, *attachment_rows]
+                if row.get("storage_key")
+            )
+        )
 
-        await self.db.batch([
-            *participant_updates,
-            # A group must not become ownerless just because its owner chose to leave.
-            (
-                "UPDATE chat_members SET role='member' WHERE user_id=? AND role='owner'",
-                (user_id,),
-            ),
-            (
-                "UPDATE chat_members AS candidate SET role='owner' WHERE candidate.rowid IN ("
-                "SELECT current.rowid FROM chat_members AS current JOIN chats AS chat ON chat.id=current.chat_id "
-                "WHERE chat.kind='group' AND current.user_id<>? AND current.left_at IS NULL "
-                "AND NOT EXISTS (SELECT 1 FROM chat_members AS owner WHERE owner.chat_id=current.chat_id "
-                "AND owner.role='owner' AND owner.left_at IS NULL) "
-                "AND current.rowid=(SELECT next_member.rowid FROM chat_members AS next_member "
-                "WHERE next_member.chat_id=current.chat_id AND next_member.user_id<>? "
-                "AND next_member.left_at IS NULL ORDER BY next_member.joined_at,next_member.user_id LIMIT 1))",
-                (user_id, user_id),
-            ),
-            # Push payloads and audit/event rows can contain a copy of message text.
-            (
-                "DELETE FROM chat_push_outbox WHERE target_user_id=? OR EXISTS("
-                "SELECT 1 FROM chat_events AS event WHERE event.chat_id=chat_push_outbox.chat_id "
-                "AND event.event_seq=chat_push_outbox.event_seq AND (event.actor_user_id=? "
-                "OR event.entity_id IN (SELECT id FROM chat_messages WHERE author_user_id=?) "
-                "OR event.payload_json LIKE ?))",
-                (user_id, user_id, user_id, f"%{user_id}%"),
-            ),
-            (
-                "DELETE FROM chat_push_receipts WHERE user_id=?",
-                (user_id,),
-            ),
-            (
-                "DELETE FROM chat_message_audit WHERE author_user_id=? OR message_id IN "
-                "(SELECT id FROM chat_messages WHERE author_user_id=?)",
-                (user_id, user_id),
-            ),
-            (
-                "DELETE FROM chat_events WHERE actor_user_id=? OR entity_id IN "
-                "(SELECT id FROM chat_messages WHERE author_user_id=?) OR payload_json LIKE ?",
-                (user_id, user_id, f"%{user_id}%"),
-            ),
-            (
-                "DELETE FROM chat_attachments WHERE uploader_user_id=? OR message_id IN "
-                "(SELECT id FROM chat_messages WHERE author_user_id=?)",
-                (user_id, user_id),
-            ),
-            (
-                "UPDATE chat_messages SET reply_snapshot_json=NULL WHERE reply_to_message_id IN "
-                "(SELECT id FROM chat_messages WHERE author_user_id=?)",
-                (user_id,),
-            ),
-            (
-                "DELETE FROM chat_messages WHERE author_user_id=?",
-                (user_id,),
-            ),
-            (
-                "DELETE FROM chat_reports WHERE reporter_user_id=? OR reported_author_user_id=? "
-                "OR reviewed_by_user_id=?",
-                (user_id, user_id, user_id),
-            ),
-            (
-                "DELETE FROM users WHERE id=?",
-                (user_id,),
-            ),
-        ])
+        await self.db.batch(
+            [
+                *participant_updates,
+                # A group must not become ownerless just because its owner chose to leave.
+                (
+                    "UPDATE chat_members SET role='member' WHERE user_id=? AND role='owner'",
+                    (user_id,),
+                ),
+                (
+                    "UPDATE chat_members AS candidate SET role='owner' WHERE candidate.rowid IN ("
+                    "SELECT current.rowid FROM chat_members AS current JOIN chats AS chat ON chat.id=current.chat_id "
+                    "WHERE chat.kind='group' AND current.user_id<>? AND current.left_at IS NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM chat_members AS owner WHERE owner.chat_id=current.chat_id "
+                    "AND owner.role='owner' AND owner.left_at IS NULL) "
+                    "AND current.rowid=(SELECT next_member.rowid FROM chat_members AS next_member "
+                    "WHERE next_member.chat_id=current.chat_id AND next_member.user_id<>? "
+                    "AND next_member.left_at IS NULL ORDER BY next_member.joined_at,next_member.user_id LIMIT 1))",
+                    (user_id, user_id),
+                ),
+                # Push payloads and audit/event rows can contain a copy of message text.
+                (
+                    "DELETE FROM chat_push_outbox WHERE target_user_id=? OR EXISTS("
+                    "SELECT 1 FROM chat_events AS event WHERE event.chat_id=chat_push_outbox.chat_id "
+                    "AND event.event_seq BETWEEN COALESCE(chat_push_outbox.first_event_seq,"
+                    "chat_push_outbox.event_seq) "
+                    "AND chat_push_outbox.event_seq AND (event.actor_user_id=? "
+                    "OR event.entity_id IN (SELECT id FROM chat_messages WHERE author_user_id=?) "
+                    "OR event.payload_json LIKE ?))",
+                    (user_id, user_id, user_id, f"%{user_id}%"),
+                ),
+                (
+                    "DELETE FROM chat_push_receipts WHERE user_id=?",
+                    (user_id,),
+                ),
+                (
+                    "DELETE FROM chat_message_audit WHERE author_user_id=? OR message_id IN "
+                    "(SELECT id FROM chat_messages WHERE author_user_id=?)",
+                    (user_id, user_id),
+                ),
+                (
+                    "DELETE FROM chat_events WHERE actor_user_id=? OR entity_id IN "
+                    "(SELECT id FROM chat_messages WHERE author_user_id=?) OR payload_json LIKE ?",
+                    (user_id, user_id, f"%{user_id}%"),
+                ),
+                (
+                    "DELETE FROM chat_attachments WHERE uploader_user_id=? OR message_id IN "
+                    "(SELECT id FROM chat_messages WHERE author_user_id=?)",
+                    (user_id, user_id),
+                ),
+                (
+                    "UPDATE chat_messages SET reply_snapshot_json=NULL WHERE reply_to_message_id IN "
+                    "(SELECT id FROM chat_messages WHERE author_user_id=?)",
+                    (user_id,),
+                ),
+                (
+                    "DELETE FROM chat_messages WHERE author_user_id=?",
+                    (user_id,),
+                ),
+                (
+                    "DELETE FROM chat_reports WHERE reporter_user_id=? OR reported_author_user_id=? "
+                    "OR reviewed_by_user_id=?",
+                    (user_id, user_id, user_id),
+                ),
+                (
+                    "DELETE FROM users WHERE id=?",
+                    (user_id,),
+                ),
+            ]
+        )
         return storage_keys
 
     async def transition_status(
@@ -492,7 +509,9 @@ class UserRepository:
             safe = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             params.extend([f"%{safe}%", f"%{safe}%"])
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-        total_row = await self.db.fetch_one(f"SELECT COUNT(*) AS value FROM users{where}", tuple(params))
+        total_row = await self.db.fetch_one(
+            f"SELECT COUNT(*) AS value FROM users{where}", tuple(params)
+        )
         rows = await self.db.fetch_all(
             f"SELECT * FROM users{where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
             (*params, limit, offset),
@@ -500,9 +519,13 @@ class UserRepository:
         return rows, int(total_row["value"])
 
     async def stats(self) -> dict:
-        rows = await self.db.fetch_all("SELECT status, COUNT(*) AS value FROM users GROUP BY status")
+        rows = await self.db.fetch_all(
+            "SELECT status, COUNT(*) AS value FROM users GROUP BY status"
+        )
         users = {row["status"]: int(row["value"]) for row in rows}
-        trips = await self.db.fetch_one("SELECT COUNT(*) AS value FROM trips WHERE deleted_at IS NULL")
+        trips = await self.db.fetch_one(
+            "SELECT COUNT(*) AS value FROM trips WHERE deleted_at IS NULL"
+        )
         return {
             "total_users": sum(users.values()),
             "pending_users": users.get("pending", 0),
@@ -521,32 +544,54 @@ class RefreshTokenRepository:
         await self.db.execute(
             "INSERT INTO refresh_tokens(jti,family_id,user_id,token_hash,issued_at,expires_at,"
             "created_at) VALUES(?,?,?,?,?,?,?)",
-            tuple(values[key] for key in (
-                "jti", "family_id", "user_id", "token_hash", "issued_at", "expires_at",
-                "created_at",
-            )),
+            tuple(
+                values[key]
+                for key in (
+                    "jti",
+                    "family_id",
+                    "user_id",
+                    "token_hash",
+                    "issued_at",
+                    "expires_at",
+                    "created_at",
+                )
+            ),
         )
 
     async def get(self, jti: str) -> dict | None:
         return await self.db.fetch_one("SELECT * FROM refresh_tokens WHERE jti = ?", (jti,))
 
     async def rotate(self, old_jti: str, replacement: dict[str, Any], now: str) -> bool:
-        results = await self.db.batch([
-            (
-                "UPDATE refresh_tokens SET revoked_at = ?, replaced_by = ? "
-                "WHERE jti = ? AND revoked_at IS NULL",
-                (now, replacement["jti"], old_jti),
-            ),
-            (
-                "INSERT INTO refresh_tokens(jti,family_id,user_id,token_hash,issued_at,expires_at,"
-                "created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS "
-                "(SELECT 1 FROM refresh_tokens WHERE jti=? AND replaced_by=?)",
-                (*tuple(replacement[key] for key in (
-                    "jti", "family_id", "user_id", "token_hash", "issued_at", "expires_at",
-                    "created_at",
-                )), old_jti, replacement["jti"]),
-            ),
-        ])
+        results = await self.db.batch(
+            [
+                (
+                    "UPDATE refresh_tokens SET revoked_at = ?, replaced_by = ? "
+                    "WHERE jti = ? AND revoked_at IS NULL",
+                    (now, replacement["jti"], old_jti),
+                ),
+                (
+                    "INSERT INTO refresh_tokens(jti,family_id,user_id,token_hash,issued_at,expires_at,"
+                    "created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS "
+                    "(SELECT 1 FROM refresh_tokens WHERE jti=? AND replaced_by=?)",
+                    (
+                        *tuple(
+                            replacement[key]
+                            for key in (
+                                "jti",
+                                "family_id",
+                                "user_id",
+                                "token_hash",
+                                "issued_at",
+                                "expires_at",
+                                "created_at",
+                            )
+                        ),
+                        old_jti,
+                        replacement["jti"],
+                    ),
+                ),
+            ]
+        )
         return results[0].rows_affected == 1 and results[1].rows_affected == 1
 
     async def immediate_replacement(self, old_jti: str) -> dict | None:
@@ -563,7 +608,8 @@ class RefreshTokenRepository:
 
     async def revoke(self, jti: str, now: str) -> None:
         await self.db.execute(
-            "UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE jti = ?", (now, jti)
+            "UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE jti = ?",
+            (now, jti),
         )
 
     async def revoke_family(self, family_id: str, now: str) -> None:
@@ -647,9 +693,15 @@ class PendingRegistrationRepository:
             "expires_at=excluded.expires_at,sent_at=excluded.sent_at,"
             "terms_accepted_at=excluded.terms_accepted_at,terms_version=excluded.terms_version",
             (
-                values["email"], values["name"], values["password_hash"], values["code_hash"],
-                values["expires_at"], values["sent_at"], values.get("terms_accepted_at"),
-                values.get("terms_version"), values["created_at"],
+                values["email"],
+                values["name"],
+                values["password_hash"],
+                values["code_hash"],
+                values["expires_at"],
+                values["sent_at"],
+                values.get("terms_accepted_at"),
+                values.get("terms_version"),
+                values["created_at"],
             ),
         )
 
@@ -665,9 +717,7 @@ class PendingRegistrationRepository:
         )
 
     async def delete(self, email: str) -> None:
-        await self.db.execute(
-            "DELETE FROM pending_registrations WHERE email = ?", (email.lower(),)
-        )
+        await self.db.execute("DELETE FROM pending_registrations WHERE email = ?", (email.lower(),))
 
     async def purge_abandoned(self, cutoff: str, limit: int) -> int:
         """Delete a bounded batch of signups nobody ever came back to finish.
@@ -901,8 +951,7 @@ class SpotRepository:
             tuple(distance_params + params + [radius_m, limit]),
         )
         return [
-            {**spot_summary(row), "distance_m": round(float(row["distance_m"]))}
-            for row in rows
+            {**spot_summary(row), "distance_m": round(float(row["distance_m"]))} for row in rows
         ]
 
     async def points(self, bounds: MapBounds | None, limit: int) -> tuple[list[dict], bool]:
@@ -1177,9 +1226,7 @@ class JournalRepository:
             isoformat(body.finished_at) if body.finished_at else None,
         )
 
-    async def _requested_spot(
-        self, spot_id: UUID | None, spot_version: int | None
-    ) -> dict | None:
+    async def _requested_spot(self, spot_id: UUID | None, spot_version: int | None) -> dict | None:
         if spot_id is None or spot_version is None:
             return None
         return await self.db.fetch_one(
@@ -1228,8 +1275,7 @@ class JournalRepository:
                     (user_id,),
                 ),
                 (
-                    TRIP_SELECT
-                    + " WHERE t.user_id=? AND t.deleted_at IS NULL "
+                    TRIP_SELECT + " WHERE t.user_id=? AND t.deleted_at IS NULL "
                     "ORDER BY t.started_at DESC,t.id DESC LIMIT 1",
                     (user_id, user_id),
                 ),
@@ -1383,8 +1429,7 @@ class JournalRepository:
             "trip": journal_trip(results[0].rows[0]),
             "photos": [journal_photo(row) for row in results[1].rows],
             "reaction_summary": [
-                {"reaction": row["reaction"], "count": int(row["value"])}
-                for row in results[2].rows
+                {"reaction": row["reaction"], "count": int(row["value"])} for row in results[2].rows
             ],
         }
 
@@ -1544,13 +1589,17 @@ class JournalRepository:
                         *spot_guard_params,
                     ),
                 ),
-                *((
+                *(
                     (
-                        "DELETE FROM fishing_spots WHERE id=? AND created_by_user_id=? "
-                        "AND NOT EXISTS (SELECT 1 FROM trips WHERE spot_id=fishing_spots.id)",
-                        (spot_id, user_id),
-                    ),
-                ) if new_spot else ()),
+                        (
+                            "DELETE FROM fishing_spots WHERE id=? AND created_by_user_id=? "
+                            "AND NOT EXISTS (SELECT 1 FROM trips WHERE spot_id=fishing_spots.id)",
+                            (spot_id, user_id),
+                        ),
+                    )
+                    if new_spot
+                    else ()
+                ),
                 (
                     TRIP_SELECT + " WHERE t.id=? AND t.user_id=? AND t.deleted_at IS NULL",
                     (user_id, trip_id, user_id),
@@ -1565,7 +1614,9 @@ class JournalRepository:
         update_index = 1 if new_spot else 0
         current_index = update_index + (2 if new_spot else 1)
         visibility_index = current_index + 1
-        current = journal_trip(results[current_index].rows[0]) if results[current_index].rows else None
+        current = (
+            journal_trip(results[current_index].rows[0]) if results[current_index].rows else None
+        )
         if results[update_index].rows_affected == 1:
             return "updated", current
         if current:
@@ -1635,10 +1686,14 @@ class JournalRepository:
             or int(summary["photo_count"]) != expected_photo_count
             or results[2].rows_affected < 1
         ):
-            return "conflict", {
-                "version": int(summary["version"]),
-                "photo_count": int(summary["photo_count"]),
-            }, []
+            return (
+                "conflict",
+                {
+                    "version": int(summary["version"]),
+                    "photo_count": int(summary["photo_count"]),
+                },
+                [],
+            )
         response = {"trip_id": trip_id}
         keys = [row["storage_key"] for row in results[1].rows if row.get("storage_key")]
         return "deleted", response, keys
@@ -1697,16 +1752,10 @@ class JournalRepository:
         row = await self.photo_by_id(photo_id)
         if row is None:
             outcome = (
-                "conflict"
-                if await self.photo_capacity_available(trip_id, user_id)
-                else "limit"
+                "conflict" if await self.photo_capacity_available(trip_id, user_id) else "limit"
             )
             return outcome, None
-        if (
-            row["user_id"] != user_id
-            or row["trip_id"] != trip_id
-            or row["deleted_at"] is not None
-        ):
+        if row["user_id"] != user_id or row["trip_id"] != trip_id or row["deleted_at"] is not None:
             return "conflict", None
         if not row["storage_key"] or row["content_type"] is None or row["byte_size"] is None:
             if row["storage_key"] == storage_key:
@@ -1714,9 +1763,7 @@ class JournalRepository:
                 # unusable. Treat this as ambiguous so the caller preserves the object.
                 raise RuntimeError("Persisted photo metadata is incomplete")
             outcome = (
-                "conflict"
-                if await self.photo_capacity_available(trip_id, user_id)
-                else "limit"
+                "conflict" if await self.photo_capacity_available(trip_id, user_id) else "limit"
             )
             return outcome, None
         outcome = "saved" if row["storage_key"] == storage_key else "existing"
@@ -1729,13 +1776,17 @@ REPLY_PREVIEW_COUNT = 3
 
 # A comment is identity-bearing public content, so it is visible on the same terms as a
 # trip: suspending a member withdraws their contributions from every shared surface.
-COMMENT_SELECT = """
-SELECT c.id,c.trip_id,c.parent_id,c.user_id,""" + AUTHOR_COLUMNS + """,c.body,
+COMMENT_SELECT = (
+    """
+SELECT c.id,c.trip_id,c.parent_id,c.user_id,"""
+    + AUTHOR_COLUMNS
+    + """,c.body,
     c.created_at,c.updated_at,
     (SELECT COUNT(*) FROM trip_comments r JOIN users ru ON ru.id=r.user_id
         WHERE r.parent_id=c.id AND ru.status='active') AS reply_count
 FROM trip_comments c JOIN users u ON u.id=c.user_id
 """
+)
 VISIBLE_COMMENT = "u.status='active'"
 
 
@@ -1765,16 +1816,53 @@ class SocialRepository:
         ambiguous retry re-applies the same value instead of double-counting.
         """
         now = isoformat(utc_now())
-        result = await self.db.execute(
-            "INSERT INTO trip_reactions(trip_id,user_id,reaction,created_at,updated_at) "
-            "SELECT ?,?,?,?,? WHERE EXISTS ("
-            "  SELECT 1 FROM trips t JOIN users u ON u.id=t.user_id "
-            f"  WHERE t.id=? AND {VISIBLE_TRIP}) "
-            "ON CONFLICT(trip_id,user_id) DO UPDATE SET reaction=excluded.reaction,"
-            "updated_at=excluded.updated_at",
-            (trip_id, user_id, reaction, now, now, trip_id),
+        dedupe_key = f"trip-reaction:{trip_id}:{user_id}"
+        results = await self.db.batch(
+            [
+                (
+                    "INSERT INTO trip_reactions(trip_id,user_id,reaction,created_at,updated_at) "
+                    "SELECT ?,?,?,?,? WHERE EXISTS ("
+                    "  SELECT 1 FROM trips t JOIN users u ON u.id=t.user_id "
+                    f"  WHERE t.id=? AND {VISIBLE_TRIP}) "
+                    "ON CONFLICT(trip_id,user_id) DO UPDATE SET reaction=excluded.reaction,"
+                    "updated_at=excluded.updated_at WHERE trip_reactions.reaction<>excluded.reaction",
+                    (trip_id, user_id, reaction, now, now, trip_id),
+                ),
+                (
+                    "INSERT INTO notifications(target_user_id,actor_user_id,kind,trip_id,"
+                    "comment_id,reaction,dedupe_key,version,read_at,created_at,updated_at) "
+                    "SELECT t.user_id,?,'trip_reaction',t.id,NULL,?,?,1,NULL,?,? "
+                    "FROM trips t JOIN users owner ON owner.id=t.user_id "
+                    "WHERE t.id=? AND owner.status='active' AND t.deleted_at IS NULL "
+                    "AND t.user_id<>? AND EXISTS(SELECT 1 FROM trip_reactions r "
+                    "WHERE r.trip_id=t.id AND r.user_id=? AND r.reaction=? AND r.updated_at=?) "
+                    "ON CONFLICT(dedupe_key) DO UPDATE SET reaction=excluded.reaction,"
+                    "version=notifications.version+1,read_at=NULL,updated_at=excluded.updated_at "
+                    "WHERE notifications.reaction<>excluded.reaction",
+                    (
+                        user_id,
+                        reaction,
+                        dedupe_key,
+                        now,
+                        now,
+                        trip_id,
+                        user_id,
+                        user_id,
+                        reaction,
+                        now,
+                    ),
+                ),
+                (
+                    "INSERT OR IGNORE INTO chat_push_outbox(source_type,chat_id,first_event_seq,"
+                    "event_seq,notification_id,notification_version,target_user_id,payload_json,"
+                    "notification_count,available_at) SELECT 'social',NULL,NULL,NULL,n.id,n.version,"
+                    "n.target_user_id,'{}',1,? FROM notifications n WHERE n.dedupe_key=? "
+                    "AND n.updated_at=?",
+                    (now, dedupe_key, now),
+                ),
+            ]
         )
-        if result.rows_affected >= 1:
+        if results[0].rows_affected >= 1:
             return "saved"
         # Either the trip is not visible, or the upsert matched a row that already held
         # this exact value. Only the second case leaves a row behind to find.
@@ -1784,16 +1872,24 @@ class SocialRepository:
         return "saved" if existing else "not_found"
 
     async def clear_reaction(self, trip_id: str, user_id: str) -> str:
-        result = await self.db.execute(
-            "DELETE FROM trip_reactions WHERE trip_id=? AND user_id=?", (trip_id, user_id)
+        results = await self.db.batch(
+            [
+                (
+                    "DELETE FROM trip_reactions WHERE trip_id=? AND user_id=?",
+                    (trip_id, user_id),
+                ),
+                (
+                    "DELETE FROM notifications WHERE dedupe_key=?",
+                    (f"trip-reaction:{trip_id}:{user_id}",),
+                ),
+            ]
         )
-        if result.rows_affected >= 1:
+        if results[0].rows_affected >= 1:
             return "cleared"
         # Removing a reaction that is not there is a success: the requested end state
         # holds. Only an unreachable trip is worth reporting, so that check runs second.
         visible = await self.db.fetch_one(
-            "SELECT 1 FROM trips t JOIN users u ON u.id=t.user_id "
-            f"WHERE t.id=? AND {VISIBLE_TRIP}",
+            f"SELECT 1 FROM trips t JOIN users u ON u.id=t.user_id WHERE t.id=? AND {VISIBLE_TRIP}",
             (trip_id,),
         )
         return "cleared" if visible else "not_found"
@@ -1839,19 +1935,72 @@ class SocialRepository:
         a parent cannot be deleted, or a trip retracted, between the check and the write.
         """
         now = isoformat(utc_now())
-        await self.db.execute(
-            "INSERT OR IGNORE INTO trip_comments(id,trip_id,user_id,parent_id,body,"
-            "created_at,updated_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS ("
-            "  SELECT 1 FROM trips t JOIN users u ON u.id=t.user_id "
-            f"  WHERE t.id=? AND {VISIBLE_TRIP}"
-            ") AND (? IS NULL OR EXISTS ("
-            "  SELECT 1 FROM trip_comments p WHERE p.id=? AND p.trip_id=? "
-            "  AND p.parent_id IS NULL"
-            "))",
-            (
-                comment_id, trip_id, user_id, parent_id, body, now, now,
-                trip_id, parent_id, parent_id, trip_id,
-            ),
+        trip_dedupe = f"trip-comment:{comment_id}"
+        reply_dedupe = f"comment-reply:{comment_id}"
+        await self.db.batch(
+            [
+                (
+                    "INSERT OR IGNORE INTO trip_comments(id,trip_id,user_id,parent_id,body,"
+                    "created_at,updated_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS ("
+                    "  SELECT 1 FROM trips t JOIN users u ON u.id=t.user_id "
+                    f"  WHERE t.id=? AND {VISIBLE_TRIP}"
+                    ") AND (? IS NULL OR EXISTS ("
+                    "  SELECT 1 FROM trip_comments p WHERE p.id=? AND p.trip_id=? "
+                    "  AND p.parent_id IS NULL"
+                    "))",
+                    (
+                        comment_id,
+                        trip_id,
+                        user_id,
+                        parent_id,
+                        body,
+                        now,
+                        now,
+                        trip_id,
+                        parent_id,
+                        parent_id,
+                        trip_id,
+                    ),
+                ),
+                (
+                    "INSERT OR IGNORE INTO notifications(target_user_id,actor_user_id,kind,"
+                    "trip_id,comment_id,reaction,dedupe_key,version,read_at,created_at,updated_at) "
+                    "SELECT t.user_id,c.user_id,CASE WHEN parent.user_id=t.user_id "
+                    "THEN 'comment_reply' ELSE 'trip_comment' END,c.trip_id,c.id,NULL,?,1,NULL,?,? "
+                    "FROM trip_comments c JOIN trips t ON t.id=c.trip_id "
+                    "LEFT JOIN trip_comments parent ON parent.id=c.parent_id "
+                    "JOIN users target ON target.id=t.user_id AND target.status='active' "
+                    "WHERE c.id=? AND c.trip_id=? AND c.user_id=? AND c.created_at=? "
+                    "AND t.user_id<>c.user_id",
+                    (trip_dedupe, now, now, comment_id, trip_id, user_id, now),
+                ),
+                (
+                    "INSERT OR IGNORE INTO notifications(target_user_id,actor_user_id,kind,"
+                    "trip_id,comment_id,reaction,dedupe_key,version,read_at,created_at,updated_at) "
+                    "SELECT parent.user_id,c.user_id,'comment_reply',c.trip_id,c.id,NULL,?,1,NULL,?,? "
+                    "FROM trip_comments c JOIN trip_comments parent ON parent.id=c.parent_id "
+                    "JOIN trips t ON t.id=c.trip_id JOIN users target ON target.id=parent.user_id "
+                    "AND target.status='active' WHERE c.id=? AND c.trip_id=? AND c.user_id=? "
+                    "AND c.created_at=? AND parent.user_id<>c.user_id AND parent.user_id<>t.user_id",
+                    (reply_dedupe, now, now, comment_id, trip_id, user_id, now),
+                ),
+                (
+                    "INSERT OR IGNORE INTO chat_push_outbox(source_type,chat_id,first_event_seq,"
+                    "event_seq,notification_id,notification_version,target_user_id,payload_json,"
+                    "notification_count,available_at) SELECT 'social',NULL,NULL,NULL,n.id,n.version,"
+                    "n.target_user_id,'{}',1,? FROM notifications n WHERE n.dedupe_key=? "
+                    "AND n.created_at=?",
+                    (now, trip_dedupe, now),
+                ),
+                (
+                    "INSERT OR IGNORE INTO chat_push_outbox(source_type,chat_id,first_event_seq,"
+                    "event_seq,notification_id,notification_version,target_user_id,payload_json,"
+                    "notification_count,available_at) SELECT 'social',NULL,NULL,NULL,n.id,n.version,"
+                    "n.target_user_id,'{}',1,? FROM notifications n WHERE n.dedupe_key=? "
+                    "AND n.created_at=?",
+                    (now, reply_dedupe, now),
+                ),
+            ]
         )
         stored = await self.comment_by_id(comment_id)
         if stored is None:
@@ -1951,4 +2100,64 @@ class SocialRepository:
     async def delete_comment(self, comment_id: str) -> int:
         """Remove a comment and, by cascade, the replies written underneath it."""
         result = await self.db.execute("DELETE FROM trip_comments WHERE id=?", (comment_id,))
+        return result.rows_affected
+
+
+class NotificationRepository:
+    """Durable, user-scoped activity built on the same push pipeline as chat."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    async def list(
+        self, user_id: str, limit: int, cursor: tuple[str, int] | None
+    ) -> list[dict[str, Any]]:
+        params: list[Any] = [user_id]
+        cursor_clause = ""
+        if cursor:
+            cursor_clause = " AND (n.updated_at<? OR (n.updated_at=? AND n.id<?))"
+            params.extend((cursor[0], cursor[0], cursor[1]))
+        params.append(limit + 1)
+        return await self.db.fetch_all(
+            "SELECT n.id,n.kind,n.trip_id,n.comment_id,n.reaction,n.version,n.read_at,"
+            "n.created_at,n.updated_at,n.actor_user_id AS user_id," + AUTHOR_COLUMNS + ","
+            "t.spot_name AS trip_spot_name FROM notifications n "
+            "JOIN users u ON u.id=n.actor_user_id AND u.status='active' "
+            "JOIN trips t ON t.id=n.trip_id AND t.deleted_at IS NULL "
+            "WHERE n.target_user_id=?"
+            + cursor_clause
+            + " ORDER BY n.updated_at DESC,n.id DESC LIMIT ?",
+            tuple(params),
+        )
+
+    async def unread_count(self, user_id: str) -> int:
+        row = await self.db.fetch_one(
+            "SELECT COUNT(*) AS value FROM notifications n "
+            "JOIN users actor ON actor.id=n.actor_user_id AND actor.status='active' "
+            "JOIN trips t ON t.id=n.trip_id AND t.deleted_at IS NULL "
+            "WHERE n.target_user_id=? AND n.read_at IS NULL",
+            (user_id,),
+        )
+        return int(row["value"] if row else 0)
+
+    async def mark_read(self, notification_id: int, user_id: str) -> bool:
+        result = await self.db.execute(
+            "UPDATE notifications SET read_at=COALESCE(read_at,?) WHERE id=? AND target_user_id=?",
+            (isoformat(utc_now()), notification_id, user_id),
+        )
+        if result.rows_affected:
+            return True
+        return (
+            await self.db.fetch_one(
+                "SELECT 1 FROM notifications WHERE id=? AND target_user_id=?",
+                (notification_id, user_id),
+            )
+            is not None
+        )
+
+    async def mark_all_read(self, user_id: str) -> int:
+        result = await self.db.execute(
+            "UPDATE notifications SET read_at=? WHERE target_user_id=? AND read_at IS NULL",
+            (isoformat(utc_now()), user_id),
+        )
         return result.rows_affected

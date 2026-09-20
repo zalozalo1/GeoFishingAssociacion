@@ -71,6 +71,14 @@ async def create_group(client, services, admin, member, other):
     return response.json()
 
 
+async def make_push_outbox_due(services) -> None:
+    """Advance the intentional chat debounce when a test is about provider delivery."""
+    await services.db.execute(
+        "UPDATE chat_push_outbox SET available_at=? WHERE delivered_at IS NULL",
+        ("2000-01-01T00:00:00.000Z",),
+    )
+
+
 async def test_attachment_upload_send_authorized_ranges_and_unsend(chat_context):
     client, services, admin, member, other = chat_context
     await create_group(client, services, admin, member, other)
@@ -358,8 +366,13 @@ async def test_group_message_reply_reaction_edit_unsend_and_report_evidence(chat
     assert (await services.users.get(admin["id"]))["status"] == "active"
 
     outbox = await services.db.fetch_all("SELECT * FROM chat_push_outbox")
-    assert len(outbox) == 2
+    # Consecutive messages waiting for delivery become one room burst instead of one
+    # tray item per message.
+    assert len(outbox) == 1
     assert {row["target_user_id"] for row in outbox} == {"*"}
+    assert outbox[0]["notification_count"] == 2
+    assert outbox[0]["first_event_seq"] < outbox[0]["event_seq"]
+    assert parse_datetime(outbox[0]["available_at"]) > utc_now()
 
 
 async def test_community_is_default_muted_and_read_does_not_emit_hot_room_event(chat_context):
@@ -822,6 +835,7 @@ async def test_push_delivery_does_not_require_optional_expo_access_token(chat_co
     await services.chats.send_message(
         COMMUNITY_CHAT_ID, admin["id"], PUSH_MESSAGE_ID, "Optional Expo auth", None
     )
+    await make_push_outbox_due(services)
 
     async def fetcher(_url, **kwargs):
         assert "Authorization" not in kwargs["headers"]
@@ -834,6 +848,28 @@ async def test_push_delivery_does_not_require_optional_expo_access_token(chat_co
     assert await drain_push_outbox(services, fetcher) == {
         "push_outbox": 1,
         "push_devices": 1,
+        "retry_after_seconds": 0,
+    }
+
+
+async def test_chat_push_skips_a_burst_the_recipient_already_read(chat_context):
+    _, services, admin, member, _ = chat_context
+    await services.chats.set_muted(COMMUNITY_CHAT_ID, member["id"], False)
+    await services.chats.register_device(
+        member["id"], "read-device", "android", "ExponentPushToken[already-read]"
+    )
+    await services.chats.send_message(
+        COMMUNITY_CHAT_ID, admin["id"], PUSH_MESSAGE_ID, "Read before push", None
+    )
+    await services.chats.mark_read(COMMUNITY_CHAT_ID, member["id"], 1)
+    await make_push_outbox_due(services)
+
+    async def should_not_send(_url, **_kwargs):
+        raise AssertionError("read messages must not produce a stale notification")
+
+    assert await drain_push_outbox(services, should_not_send) == {
+        "push_outbox": 1,
+        "push_devices": 0,
         "retry_after_seconds": 0,
     }
 
@@ -889,6 +925,7 @@ async def test_push_outbox_claims_once_and_delivers_more_than_one_expo_batch(cha
     await services.chats.send_message(
         COMMUNITY_CHAT_ID, admin["id"], PUSH_MESSAGE_ID, "Push fanout", None
     )
+    await make_push_outbox_due(services)
 
     batches: list[list[dict]] = []
     started = asyncio.Event()
@@ -994,6 +1031,7 @@ async def test_maximum_push_batch_stays_inside_d1_invocation_budget(chat_context
         "Budgeted push fanout",
         None,
     )
+    await make_push_outbox_due(services)
     base_db = services.db
     budget_db = QueryBudgetDatabase(base_db)
     services.db = budget_db
@@ -1016,7 +1054,8 @@ async def test_maximum_push_batch_stays_inside_d1_invocation_budget(chat_context
         "push_devices": 100,
         "retry_after_seconds": 0,
     }
-    assert budget_db.query_count == 15
+    # One additional bounded query computes canonical app badges for the batch.
+    assert budget_db.query_count == 16
     assert budget_db.max_parameter_count <= 100
     disabled = await base_db.fetch_one(
         "SELECT COUNT(*) AS count FROM chat_push_devices WHERE enabled=0"
@@ -1127,6 +1166,7 @@ async def test_missing_expo_receipts_stop_retrying_at_the_bound(chat_context):
     await services.chats.send_message(
         COMMUNITY_CHAT_ID, admin["id"], PUSH_MESSAGE_ID, "Receipt check", None
     )
+    await make_push_outbox_due(services)
 
     async def ticket_fetcher(_url, **_kwargs):
         return FakeExpoResponse({"data": [{"status": "ok", "id": "receipt-ticket"}]})
@@ -1382,7 +1422,9 @@ async def test_message_snapshot_watermark_does_not_skip_concurrent_send(chat_con
         headers=authorization(services, member),
     )
     assert events.status_code == 200, events.text
-    assert any(item["message"] and item["message"]["id"] == REPLY_ID for item in events.json()["items"])
+    assert any(
+        item["message"] and item["message"]["id"] == REPLY_ID for item in events.json()["items"]
+    )
 
 
 async def test_push_retries_only_transiently_rejected_devices(chat_context):
@@ -1392,15 +1434,22 @@ async def test_push_retries_only_transiently_rejected_devices(chat_context):
         await services.chats.register_device(
             user["id"], f"retry-device-{index}", "android", f"ExponentPushToken[retry-{index}]"
         )
-    await services.chats.send_message(COMMUNITY_CHAT_ID, admin["id"], PUSH_MESSAGE_ID, "Retry", None)
+    await services.chats.send_message(
+        COMMUNITY_CHAT_ID, admin["id"], PUSH_MESSAGE_ID, "Retry", None
+    )
+    await make_push_outbox_due(services)
     batches = []
 
     async def partial_failure(_url, **kwargs):
         batches.append(json.loads(kwargs["body"]))
-        return FakeExpoResponse({"data": [
-            {"status": "ok", "id": "accepted-ticket"},
-            {"status": "error", "details": {"error": "MessageRateExceeded"}},
-        ]})
+        return FakeExpoResponse(
+            {
+                "data": [
+                    {"status": "ok", "id": "accepted-ticket"},
+                    {"status": "error", "details": {"error": "MessageRateExceeded"}},
+                ]
+            }
+        )
 
     first = await drain_push_outbox(services, partial_failure)
     assert first["retry_after_seconds"] == 5
@@ -1426,17 +1475,26 @@ async def test_push_retries_only_transiently_rejected_devices(chat_context):
     assert second["push_devices"] == 1
     assert [message["to"] for message in batches[1]] == [batches[0][1]["to"]]
     assert len(await services.db.fetch_all("SELECT * FROM chat_push_receipts")) == 2
-    assert (await services.db.fetch_one("SELECT * FROM chat_push_outbox"))["delivered_at"] is not None
+    assert (await services.db.fetch_one("SELECT * FROM chat_push_outbox"))[
+        "delivered_at"
+    ] is not None
 
 
 async def test_local_http_push_failure_is_retried_and_not_recorded_as_delivered(chat_context):
     _, services, admin, member, _ = chat_context
     await services.chats.set_muted(COMMUNITY_CHAT_ID, member["id"], False)
-    await services.chats.register_device(member["id"], "http-device", "android", "ExponentPushToken[http]")
-    await services.chats.send_message(COMMUNITY_CHAT_ID, admin["id"], PUSH_MESSAGE_ID, "Retry", None)
+    await services.chats.register_device(
+        member["id"], "http-device", "android", "ExponentPushToken[http]"
+    )
+    await services.chats.send_message(
+        COMMUNITY_CHAT_ID, admin["id"], PUSH_MESSAGE_ID, "Retry", None
+    )
+    await make_push_outbox_due(services)
 
     async def unavailable(_url, **_kwargs):
-        return SimpleNamespace(status_code=503, json=lambda: {"data": [{"status": "ok", "id": "wrong"}]})
+        return SimpleNamespace(
+            status_code=503, json=lambda: {"data": [{"status": "ok", "id": "wrong"}]}
+        )
 
     result = await drain_push_outbox(services, unavailable)
     assert result["retry_after_seconds"] == 5

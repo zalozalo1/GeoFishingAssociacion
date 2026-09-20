@@ -1,3 +1,4 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
@@ -7,6 +8,7 @@ import { AuthenticatedAvatar } from '@/components/authenticated-avatar';
 import { FloatingActionButton } from '@/components/ui';
 import { colors, layout, radii, shadow, spacing, type } from '@/constants/theme';
 import { useTranslation } from '@/i18n/use-translation';
+import { useNotificationUnreadCountQuery } from '@/hooks/use-notifications';
 import { useAuthStore } from '@/stores/auth-store';
 
 const fishingScene = require('../../../assets/images/home-fishing-scene-transparent.webp');
@@ -14,6 +16,8 @@ const fishingScene = require('../../../assets/images/home-fishing-scene-transpar
 export default function Home() {
   const { t } = useTranslation();
   const user = useAuthStore((state) => state.user);
+  const unreadQuery = useNotificationUnreadCountQuery(Boolean(user));
+  const unread = unreadQuery.data ?? 0;
   const { width } = useWindowDimensions();
   const wide = width >= layout.breakpoint.md;
 
@@ -26,18 +30,33 @@ export default function Home() {
           <Text style={styles.greeting}>საღამომშვიდობისა</Text>
           <Text numberOfLines={1} style={styles.name}>{user.name.split(' ')[0]}</Text>
         </View>
-        <Pressable
-          accessibilityHint={t('Opens your profile')}
-          accessibilityLabel={t('Your profile')}
-          accessibilityRole="button"
-          hitSlop={spacing.sm}
-          onPress={() => router.push('/(tabs)/profile')}
-          style={({ pressed }) => [pressed && styles.pressed]}
-        >
-          <View style={[styles.avatarFrame, shadow.sm]}>
-            <AuthenticatedAvatar image={user.avatar} name={user.name} ownerId={user.id} size={46} />
-          </View>
-        </Pressable>
+        <View style={styles.topbarActions}>
+          <Pressable
+            accessibilityHint={t('Opens your notifications')}
+            accessibilityLabel={t('Notifications')}
+            accessibilityRole="button"
+            hitSlop={spacing.sm}
+            onPress={() => router.push('/notifications' as never)}
+            style={({ pressed }) => [styles.notificationButton, pressed && styles.pressed]}
+          >
+            <Ionicons color={colors.primaryDark} name="notifications-outline" size={24} />
+            {unread ? <View style={styles.notificationBadge}>
+              <Text style={styles.notificationBadgeText}>{unread > 99 ? '99+' : unread}</Text>
+            </View> : null}
+          </Pressable>
+          <Pressable
+            accessibilityHint={t('Opens your profile')}
+            accessibilityLabel={t('Your profile')}
+            accessibilityRole="button"
+            hitSlop={spacing.sm}
+            onPress={() => router.push('/(tabs)/profile')}
+            style={({ pressed }) => [pressed && styles.pressed]}
+          >
+            <View style={[styles.avatarFrame, shadow.sm]}>
+              <AuthenticatedAvatar image={user.avatar} name={user.name} ownerId={user.id} size={46} />
+            </View>
+          </Pressable>
+        </View>
       </View>
 
       <View style={styles.artworkFrame}>
@@ -80,6 +99,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
   },
   topbarCopy: { flex: 1, gap: 1 },
+  topbarActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  notificationButton: {
+    width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.primaryFaint,
+  },
+  notificationBadge: {
+    position: 'absolute', right: -4, top: -4, minWidth: 19, height: 19,
+    paddingHorizontal: 4, borderRadius: 10, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.coral, borderWidth: 2, borderColor: colors.white,
+  },
+  notificationBadgeText: { color: colors.white, fontSize: 9, fontWeight: '800' },
   greeting: { ...type.callout, color: colors.muted },
   name: { ...type.display, color: colors.ink },
   avatarFrame: {

@@ -128,8 +128,103 @@ def _receipt_retry_statements(
     return statements
 
 
+async def _badge_counts(services, user_ids: list[str]) -> dict[str, int]:
+    """Return the canonical social-plus-chat unread badge for a bounded device batch."""
+    unique_ids = list(dict.fromkeys(user_ids))
+    if not unique_ids:
+        return {}
+    values = ",".join("(?)" for _ in unique_ids)
+    rows = await services.db.fetch_all(
+        "WITH requested(user_id) AS (VALUES " + values + ") "
+        "SELECT requested.user_id,("
+        "  SELECT COUNT(*) FROM notifications n "
+        "  JOIN users actor ON actor.id=n.actor_user_id AND actor.status='active' "
+        "  JOIN trips trip ON trip.id=n.trip_id AND trip.deleted_at IS NULL "
+        "  WHERE n.target_user_id=requested.user_id AND n.read_at IS NULL"
+        ") + ("
+        "  SELECT COALESCE(SUM(CASE WHEN c.next_message_seq-1>COALESCE(s.last_read_message_seq,0) "
+        "    THEN c.next_message_seq-1-COALESCE(s.last_read_message_seq,0) ELSE 0 END),0) "
+        "  FROM chats c LEFT JOIN chat_members cm ON cm.chat_id=c.id "
+        "    AND cm.user_id=requested.user_id AND cm.left_at IS NULL "
+        "  LEFT JOIN chat_user_state s ON s.chat_id=c.id AND s.user_id=requested.user_id "
+        "  WHERE c.kind='community' OR cm.user_id IS NOT NULL"
+        ") AS value FROM requested",
+        tuple(unique_ids),
+    )
+    counts = {row["user_id"]: max(0, int(row["value"] or 0)) for row in rows}
+    return {user_id: counts.get(user_id, 0) for user_id in unique_ids}
+
+
+def _chat_push_message(
+    outbox: dict[str, Any], payload: dict[str, Any], device: dict[str, Any], badge: int
+) -> dict[str, Any]:
+    count = max(1, int(device.get("message_count") or 1))
+    actor = str(device.get("actor_name") or "A member")
+    if device.get("kind") == "direct":
+        title = actor
+        body = "sent you a message" if count == 1 else f"sent you {count} messages"
+    else:
+        title = str(device.get("title") or "GeoFishing chat")
+        body = f"{actor} sent a message" if count == 1 else f"{count} new messages"
+    group_key = f"chat-{outbox['chat_id']}"
+    return {
+        "to": device["provider_token"],
+        "title": title,
+        "body": body,
+        "badge": badge,
+        "channelId": "chat-messages",
+        "priority": "high",
+        "sound": "default",
+        # `collapseId` coalesces notifications in transit, `tag` replaces an already
+        # displayed Android item, and `threadId` groups the conversation on iOS.
+        "collapseId": group_key,
+        "tag": group_key,
+        "threadId": group_key,
+        "data": {
+            "type": "chat.message",
+            "chat_id": outbox["chat_id"],
+            "message_id": payload.get("message_id"),
+            "message_count": count,
+        },
+    }
+
+
+def _social_push_message(device: dict[str, Any], badge: int) -> dict[str, Any]:
+    actor = str(device.get("actor_name") or "A member")
+    spot = str(device.get("trip_spot_name") or "your trip")
+    kind = device["kind"]
+    if kind == "trip_reaction":
+        body = f"reacted to your trip at {spot}"
+        notification_type = "trip.reaction"
+    elif kind == "comment_reply":
+        body = f"replied to your comment at {spot}"
+        notification_type = "comment.reply"
+    else:
+        body = f"commented on your trip at {spot}"
+        notification_type = "trip.comment"
+    group_key = f"activity-{device['notification_id']}"
+    return {
+        "to": device["provider_token"],
+        "title": actor,
+        "body": body,
+        "badge": badge,
+        "channelId": "activity",
+        "priority": "high",
+        "sound": "default",
+        "collapseId": group_key,
+        "tag": group_key,
+        "threadId": f"trip-{device['trip_id']}",
+        "data": {
+            "type": notification_type,
+            "notification_id": str(device["notification_id"]),
+            "trip_id": device["trip_id"],
+            "comment_id": device.get("comment_id"),
+        },
+    }
+
+
 async def drain_push_outbox(services, fetcher: Fetcher) -> dict[str, int]:
-    """Send at most one room event / 100 devices without delaying message acknowledgement."""
+    """Send at most one notification burst / 100 devices outside request handling."""
     # Expo's access token is optional unless enhanced push security is enabled for the
     # project. `_headers` adds it when configured; its absence must not strand the queue.
     now_value = utc_now()
@@ -138,7 +233,8 @@ async def drain_push_outbox(services, fetcher: Fetcher) -> dict[str, int]:
     claim = await services.db.batch(
         [
             (
-                "UPDATE chat_push_outbox SET claim_token=?,claimed_until=? WHERE id=("
+                "UPDATE chat_push_outbox SET claim_token=?,claimed_until=?,"
+                "delivery_started_at=COALESCE(delivery_started_at,?) WHERE id=("
                 "SELECT id FROM chat_push_outbox WHERE delivered_at IS NULL AND available_at<=? "
                 "AND attempts<? AND (claimed_until IS NULL OR claimed_until<=?) "
                 "ORDER BY available_at,id LIMIT 1) AND delivered_at IS NULL "
@@ -146,6 +242,7 @@ async def drain_push_outbox(services, fetcher: Fetcher) -> dict[str, int]:
                 (
                     claim_token,
                     isoformat(now_value + OUTBOX_CLAIM_TTL),
+                    now,
                     now,
                     MAX_OUTBOX_ATTEMPTS,
                     now,
@@ -161,44 +258,112 @@ async def drain_push_outbox(services, fetcher: Fetcher) -> dict[str, int]:
         pending = await services.db.fetch_one(
             "SELECT MIN(CASE WHEN claimed_until>available_at THEN claimed_until "
             "ELSE available_at END) AS next_at FROM chat_push_outbox "
-            "WHERE delivered_at IS NULL AND attempts<?", (MAX_OUTBOX_ATTEMPTS,),
+            "WHERE delivered_at IS NULL AND attempts<?",
+            (MAX_OUTBOX_ATTEMPTS,),
         )
         next_at = parse_datetime(pending["next_at"]) if pending and pending["next_at"] else None
         retry_after = max(1, math.ceil((next_at - now_value).total_seconds())) if next_at else 0
         return {"push_outbox": 0, "push_devices": 0, "retry_after_seconds": retry_after}
-    devices = await services.db.fetch_all(
-        """
-        SELECT d.user_id,d.device_id,d.provider_token,e.actor_user_id
-        FROM chat_push_outbox o
-        JOIN chat_events e ON e.chat_id=o.chat_id AND e.event_seq=o.event_seq
-        JOIN chats c ON c.id=o.chat_id
-        JOIN chat_push_devices d ON d.enabled=1
-        JOIN users target ON target.id=d.user_id AND target.status='active'
-        LEFT JOIN chat_members cm ON cm.chat_id=c.id AND cm.user_id=d.user_id AND cm.left_at IS NULL
-        LEFT JOIN chat_user_state s ON s.chat_id=c.id AND s.user_id=d.user_id
-        WHERE o.id=? AND d.user_id<>e.actor_user_id
-          AND (
-            (c.kind='community' AND s.user_id IS NOT NULL AND s.notifications_enabled=1
-              AND (s.muted_until IS NULL OR s.muted_until<=?))
-            OR
-            (c.kind<>'community' AND cm.user_id IS NOT NULL
-              AND COALESCE(s.notifications_enabled,1)=1
-              AND (s.muted_until IS NULL OR s.muted_until<=?))
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM chat_blocks b
-            WHERE (b.blocker_user_id=d.user_id AND b.blocked_user_id=e.actor_user_id)
-               OR (b.blocker_user_id=e.actor_user_id AND b.blocked_user_id=d.user_id)
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM chat_push_receipts receipt
-            WHERE receipt.outbox_id=o.id AND receipt.user_id=d.user_id
-              AND receipt.device_id=d.device_id
-          )
-        ORDER BY d.user_id,d.device_id LIMIT ?
-        """,
-        (outbox["id"], now, now, EXPO_BATCH),
-    )
+    if outbox["source_type"] == "chat":
+        devices = await services.db.fetch_all(
+            """
+            SELECT d.user_id,d.device_id,d.provider_token,c.kind,c.title,
+              (SELECT COUNT(*) FROM chat_events eligible
+               JOIN chat_messages eligible_message
+                 ON eligible_message.id=eligible.entity_id
+                AND eligible_message.chat_id=eligible.chat_id
+                AND eligible_message.deleted_at IS NULL
+               JOIN users eligible_actor
+                 ON eligible_actor.id=eligible.actor_user_id AND eligible_actor.status='active'
+               WHERE eligible.chat_id=o.chat_id
+                 AND eligible.event_seq BETWEEN COALESCE(o.first_event_seq,o.event_seq) AND o.event_seq
+                 AND eligible.event_type='message.created'
+                 AND eligible_message.message_seq>COALESCE(s.last_read_message_seq,0)
+                 AND eligible.actor_user_id<>d.user_id
+                 AND NOT EXISTS(SELECT 1 FROM chat_blocks b WHERE
+                   (b.blocker_user_id=d.user_id AND b.blocked_user_id=eligible.actor_user_id)
+                   OR (b.blocker_user_id=eligible.actor_user_id AND b.blocked_user_id=d.user_id)
+                 )) AS message_count,
+              (SELECT actor.name FROM chat_events latest
+               JOIN chat_messages latest_message
+                 ON latest_message.id=latest.entity_id
+                AND latest_message.chat_id=latest.chat_id
+                AND latest_message.deleted_at IS NULL
+               JOIN users actor ON actor.id=latest.actor_user_id AND actor.status='active'
+               WHERE latest.chat_id=o.chat_id
+                 AND latest.event_seq BETWEEN COALESCE(o.first_event_seq,o.event_seq) AND o.event_seq
+                 AND latest.event_type='message.created'
+                 AND latest_message.message_seq>COALESCE(s.last_read_message_seq,0)
+                 AND latest.actor_user_id<>d.user_id
+                 AND NOT EXISTS(SELECT 1 FROM chat_blocks b WHERE
+                   (b.blocker_user_id=d.user_id AND b.blocked_user_id=latest.actor_user_id)
+                   OR (b.blocker_user_id=latest.actor_user_id AND b.blocked_user_id=d.user_id)
+                 ) ORDER BY latest.event_seq DESC LIMIT 1) AS actor_name
+            FROM chat_push_outbox o
+            JOIN chats c ON c.id=o.chat_id
+            JOIN chat_push_devices d ON d.enabled=1
+            JOIN users target ON target.id=d.user_id AND target.status='active'
+            LEFT JOIN chat_members cm
+              ON cm.chat_id=c.id AND cm.user_id=d.user_id AND cm.left_at IS NULL
+            LEFT JOIN chat_user_state s ON s.chat_id=c.id AND s.user_id=d.user_id
+            WHERE o.id=? AND (o.target_user_id='*' OR o.target_user_id=d.user_id)
+              AND (
+                (c.kind='community' AND s.user_id IS NOT NULL AND s.notifications_enabled=1
+                  AND (s.muted_until IS NULL OR s.muted_until<=?))
+                OR
+                (c.kind<>'community' AND cm.user_id IS NOT NULL
+                  AND COALESCE(s.notifications_enabled,1)=1
+                  AND (s.muted_until IS NULL OR s.muted_until<=?))
+              )
+              AND EXISTS(
+                SELECT 1 FROM chat_events eligible
+                JOIN chat_messages eligible_message
+                  ON eligible_message.id=eligible.entity_id
+                 AND eligible_message.chat_id=eligible.chat_id
+                 AND eligible_message.deleted_at IS NULL
+                JOIN users eligible_actor
+                  ON eligible_actor.id=eligible.actor_user_id AND eligible_actor.status='active'
+                WHERE eligible.chat_id=o.chat_id
+                  AND eligible.event_seq BETWEEN COALESCE(o.first_event_seq,o.event_seq) AND o.event_seq
+                  AND eligible.event_type='message.created'
+                  AND eligible_message.message_seq>COALESCE(s.last_read_message_seq,0)
+                  AND eligible.actor_user_id<>d.user_id
+                  AND NOT EXISTS(SELECT 1 FROM chat_blocks b WHERE
+                    (b.blocker_user_id=d.user_id AND b.blocked_user_id=eligible.actor_user_id)
+                    OR (b.blocker_user_id=eligible.actor_user_id AND b.blocked_user_id=d.user_id)
+                  )
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM chat_push_receipts receipt
+                WHERE receipt.outbox_id=o.id AND receipt.user_id=d.user_id
+                  AND receipt.device_id=d.device_id
+              )
+            ORDER BY d.user_id,d.device_id LIMIT ?
+            """,
+            (outbox["id"], now, now, EXPO_BATCH),
+        )
+    else:
+        devices = await services.db.fetch_all(
+            """
+            SELECT d.user_id,d.device_id,d.provider_token,n.id AS notification_id,
+                   n.kind,n.trip_id,n.comment_id,n.reaction,actor.name AS actor_name,
+                   trip.spot_name AS trip_spot_name
+            FROM chat_push_outbox o
+            JOIN notifications n ON n.id=o.notification_id
+              AND n.version=o.notification_version AND n.read_at IS NULL
+            JOIN users actor ON actor.id=n.actor_user_id AND actor.status='active'
+            JOIN users target ON target.id=n.target_user_id AND target.status='active'
+            JOIN trips trip ON trip.id=n.trip_id AND trip.deleted_at IS NULL
+            JOIN chat_push_devices d ON d.user_id=n.target_user_id AND d.enabled=1
+            WHERE o.id=? AND NOT EXISTS(
+                SELECT 1 FROM chat_push_receipts receipt
+                WHERE receipt.outbox_id=o.id AND receipt.user_id=d.user_id
+                  AND receipt.device_id=d.device_id
+            )
+            ORDER BY d.user_id,d.device_id LIMIT ?
+            """,
+            (outbox["id"], EXPO_BATCH),
+        )
     if not devices:
         await services.db.execute(
             "UPDATE chat_push_outbox SET delivered_at=?,last_error=NULL,claim_token=NULL,"
@@ -206,23 +371,17 @@ async def drain_push_outbox(services, fetcher: Fetcher) -> dict[str, int]:
             (now, outbox["id"], claim_token),
         )
         return {"push_outbox": 1, "push_devices": 0, "retry_after_seconds": 0}
-    payload = json.loads(outbox["payload_json"] or "{}")
-    messages = [
-        {
-            "to": device["provider_token"],
-            "title": "GeoFishing",
-            "body": "You have a new chat message",
-            "channelId": "chat-messages",
-            "priority": "high",
-            "sound": "default",
-            "data": {
-                "type": "chat.message",
-                "chat_id": outbox["chat_id"],
-                "message_id": payload.get("message_id"),
-            },
-        }
-        for device in devices
-    ]
+    badge_counts = await _badge_counts(services, [device["user_id"] for device in devices])
+    if outbox["source_type"] == "chat":
+        payload = json.loads(outbox["payload_json"] or "{}")
+        messages = [
+            _chat_push_message(outbox, payload, device, badge_counts[device["user_id"]])
+            for device in devices
+        ]
+    else:
+        messages = [
+            _social_push_message(device, badge_counts[device["user_id"]]) for device in devices
+        ]
     try:
         response = await fetcher(
             services.settings.expo_push_url,
@@ -297,7 +456,8 @@ async def drain_push_outbox(services, fetcher: Fetcher) -> dict[str, int]:
                 (
                     "Expo temporarily rejected a notification",
                     isoformat(utc_now() + timedelta(seconds=retry_seconds)),
-                    outbox["id"], claim_token,
+                    outbox["id"],
+                    claim_token,
                 ),
             )
         )

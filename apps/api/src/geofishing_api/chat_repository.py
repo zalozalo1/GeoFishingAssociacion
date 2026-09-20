@@ -18,6 +18,7 @@ SOCKET_TICKET_SECONDS = 60
 REACTIONS = ("like", "love", "laugh", "wow", "sad", "angry")
 D1_MAX_BOUND_PARAMETERS = 100
 PUSH_HISTORY_RETENTION = timedelta(days=30)
+CHAT_PUSH_COALESCE_WINDOW = timedelta(seconds=5)
 ATTACHMENT_DRAFT_RETENTION = timedelta(hours=24)
 ATTACHMENT_EVIDENCE_RETENTION = timedelta(days=30)
 DEFAULT_MAX_ATTACHMENT_TOTAL_BYTES = 40 * 1024 * 1024
@@ -861,7 +862,9 @@ class ChatRepository:
                 },
                 separators=(",", ":"),
             )
-        now = isoformat(utc_now())
+        now_value = utc_now()
+        now = isoformat(now_value)
+        push_available_at = isoformat(now_value + CHAT_PUSH_COALESCE_WINDOW)
         payload = json.dumps({"message_id": message_id}, separators=(",", ":"))
         expected_message_sequence = int(access["next_message_seq"])
         expected_event_sequence = int(access["next_event_seq"])
@@ -1037,14 +1040,34 @@ class ChatRepository:
                         ),
                     ),
                     (
-                        "INSERT OR IGNORE INTO chat_push_outbox(chat_id,event_seq,target_user_id,payload_json,available_at) "
-                        "SELECT id,?,'*',?,? FROM chats WHERE id=? AND EXISTS("
+                        "UPDATE chat_push_outbox SET event_seq=?,payload_json=?,"
+                        "notification_count=notification_count+1,available_at=? WHERE id=("
+                        "SELECT o.id FROM chat_push_outbox o WHERE o.source_type='chat' "
+                        "AND o.chat_id=? AND o.target_user_id='*' AND o.delivered_at IS NULL "
+                        "AND o.delivery_started_at IS NULL ORDER BY o.id DESC LIMIT 1) AND EXISTS("
                         "SELECT 1 FROM chat_events WHERE chat_id=? AND event_seq=? "
                         "AND entity_id=? AND event_type='message.created')",
                         (
                             expected_event_sequence,
                             payload,
-                            now,
+                            push_available_at,
+                            chat_id,
+                            chat_id,
+                            expected_event_sequence,
+                            message_id,
+                        ),
+                    ),
+                    (
+                        "INSERT OR IGNORE INTO chat_push_outbox(source_type,chat_id,"
+                        "first_event_seq,event_seq,target_user_id,payload_json,notification_count,"
+                        "available_at) SELECT 'chat',id,?,?,'*',?,1,? FROM chats WHERE id=? "
+                        "AND EXISTS(SELECT 1 FROM chat_events WHERE chat_id=? AND event_seq=? "
+                        "AND entity_id=? AND event_type='message.created')",
+                        (
+                            expected_event_sequence,
+                            expected_event_sequence,
+                            payload,
+                            push_available_at,
                             chat_id,
                             chat_id,
                             expected_event_sequence,

@@ -21,6 +21,8 @@ ios/
 *.p12
 *.key
 *.mobileprovision
+# Generated Android builds are distributed outside the Git repository.
+artifacts/*.apk
 # Firebase Admin keys authorize server-side FCM access and must never be committed.
 *-firebase-adminsdk-*.json
 

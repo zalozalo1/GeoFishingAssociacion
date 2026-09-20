@@ -1,10 +1,13 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Redirect, Tabs } from 'expo-router';
 import { StyleSheet } from 'react-native';
+import { useEffect } from 'react';
 
 import { colors, type } from '@/constants/theme';
 import { useTranslation } from '@/i18n/use-translation';
 import { useChatsQuery } from '@/hooks/use-chats';
+import { useNotificationUnreadCountQuery } from '@/hooks/use-notifications';
+import { setApplicationNotificationBadge } from '@/services/chat-notifications';
 import { useAuthStore } from '@/stores/auth-store';
 
 /** Solid glyphs mark the tab you are on; outlines mark the ones you are not. */
@@ -22,7 +25,12 @@ export default function TabsLayout() {
   const { t } = useTranslation();
   const user = useAuthStore((state) => state.user);
   const chatsQuery = useChatsQuery(user?.status === 'active');
+  const notificationCountQuery = useNotificationUnreadCountQuery(user?.status === 'active');
   const totalUnread = chatsQuery.data?.pages[0]?.totalUnread ?? 0;
+  const activityUnread = notificationCountQuery.data ?? 0;
+  useEffect(() => {
+    setApplicationNotificationBadge(totalUnread + activityUnread);
+  }, [activityUnread, totalUnread]);
   if (user?.status !== 'active') return <Redirect href={user ? '/(auth)/pending' : '/(auth)/login'} />;
 
   return <Tabs

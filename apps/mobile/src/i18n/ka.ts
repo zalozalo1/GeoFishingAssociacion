@@ -743,6 +743,21 @@ export const ka = {
   'Add attachment': 'დანართის დამატება',
   'Stop recording': 'ჩაწერის შეწყვეტა',
   'Record voice message': 'ხმოვანი შეტყობინების ჩაწერა',
+  'Notifications': 'შეტყობინებები',
+  'Activity': 'აქტივობა',
+  '%{count} unread': '%{count} წაუკითხავი',
+  'You are all caught up': 'ყველაფერი წაკითხულია',
+  'Mark all read': 'ყველას წაკითხულად მონიშვნა',
+  'Notifications unavailable': 'შეტყობინებები მიუწვდომელია',
+  'Loading notifications': 'შეტყობინებები იტვირთება',
+  'No notifications yet': 'შეტყობინებები ჯერ არ არის',
+  'Reactions, comments, and replies to your trips will appear here.': 'თქვენს თევზაობებზე რეაქციები, კომენტარები და პასუხები აქ გამოჩნდება.',
+  'Opens the related trip': 'ხსნის შესაბამის თევზაობას',
+  'Unread': 'წაუკითხავი',
+  '%{name} reacted to your trip at %{spot}': '%{name} გამოეხმაურა თქვენს თევზაობას — %{spot}',
+  '%{name} commented on your trip at %{spot}': '%{name}-მა დააკომენტარა თქვენი თევზაობა — %{spot}',
+  '%{name} replied to your comment at %{spot}': '%{name}-მა უპასუხა თქვენს კომენტარს — %{spot}',
+  'Opens your notifications': 'ხსნის თქვენს შეტყობინებებს',
 } as const;
 
 export type TranslationKey = keyof typeof ka;

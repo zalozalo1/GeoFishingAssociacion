@@ -12,8 +12,8 @@ import {
 } from "./chat-notification-runtime";
 import { assertSessionGeneration, getSessionGeneration } from "./token-storage";
 import {
-  parseChatNotificationRoute,
-  type ChatNotificationRoute,
+  parseNotificationRoute,
+  type NotificationRoute,
 } from "./chat-notification-route";
 import { getCurrentChatRoomId } from "./chat-realtime";
 
@@ -25,6 +25,7 @@ type NotificationSubscription = { remove: () => void };
 
 const DEVICE_ID_KEY = "@geofishing/chat-push-device-id/v1";
 export const CHAT_NOTIFICATION_CHANNEL = "chat-messages";
+export const ACTIVITY_NOTIFICATION_CHANNEL = "activity";
 
 let presentationConfigured = false;
 let notificationsPromise: Promise<NotificationsModule | null> | null = null;
@@ -61,11 +62,11 @@ export function configureChatNotificationPresentation(): void {
       }
       Notifications.setNotificationHandler({
         handleNotification: async (notification) => {
-          const route = parseChatNotificationRoute(
+          const route = parseNotificationRoute(
             notification.request.content.data,
           );
           const show = shouldPresentChatNotification(
-            route?.params.id ?? null,
+            route?.chatId ?? null,
             getCurrentChatRoomId(),
             AppState.currentState,
           );
@@ -129,6 +130,15 @@ export async function registerChatPushNotifications(
       lightColor: "#0A7570",
       showBadge: true,
     });
+    await Notifications.setNotificationChannelAsync(ACTIVITY_NOTIFICATION_CHANNEL, {
+      name: "Activity",
+      description: "Reactions, comments, and replies to your fishing journal",
+      importance: Notifications.AndroidImportance.HIGH,
+      sound: "default",
+      vibrationPattern: [0, 180],
+      lightColor: "#0A7570",
+      showBadge: true,
+    });
   }
 
   let permission = await Notifications.getPermissionsAsync();
@@ -172,15 +182,15 @@ export async function getCurrentChatPushDeviceId(): Promise<string | null> {
 function routeFromResponse(
   Notifications: NotificationsModule,
   response: NotificationResponse,
-): ChatNotificationRoute | null {
+): NotificationRoute | null {
   if (response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER)
     return null;
-  return parseChatNotificationRoute(response.notification.request.content.data);
+  return parseNotificationRoute(response.notification.request.content.data);
 }
 
 /** Handles both a cold-start notification and taps received while the app is alive. */
 export function listenForChatNotificationRoutes(
-  onRoute: (route: ChatNotificationRoute) => void,
+  onRoute: (route: NotificationRoute) => void,
 ): () => void {
   let stopped = false;
   let lastIdentifier: string | null = null;
@@ -232,7 +242,7 @@ export function listenForChatPushTokenChanges(
 
 /** Receiving a banner must update unread badges/previews even outside the chat tab. */
 export function listenForChatNotifications(
-  onChat: (chatId: string) => void,
+  onNotification: (route: NotificationRoute) => void,
 ): () => void {
   let stopped = false;
   let subscription: NotificationSubscription | null = null;
@@ -241,10 +251,10 @@ export function listenForChatNotifications(
       if (!Notifications || stopped) return;
       subscription = Notifications.addNotificationReceivedListener(
         (notification) => {
-          const route = parseChatNotificationRoute(
+          const route = parseNotificationRoute(
             notification.request.content.data,
           );
-          if (route && !stopped) onChat(route.params.id);
+          if (route && !stopped) onNotification(route);
         },
       );
     })
@@ -253,4 +263,11 @@ export function listenForChatNotifications(
     stopped = true;
     subscription?.remove();
   };
+}
+
+/** Keep the OS badge aligned with the server-backed unread state while the app is active. */
+export function setApplicationNotificationBadge(count: number): void {
+  void loadNotifications()
+    .then((Notifications) => Notifications?.setBadgeCountAsync(Math.max(0, count)))
+    .catch(() => undefined);
 }

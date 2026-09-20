@@ -182,6 +182,22 @@ export interface CommentThread {
   replies: Comment[];
 }
 
+export type NotificationKind = 'trip_reaction' | 'trip_comment' | 'comment_reply';
+
+export interface ActivityNotification {
+  id: number;
+  kind: NotificationKind;
+  actor: Author;
+  tripId: string;
+  tripSpotName: string;
+  commentId: string | null;
+  reaction: Reaction | null;
+  version: number;
+  readAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface TripDetails {
   /**
    * The trip in the same shape a feed card holds it.

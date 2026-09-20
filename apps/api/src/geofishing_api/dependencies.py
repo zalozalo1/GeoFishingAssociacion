@@ -13,6 +13,7 @@ from geofishing_api.enums import UserRole, UserStatus
 from geofishing_api.rate_limit import LocalBurstLimiter
 from geofishing_api.repositories import (
     JournalRepository,
+    NotificationRepository,
     PendingRegistrationRepository,
     RateLimitRepository,
     RefreshTokenRepository,
@@ -40,6 +41,7 @@ class Services:
     journal: JournalRepository
     spots: SpotRepository
     social: SocialRepository
+    notifications: NotificationRepository
     cleanup: StorageCleanupRepository
     rate_limits: RateLimitRepository
     map_reads: LocalBurstLimiter
@@ -67,6 +69,7 @@ def build_services(
         journal=JournalRepository(db),
         spots=SpotRepository(db),
         social=SocialRepository(db),
+        notifications=NotificationRepository(db),
         cleanup=StorageCleanupRepository(db),
         rate_limits=RateLimitRepository(db),
         # One settled map gesture should make one request. This generous ceiling is a
