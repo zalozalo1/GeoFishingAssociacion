@@ -311,6 +311,13 @@ class UserRepository:
     async def by_email(self, email: str) -> dict | None:
         return await self.db.fetch_one("SELECT * FROM users WHERE email = ?", (email.lower(),))
 
+    async def active_admin_emails(self) -> list[str]:
+        rows = await self.db.fetch_all(
+            "SELECT email FROM users WHERE role='admin' AND status='active' "
+            "AND email_verified_at IS NOT NULL ORDER BY email"
+        )
+        return [str(row["email"]) for row in rows]
+
     async def update_profile(
         self, user_id: str, name: str, bio: str, updated_at: str
     ) -> dict | None:

@@ -59,8 +59,9 @@ locates it from any working directory, so it does not matter where uvicorn is la
 The API creates its local SQLite database and applies local migrations at startup. Follow
 the API README's explicit first-administrator step before using the dashboard.
 
-Registration now confirms the email address with a six-digit code before an administrator
-reviews it, and approval is announced by email. Set `APP_SMTP_*` and `APP_EMAIL_FROM_ADDRESS`
+Registration confirms the email address with a six-digit code, then emails every active
+administrator that the account is awaiting review. The account stays pending until an
+administrator approves it, and approval is announced by email. Set `APP_SMTP_*` and `APP_EMAIL_FROM_ADDRESS`
 in the root `.env` to send real mail; while `APP_SMTP_HOST` is empty the API logs each rendered
 message instead, so the code appears in the API console and local registration still works.
 Cloudflare Workers cannot open outbound port 25 -- use 587 with STARTTLS or 465 with implicit

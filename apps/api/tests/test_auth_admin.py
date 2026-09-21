@@ -15,6 +15,7 @@ async def test_pending_registration_requires_admin_approval(context):
     assert body["email"] == "angler@example.com"
     # Registration must not have created anything in `users` yet.
     assert await services.users.by_email("angler@example.com") is None
+    assert services.emails.sent_to("admin@example.com") == []
 
     unverified = await client.post("/api/v1/auth/login", json={
         "email": "angler@example.com", "password": "StrongPassword123!",
@@ -26,6 +27,12 @@ async def test_pending_registration_requires_admin_approval(context):
     user = await services.users.by_email("angler@example.com")
     assert user is not None and user["email_verified_at"] is not None
     assert user["status"] == "pending"
+    admin_messages = services.emails.sent_to("admin@example.com")
+    assert len(admin_messages) == 1
+    assert "awaiting approval" in admin_messages[0].subject
+    assert "Angler" in admin_messages[0].text
+    assert "angler@example.com" in admin_messages[0].text
+    assert "Pending registrations" in admin_messages[0].text
     denied = await client.post("/api/v1/auth/login", json={
         "email": "angler@example.com", "password": "StrongPassword123!",
     })
@@ -42,6 +49,34 @@ async def test_pending_registration_requires_admin_approval(context):
     approval = services.emails.sent_to("angler@example.com")[-1]
     assert "approved" in approval.subject
     await login(client, "angler@example.com", "StrongPassword123!")
+
+
+async def test_only_active_admins_receive_one_notice_per_verified_account(context):
+    client, services = context
+    now = isoformat(utc_now())
+    for email, state in (("other-admin@example.com", "active"),
+                         ("suspended-admin@example.com", "suspended")):
+        await services.users.create({
+            "id": email,
+            "name": email,
+            "email": email,
+            "password_hash": services.security.hash_password("AdminPassword123!"),
+            "status": state,
+            "role": "admin",
+            "email_verified_at": now,
+            "created_at": now,
+            "updated_at": now,
+        })
+    await register_member(client, "angler@example.com", name="River <Angler>")
+    code = services.emails.verification_code("angler@example.com")
+    payload = {"email": "angler@example.com", "code": code}
+    first = await client.post("/api/v1/auth/verify-email", json=payload)
+    repeat = await client.post("/api/v1/auth/verify-email", json=payload)
+    assert first.status_code == repeat.status_code == 200
+    assert len(services.emails.sent_to("admin@example.com")) == 1
+    assert len(services.emails.sent_to("other-admin@example.com")) == 1
+    assert services.emails.sent_to("suspended-admin@example.com") == []
+    assert "River &lt;Angler&gt;" in services.emails.sent_to("admin@example.com")[0].html
 
 
 async def test_registration_trims_name_and_rejects_blank(context):

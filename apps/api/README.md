@@ -187,6 +187,12 @@ Configure with `APP_SMTP_HOST`, `APP_SMTP_PORT`, `APP_SMTP_SECURITY` (`starttls`
 `APP_EMAIL_FROM_NAME`. Leaving `APP_SMTP_HOST` empty disables delivery and logs each rendered
 message instead, which keeps local registration usable without a mail account.
 
+After a registrant confirms their email, the API sends one pending-registration notice
+to each active, email-verified administrator account. Repeat verification requests do
+not send another notice. Administrators review the account on the dashboard's Pending
+registrations page; SMTP failure does not undo the pending account. Approval and rejection
+emails still go to the registrant.
+
 **Cloudflare blocks outbound port 25.** On the Worker only the submission ports work: 587 with
 `starttls` or 465 with `ssl`. Set `APP_SMTP_PASSWORD` with `wrangler secret put`, never in
 `wrangler.toml`.

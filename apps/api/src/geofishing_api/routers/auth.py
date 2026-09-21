@@ -8,7 +8,12 @@ from fastapi import APIRouter, HTTPException, Request, status
 
 from geofishing_api import password_reset, verification
 from geofishing_api.dependencies import CurrentUser, ServicesDep
-from geofishing_api.emails import password_reset_email, send_best_effort, verification_email
+from geofishing_api.emails import (
+    password_reset_email,
+    pending_registration_email,
+    send_best_effort,
+    verification_email,
+)
 from geofishing_api.enums import UserRole, UserStatus
 from geofishing_api.maintenance import sweep_if_due
 from geofishing_api.rate_limit import (
@@ -298,6 +303,7 @@ async def verify_email(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, INVALID_CODE_DETAIL)
 
     now = isoformat(utc_now())
+    created = False
     try:
         await services.users.create({
             "id": str(uuid4()),
@@ -314,12 +320,21 @@ async def verify_email(
             "created_at": now,
             "updated_at": now,
         })
+        created = True
     except Exception:
         # Two submissions of the same winning code race here; the unique email index
         # lets exactly one create the account and the loser reports the same success.
         if not await services.users.by_email(email):
             raise
     await services.registrations.delete(email)
+    if created:
+        # A verified account is now in the admin queue. Do not mail admins for
+        # unverified attempts or repeat submissions of the same winning code.
+        for admin_email in await services.users.active_admin_emails():
+            await send_best_effort(
+                services.emails,
+                pending_registration_email(admin_email, str(record["name"]), email),
+            )
     return VerificationResponse(email=email)
 
 

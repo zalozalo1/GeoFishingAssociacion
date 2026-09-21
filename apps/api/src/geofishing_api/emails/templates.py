@@ -100,6 +100,27 @@ def approval_email(to: str, name: str) -> EmailMessage:
     )
 
 
+def pending_registration_email(to: str, name: str, email: str) -> EmailMessage:
+    text = (
+        "A new GeoFishing Associacion registration is awaiting approval.\n\n"
+        f"Name: {name}\n"
+        f"Email: {email}\n\n"
+        "Open the admin dashboard's Pending registrations page to review the account.\n"
+    )
+    html = (
+        f'<div style="{_STYLE}">'
+        "<p>A new <strong>GeoFishing Associacion</strong> registration is awaiting approval.</p>"
+        f"<p><strong>Name:</strong> {_escape(name)}<br>"
+        f"<strong>Email:</strong> {_escape(email)}</p>"
+        "<p>Open the admin dashboard's <strong>Pending registrations</strong> page "
+        "to review the account.</p>"
+        "</div>"
+    )
+    return EmailMessage(
+        to=to, subject="GeoFishing registration awaiting approval", text=text, html=html
+    )
+
+
 def rejection_email(to: str, name: str) -> EmailMessage:
     text = (
         f"Hello {name},\n\n"
