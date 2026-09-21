@@ -1,5 +1,6 @@
 import { router } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ActivityIndicator,
   FlatList,
@@ -18,7 +19,7 @@ import {
   InlineError,
 } from "@/components/ui";
 import { colors, layout, spacing, type } from "@/constants/theme";
-import { useChatsQuery } from "@/hooks/use-chats";
+import { prefetchChatRoom, useChatsQuery } from "@/hooks/use-chats";
 import { useTranslation } from "@/i18n/use-translation";
 import type { ChatSummary } from "@/services/chat-contract";
 import { useAuthStore } from "@/stores/auth-store";
@@ -26,6 +27,7 @@ import { useAuthStore } from "@/stores/auth-store";
 export default function ChatsScreen() {
   const { t } = useTranslation();
   const user = useAuthStore((state) => state.user);
+  const client = useQueryClient();
   const query = useChatsQuery(Boolean(user));
   const [refreshing, setRefreshing] = useState(false);
   const chats = useMemo(() => {
@@ -36,6 +38,22 @@ export default function ChatsScreen() {
       right.updatedAt.localeCompare(left.updatedAt),
     );
   }, [query.data]);
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    // Each room warms details and its first message page in parallel. Keep the
+    // background queue small so the list and a tapped room retain priority.
+    void (async () => {
+      for (const chat of chats.slice(0, 3)) {
+        if (cancelled) break;
+        await prefetchChatRoom(client, chat.id);
+      }
+    })().catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [chats, client, user]);
+  const warm = useCallback((chat: ChatSummary) => {
+    void prefetchChatRoom(client, chat.id).catch(() => undefined);
+  }, [client]);
   const open = useCallback((chat: ChatSummary) => {
     router.push({ pathname: "/chat/[id]", params: { id: chat.id } });
   }, []);
@@ -122,6 +140,7 @@ export default function ChatsScreen() {
           <ChatListItem
             chat={item}
             onPress={() => open(item)}
+            onPressIn={() => warm(item)}
             viewerId={user.id}
           />
         )}

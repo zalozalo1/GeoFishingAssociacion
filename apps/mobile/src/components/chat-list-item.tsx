@@ -11,10 +11,12 @@ export function ChatListItem({
   chat,
   viewerId,
   onPress,
+  onPressIn,
 }: {
   chat: ChatSummary;
   viewerId: string;
   onPress: () => void;
+  onPressIn?: () => void;
 }) {
   const { language, t } = useTranslation();
   const peer =
@@ -45,6 +47,7 @@ export function ChatListItem({
       accessibilityLabel={`${title}. ${preview}`}
       accessibilityRole="button"
       onPress={onPress}
+      onPressIn={onPressIn}
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
     >
       {peer ? (

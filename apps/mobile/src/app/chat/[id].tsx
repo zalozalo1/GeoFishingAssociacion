@@ -1,5 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import * as Crypto from "expo-crypto";
 import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -38,10 +38,12 @@ import {
   Button,
   ErrorState,
   Field,
+  Skeleton,
 } from "@/components/ui";
 import { colors, layout, radii, spacing, type } from "@/constants/theme";
 import {
   catchUpChatEvents,
+  chatKeys,
   seedChatEventCursor,
   useChatMessagesQuery,
   useChatQuery,
@@ -58,6 +60,7 @@ import { useTranslation } from "@/i18n/use-translation";
 import type { TranslationKey } from "@/i18n";
 import {
   CHAT_REPORT_CATEGORIES,
+  type ChatListPage,
   type ChatMessage,
   type ChatMessagePreview,
   type ChatReaction,
@@ -219,6 +222,10 @@ export default function ChatRoomScreen() {
     [messages, pending],
   );
   const details = detailsQuery.data;
+  const listedChat = client
+    .getQueryData<InfiniteData<ChatListPage, string | null>>(chatKeys.lists)
+    ?.pages.flatMap((page) => page.items)
+    .find((chat) => chat.id === chatId);
   const snapshotChatId = details && messagesQuery.data ? details.id : null;
   const realtimeChatId = details?.directInteractionsBlocked
     ? null
@@ -543,13 +550,14 @@ export default function ChatRoomScreen() {
   const lastOwnMessageId = pending.length
     ? null
     : (messages.find((message) => message.sender.id === user?.id)?.id ?? null);
+  const displayChat = details ?? listedChat;
   const title =
-    details?.kind === "community"
+    displayChat?.kind === "community"
       ? t("Community chat")
-      : (details?.title ?? t("Chat"));
+      : (displayChat?.title ?? t("Chat"));
   const headerPeer =
-    details?.kind === "direct"
-      ? details.members.find((member) => member.id !== user?.id)
+    displayChat?.kind === "direct"
+      ? displayChat.members.find((member) => member.id !== user?.id)
       : undefined;
   const interactionsBlocked =
     details?.kind === "direct" && details.directInteractionsBlocked;
@@ -599,9 +607,68 @@ export default function ChatRoomScreen() {
   }
   if (!details || messagesQuery.isPending)
     return (
-      <View style={styles.loading}>
-        <ActivityIndicator color={colors.primary} size="large" />
-        <Text style={styles.loadingText}>{t("Loading messages")}</Text>
+      <View style={styles.flex}>
+        <Stack.Screen
+          options={{
+            title,
+            headerTitle: headerPeer
+              ? () => (
+                  <View style={styles.headerIdentity}>
+                    <AuthorAvatar author={headerPeer} size={32} />
+                    <Text numberOfLines={1} style={styles.headerIdentityName}>
+                      {headerPeer.name}
+                    </Text>
+                  </View>
+                )
+              : undefined,
+          }}
+        />
+        <View
+          accessibilityLabel={t("Loading messages")}
+          accessibilityRole="progressbar"
+          style={styles.skeletonRoom}
+        >
+          <View style={styles.skeletonHistory}>
+            <View style={styles.skeletonIncomingRow}>
+              <Skeleton height={32} radius={16} width={32} />
+              <View style={styles.skeletonIncomingBubble}>
+                <Skeleton height={12} width="76%" />
+                <Skeleton height={12} width="91%" />
+                <Skeleton height={12} width="48%" />
+              </View>
+            </View>
+            <View style={styles.skeletonOutgoingRow}>
+              <View style={styles.skeletonOutgoingBubble}>
+                <Skeleton height={12} style={styles.skeletonOutgoingLine} width="83%" />
+                <Skeleton height={12} style={styles.skeletonOutgoingLine} width="57%" />
+              </View>
+            </View>
+            <View style={styles.skeletonIncomingRow}>
+              <Skeleton height={32} radius={16} width={32} />
+              <View style={styles.skeletonIncomingBubble}>
+                <Skeleton height={12} width="62%" />
+              </View>
+            </View>
+            <View style={styles.skeletonOutgoingRow}>
+              <View style={styles.skeletonOutgoingBubble}>
+                <Skeleton height={12} style={styles.skeletonOutgoingLine} width="91%" />
+                <Skeleton height={12} style={styles.skeletonOutgoingLine} width="74%" />
+              </View>
+            </View>
+            <View style={styles.skeletonIncomingRow}>
+              <Skeleton height={32} radius={16} width={32} />
+              <View style={styles.skeletonIncomingBubble}>
+                <Skeleton height={12} width="72%" />
+                <Skeleton height={12} width="41%" />
+              </View>
+            </View>
+          </View>
+          <View style={[styles.skeletonComposer, { paddingBottom: Math.max(insets.bottom, spacing.md) }]}>
+            <Skeleton height={34} radius={17} width={34} />
+            <Skeleton height={42} radius={radii.pill} style={styles.skeletonComposerInput} />
+            <Skeleton height={34} radius={17} width={34} />
+          </View>
+        </View>
       </View>
     );
 
@@ -900,13 +967,51 @@ const styles = StyleSheet.create({
     color: colors.ink,
     fontWeight: "700",
   },
-  loading: {
+  skeletonRoom: { flex: 1 },
+  skeletonHistory: {
     flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: spacing.md,
+    alignSelf: "center",
+    width: "100%",
+    maxWidth: layout.maxWidth,
+    justifyContent: "flex-end",
+    gap: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.xl,
+    overflow: "hidden",
   },
-  loadingText: { ...type.body, color: colors.muted },
+  skeletonIncomingRow: {
+    alignSelf: "flex-start",
+    width: "76%",
+    flexDirection: "row",
+    alignItems: "flex-end",
+    gap: spacing.sm,
+  },
+  skeletonOutgoingRow: { alignSelf: "flex-end", width: "63%" },
+  skeletonIncomingBubble: {
+    flex: 1,
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radii.lg,
+    backgroundColor: colors.surface,
+  },
+  skeletonOutgoingBubble: {
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radii.lg,
+    backgroundColor: colors.primaryFaint,
+  },
+  skeletonOutgoingLine: { backgroundColor: colors.primarySoft },
+  skeletonComposer: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.borderSoft,
+    backgroundColor: colors.surface,
+  },
+  skeletonComposerInput: { flex: 1 },
   connection: {
     minHeight: 32,
     flexDirection: "row",

@@ -31,6 +31,7 @@ import {
 } from "@/services/chat-api";
 import {
   type ChatDetails,
+  type ChatMessagePage,
   type ChatReportCategory,
 } from "@/services/chat-contract";
 import {
@@ -48,6 +49,11 @@ export {
   seedChatEventCursor,
 } from "@/services/chat-cache";
 
+const CHAT_LIST_STALE_TIME = 15_000;
+const CHAT_DETAIL_STALE_TIME = 15_000;
+const CHAT_MESSAGE_STALE_TIME = 30_000;
+const CHAT_INITIAL_PAGE_SIZE = 40;
+
 export function catchUpChatEvents(
   client: QueryClient,
   chatId: string,
@@ -62,7 +68,7 @@ export function useChatsQuery(enabled = true) {
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     enabled,
-    staleTime: 15_000,
+    staleTime: CHAT_LIST_STALE_TIME,
     gcTime: CHAT_CACHE_TIME,
     refetchInterval: 30_000,
   });
@@ -73,7 +79,7 @@ export function useChatQuery(chatId: string | undefined) {
     queryKey: chatKeys.detail(chatId ?? ""),
     queryFn: ({ signal }) => getChat(chatId!, signal),
     enabled: Boolean(chatId),
-    staleTime: 15_000,
+    staleTime: CHAT_DETAIL_STALE_TIME,
     gcTime: CHAT_CACHE_TIME,
   });
 }
@@ -82,13 +88,38 @@ export function useChatMessagesQuery(chatId: string | undefined) {
   return useInfiniteQuery({
     queryKey: chatKeys.messages(chatId ?? ""),
     queryFn: ({ pageParam, signal }) =>
-      getChatMessages(chatId!, pageParam, 40, signal),
+      getChatMessages(chatId!, pageParam, CHAT_INITIAL_PAGE_SIZE, signal),
     initialPageParam: null as number | null,
     getNextPageParam: (page) => page.nextBefore ?? undefined,
     enabled: Boolean(chatId),
-    staleTime: 30_000,
+    staleTime: CHAT_MESSAGE_STALE_TIME,
     gcTime: CHAT_CACHE_TIME,
   });
+}
+
+/** Warm one room using the same keys and page shape as its mounted queries. */
+export async function prefetchChatRoom(client: QueryClient, chatId: string): Promise<void> {
+  await Promise.all([
+    client.getQueryData(chatKeys.detail(chatId))
+      ? Promise.resolve()
+      : client.prefetchQuery({
+          queryKey: chatKeys.detail(chatId),
+          queryFn: ({ signal }) => getChat(chatId, signal),
+          staleTime: CHAT_DETAIL_STALE_TIME,
+          gcTime: CHAT_CACHE_TIME,
+        }),
+    client.getQueryData(chatKeys.messages(chatId))
+      ? Promise.resolve()
+      : client.prefetchInfiniteQuery({
+          queryKey: chatKeys.messages(chatId),
+          queryFn: ({ pageParam, signal }) =>
+            getChatMessages(chatId, pageParam, CHAT_INITIAL_PAGE_SIZE, signal),
+          initialPageParam: null as number | null,
+          getNextPageParam: (page: ChatMessagePage) => page.nextBefore ?? undefined,
+          staleTime: CHAT_MESSAGE_STALE_TIME,
+          gcTime: CHAT_CACHE_TIME,
+        }),
+  ]);
 }
 
 export function useCreateDirectChatMutation() {

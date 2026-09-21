@@ -177,8 +177,11 @@ Chat details and history load concurrently. Each message page includes `latest_e
 captured before its message reads, so initial catch-up cannot skip a write racing either request.
 An older API without that field falls back to sequence zero and canonical resynchronization.
 Room caches survive 30 minutes without an observer and are still cleared on session identity
-changes. Cached messages render during background refresh; only a first uncached load blocks the
-room. Automatic list refreshes do not activate the user's pull-to-refresh spinner.
+changes. The list warms details and the first message page for its three most recent rooms, one
+room at a time; pressing any row starts that room's fetch before navigation. An uncached room shows
+its list title and a chat-shaped skeleton while loading, and enables interaction only after canonical
+details and messages arrive. Cached messages render during background refresh. Automatic list
+refreshes do not activate the user's pull-to-refresh spinner.
 
 Incoming canonical snapshots win equal-version cache ties: reactions and read receipts do not
 increment the text-edit version. Pending reaction variables overlay that canonical state until
