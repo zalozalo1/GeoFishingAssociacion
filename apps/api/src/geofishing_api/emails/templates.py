@@ -1,4 +1,4 @@
-"""Message bodies for the two transactional emails the association sends."""
+"""Message bodies for the transactional emails the association sends."""
 
 from geofishing_api.emails.message import EmailMessage
 
@@ -50,6 +50,30 @@ def verification_email(to: str, name: str, code: str, ttl_minutes: int) -> Email
         subject=f"{code} is your GeoFishing verification code",
         text=text,
         html=html,
+    )
+
+
+def password_reset_email(to: str, name: str, code: str, ttl_minutes: int) -> EmailMessage:
+    minutes = f"{ttl_minutes} minute" + ("" if ttl_minutes == 1 else "s")
+    text = (
+        f"Hello {name},\n\n"
+        "Use this code to reset your GeoFishing Associacion password:\n\n"
+        f"    {code}\n\n"
+        f"The code expires in {minutes}. If you did not request a password reset, you "
+        "can ignore this message; your password has not changed.\n"
+    )
+    html = (
+        f'<div style="{_STYLE}">'
+        f"<p>Hello {_escape(name)},</p>"
+        "<p>Use this code to reset your <strong>GeoFishing Associacion</strong> password:</p>"
+        f'<p><span style="{_CODE_STYLE}">{_escape(code)}</span></p>'
+        f"<p>The code expires in {minutes}.</p>"
+        '<p style="color:#6b7a86;font-size:14px">If you did not request a password reset, '
+        "you can ignore this message; your password has not changed.</p>"
+        "</div>"
+    )
+    return EmailMessage(
+        to=to, subject=f"{code} is your GeoFishing password reset code", text=text, html=html
     )
 
 

@@ -83,6 +83,17 @@ def response_body(messages: list[dict]) -> bytes:
 
 
 @pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/auth/request-password-reset",
+        "/api/v1/auth/reset-password",
+    ],
+)
+def test_password_reset_json_routes_are_admitted_by_the_pre_asgi_guard(path):
+    assert body_bearing_api_request("POST", path)
+
+
+@pytest.mark.parametrize(
     ("method", "path"),
     [
         ("POST", "/api/v1/chats/direct"),

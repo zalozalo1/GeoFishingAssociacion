@@ -32,7 +32,7 @@ flowchart LR
         PushDO[Private singleton push delivery<br/>Durable Object + alarms]
         D1[(D1 canonical data)]
         R2[(R2 private media)]
-        API -->|login and registration| PasswordDO
+        API -->|login, registration, password reset| PasswordDO
         API -->|trip/chat media PUT and content GET/HEAD| PhotoDO
         API -->|chat metadata REST and socket paths| ChatDO
         API -->|every remaining non-chat request| RuntimeDO
@@ -244,8 +244,8 @@ provisioning because plan limits can change.
 
 Cloudflare Workers Free currently allows only 10 ms of CPU per HTTP invocation, while the secure
 Argon2id password profile takes more than that even in a native benchmark. The top-level Worker
-therefore never performs password hashing or verification. It forwards the exact login and
-registration requests to a private SQLite-backed Durable Object, whose HTTP invocations have a
+therefore never performs password hashing or verification. It forwards the exact login,
+registration, and password-reset requests to a private SQLite-backed Durable Object, whose HTTP invocations have a
 30-second default CPU allowance and are available on the Free plan. If that binding or quota is
 unavailable, authentication fails closed with a retryable 503; it never falls back to a weak hash or
 top-level Argon2.
@@ -331,6 +331,9 @@ cross-isolate refresh, and Worker CPU smoke tests pass.
 ## Authentication and account state
 
 - Passwords are Argon2id hashes; plain-text passwords are never persisted.
+- Password recovery uses a short-lived, attempt-limited email code whose keyed fingerprint is
+  bound to the current password hash. Completing a reset consumes the code and revokes every
+  stored refresh-token session.
 - Access JWTs are short lived and refresh JWTs rotate on use. Only a SHA-256 refresh-token
   fingerprint and the claims needed to reconstruct a token are persisted. A direct retry within a
   10-second grace window receives the identical successor after its fingerprint is verified. Reuse

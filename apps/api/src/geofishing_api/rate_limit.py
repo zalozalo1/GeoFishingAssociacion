@@ -53,6 +53,12 @@ RESEND_PER_ADDRESS = RateLimit("resend-ip", 5, 900)
 # A six-digit code is a million values. `email_verification_max_attempts` bounds guessing
 # against one registration; this bounds guessing spread across many of them.
 VERIFY_PER_ADDRESS = RateLimit("verify-ip", 20, 900)
+# Reset requests send mail and must not let a caller flood one member's inbox. The
+# per-account budget also holds when a distributed attack comes from many addresses.
+PASSWORD_RESET_REQUEST_PER_ADDRESS = RateLimit("password-reset-request-ip", 5, 900)
+PASSWORD_RESET_REQUEST_PER_ACCOUNT = RateLimit("password-reset-request-email", 3, 900)
+PASSWORD_RESET_CONFIRM_PER_ADDRESS = RateLimit("password-reset-confirm-ip", 20, 900)
+PASSWORD_RESET_CONFIRM_PER_ACCOUNT = RateLimit("password-reset-confirm-email", 10, 900)
 # Comment flooding, per member. High enough that a real conversation never notices.
 COMMENT_PER_MEMBER = RateLimit("comment-user", 30, 300)
 # Chat writes are inexpensive but amplify to every connected member and eventually push.

@@ -6,14 +6,18 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request, status
 
-from geofishing_api import verification
+from geofishing_api import password_reset, verification
 from geofishing_api.dependencies import CurrentUser, ServicesDep
-from geofishing_api.emails import send_best_effort, verification_email
+from geofishing_api.emails import password_reset_email, send_best_effort, verification_email
 from geofishing_api.enums import UserRole, UserStatus
 from geofishing_api.maintenance import sweep_if_due
 from geofishing_api.rate_limit import (
     LOGIN_PER_ACCOUNT,
     LOGIN_PER_ADDRESS,
+    PASSWORD_RESET_CONFIRM_PER_ACCOUNT,
+    PASSWORD_RESET_CONFIRM_PER_ADDRESS,
+    PASSWORD_RESET_REQUEST_PER_ACCOUNT,
+    PASSWORD_RESET_REQUEST_PER_ADDRESS,
     REGISTER_PER_ADDRESS,
     RESEND_PER_ADDRESS,
     VERIFY_PER_ADDRESS,
@@ -27,7 +31,9 @@ from geofishing_api.schemas import (
     RefreshRequest,
     RegisterRequest,
     RegistrationResponse,
+    RequestPasswordResetRequest,
     ResendVerificationRequest,
+    ResetPasswordRequest,
     TokenPair,
     UserResponse,
     VerificationResponse,
@@ -49,6 +55,10 @@ INVALID_CODE_DETAIL = "That verification code is invalid or has expired. Request
 RESEND_MESSAGE = (
     "If that address has an account awaiting confirmation, a new code is on its way."
 )
+PASSWORD_RESET_MESSAGE = (
+    "If an account exists for that address, a password reset code is on its way."
+)
+INVALID_RESET_DETAIL = "That password reset code is invalid or has expired. Request a new one."
 TERMS_VERSION = "2026-09-18"
 
 
@@ -91,6 +101,28 @@ async def issue_verification_code(
         services.emails,
         verification_email(
             email, name, code, services.settings.email_verification_ttl_minutes
+        ),
+    )
+
+
+async def issue_password_reset_code(services: Any, user: dict) -> bool:
+    email = str(user["email"]).lower()
+    code = password_reset.generate_code()
+    now = isoformat(utc_now())
+    await services.password_resets.upsert({
+        "email": email,
+        "user_id": user["id"],
+        "code_hash": password_reset.fingerprint(
+            services.settings, email, code, str(user["password_hash"])
+        ),
+        "expires_at": password_reset.expiry(services.settings),
+        "sent_at": now,
+        "created_at": now,
+    })
+    return await send_best_effort(
+        services.emails,
+        password_reset_email(
+            email, str(user["name"]), code, services.settings.password_reset_ttl_minutes
         ),
     )
 
@@ -365,6 +397,65 @@ async def login(body: LoginRequest, request: Request, services: ServicesDep) -> 
         refresh_token=refresh,
         expires_in=expires_in,
         user=user_response(user),
+    )
+
+
+@router.post("/request-password-reset", response_model=MessageResponse)
+async def request_password_reset(
+    body: RequestPasswordResetRequest, request: Request, services: ServicesDep
+) -> MessageResponse:
+    email = str(body.email).strip().lower()
+    await enforce_for_request(services, request, PASSWORD_RESET_REQUEST_PER_ADDRESS)
+    await enforce(services, PASSWORD_RESET_REQUEST_PER_ACCOUNT, email)
+    user = await services.users.by_email(email)
+    existing = await services.password_resets.get(email) if user else None
+    # Every response is identical. Inside the resend window the original challenge stays
+    # valid, which avoids invalidating a code because somebody else repeated the request.
+    if user is not None and password_reset.resend_allowed(existing, services.settings):
+        await issue_password_reset_code(services, user)
+    return MessageResponse(message=PASSWORD_RESET_MESSAGE)
+
+
+@router.post("/reset-password", response_model=MessageResponse)
+async def reset_password(
+    body: ResetPasswordRequest, request: Request, services: ServicesDep
+) -> MessageResponse:
+    email = str(body.email).strip().lower()
+    await enforce_for_request(services, request, PASSWORD_RESET_CONFIRM_PER_ADDRESS)
+    await enforce(services, PASSWORD_RESET_CONFIRM_PER_ACCOUNT, email)
+    user = await services.users.by_email(email)
+    record = await services.password_resets.get(email)
+    if user is None or record is None or password_reset.is_expired(record):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, INVALID_RESET_DETAIL)
+    if int(record["attempts"]) >= services.settings.password_reset_max_attempts:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Too many incorrect codes were entered. Request a new code.",
+        )
+    code_hash = str(record["code_hash"])
+    current_password_hash = str(user["password_hash"])
+    if not password_reset.matches(
+        services.settings, email, body.code, current_password_hash, code_hash
+    ):
+        await services.password_resets.record_failed_attempt(email, code_hash)
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, INVALID_RESET_DETAIL)
+    if services.security.verify_password(current_password_hash, body.new_password):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "Your new password must be different from the old one."
+        )
+
+    changed = await services.password_resets.complete(
+        email=email,
+        user_id=str(user["id"]),
+        code_hash=code_hash,
+        current_password_hash=current_password_hash,
+        new_password_hash=services.security.hash_password(body.new_password),
+        now=isoformat(utc_now()),
+    )
+    if not changed:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, INVALID_RESET_DETAIL)
+    return MessageResponse(
+        message="Your password has been updated. Sign in with your new password."
     )
 
 

@@ -34,6 +34,8 @@ interface AuthState {
   register: (name: string, email: string, password: string, termsAccepted: boolean) => Promise<api.RegistrationResult>;
   verifyEmail: (email: string, code: string) => Promise<string>;
   resendVerification: (email: string) => Promise<string>;
+  requestPasswordReset: (email: string) => Promise<string>;
+  resetPassword: (email: string, code: string, newPassword: string) => Promise<string>;
   refreshProfile: () => Promise<void>;
   saveProfile: (edit: profileApi.ProfileEdit) => Promise<void>;
   saveProfileImage: (kind: ProfileImageKind, draft: ProfileImageDraft) => Promise<void>;
@@ -304,6 +306,38 @@ export const useAuthStore = create<AuthState>((set) => ({
       if (isSessionCancelled(error)) return;
       assertSessionGeneration(generation);
       set({ busy: false, error: error instanceof Error ? error.message : 'Unable to delete your account' });
+      throw error;
+    }
+  },
+  requestPasswordReset: async (email) => {
+    const generation = getSessionGeneration();
+    set({ busy: true, error: null });
+    try {
+      const message = await api.requestPasswordReset(email.trim().toLowerCase(), generation);
+      assertSessionGeneration(generation);
+      set({ busy: false });
+      return message;
+    } catch (error) {
+      if (isSessionCancelled(error)) throw error;
+      const message = error instanceof Error ? error.message : 'Unable to send a reset code';
+      set({ busy: false, error: message });
+      throw error;
+    }
+  },
+  resetPassword: async (email, code, newPassword) => {
+    const generation = getSessionGeneration();
+    set({ busy: true, error: null });
+    try {
+      const message = await api.resetPassword(
+        email.trim().toLowerCase(), code, newPassword, generation,
+      );
+      assertSessionGeneration(generation);
+      set({ busy: false });
+      return message;
+    } catch (error) {
+      if (isSessionCancelled(error)) throw error;
+      const message = error instanceof Error ? error.message : 'Unable to update your password';
+      set({ busy: false, error: message });
       throw error;
     }
   },

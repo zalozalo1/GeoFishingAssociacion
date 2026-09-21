@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { Link, router } from 'expo-router';
+import { Link, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
@@ -13,6 +13,7 @@ import { useAuthStore } from '@/stores/auth-store';
 
 export default function LoginScreen() {
   const { t } = useTranslation();
+  const params = useLocalSearchParams<{ passwordReset?: string }>();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [reveal, setReveal] = useState(false);
@@ -79,6 +80,16 @@ export default function LoginScreen() {
             value={password}
           />
 
+          <Link href="/(auth)/forgot-password" style={styles.forgot}>
+            {t('Forgot password?')}
+          </Link>
+
+          {params.passwordReset === 'true'
+            ? <Text accessibilityLiveRegion="polite" style={styles.notice}>
+              {t('Password updated. Sign in with your new password.')}
+            </Text>
+            : null}
+
           {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
 
           <Button
@@ -113,6 +124,8 @@ const styles = StyleSheet.create({
   title: { ...type.display, fontSize: 34, lineHeight: 40, color: colors.ink },
   form: { gap: spacing.xs },
   error: { ...type.callout, color: colors.danger, marginVertical: spacing.sm },
+  notice: { ...type.callout, color: colors.primaryDark, marginBottom: spacing.sm },
+  forgot: { ...type.callout, color: colors.primary, fontWeight: '700', textAlign: 'right', marginBottom: spacing.sm },
   footer: { ...type.callout, textAlign: 'center', color: colors.muted, marginTop: spacing.xl },
   link: { color: colors.primary, fontWeight: '700' },
 });

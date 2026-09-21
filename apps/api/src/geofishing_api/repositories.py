@@ -677,6 +677,82 @@ class RefreshTokenRepository:
         return result.rows_affected
 
 
+class PasswordResetRepository:
+    """Single-use reset challenges and their atomic password/session transition."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    async def upsert(self, values: dict[str, Any]) -> None:
+        await self.db.execute(
+            "INSERT INTO password_resets(email,user_id,code_hash,attempts,expires_at,sent_at,"
+            "created_at) VALUES(?,?,?,0,?,?,?) ON CONFLICT(email) DO UPDATE SET "
+            "user_id=excluded.user_id,code_hash=excluded.code_hash,attempts=0,"
+            "expires_at=excluded.expires_at,sent_at=excluded.sent_at,created_at=excluded.created_at",
+            tuple(
+                values[key]
+                for key in ("email", "user_id", "code_hash", "expires_at", "sent_at", "created_at")
+            ),
+        )
+
+    async def get(self, email: str) -> dict | None:
+        return await self.db.fetch_one(
+            "SELECT * FROM password_resets WHERE email=?", (email.lower(),)
+        )
+
+    async def record_failed_attempt(self, email: str, code_hash: str) -> None:
+        await self.db.execute(
+            "UPDATE password_resets SET attempts=attempts+1 WHERE email=? AND code_hash=?",
+            (email.lower(), code_hash),
+        )
+
+    async def complete(
+        self,
+        *,
+        email: str,
+        user_id: str,
+        code_hash: str,
+        current_password_hash: str,
+        new_password_hash: str,
+        now: str,
+    ) -> bool:
+        """Consume the current challenge, change the password, and revoke every session.
+
+        The EXISTS predicate makes the password write conditional on the exact challenge
+        that was checked. This closes the race where a resend replaces that challenge
+        between the endpoint's read and this transaction.
+        """
+        results = await self.db.batch(
+            [
+                (
+                    "UPDATE users SET password_hash=?,updated_at=? WHERE id=? "
+                    "AND password_hash=? AND EXISTS(SELECT 1 FROM password_resets "
+                    "WHERE email=? AND user_id=? AND code_hash=?)",
+                    (
+                        new_password_hash,
+                        now,
+                        user_id,
+                        current_password_hash,
+                        email.lower(),
+                        user_id,
+                        code_hash,
+                    ),
+                ),
+                (
+                    "UPDATE refresh_tokens SET revoked_at=COALESCE(revoked_at,?) "
+                    "WHERE user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? "
+                    "AND password_hash=?)",
+                    (now, user_id, user_id, new_password_hash),
+                ),
+                (
+                    "DELETE FROM password_resets WHERE email=? AND user_id=? AND code_hash=?",
+                    (email.lower(), user_id, code_hash),
+                ),
+            ]
+        )
+        return results[0].rows_affected == 1
+
+
 class PendingRegistrationRepository:
     """Registrations that have not yet proved their email address.
 

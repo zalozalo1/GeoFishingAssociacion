@@ -127,7 +127,8 @@ Before exposing this stack, prepare:
 1. A current Linux host with Docker Engine and Compose.
 2. Two DNS records, such as `admin.example.com` and `api.example.com`, pointing to the host.
 3. Inbound TCP 80/443 and UDP 443. Do not publish container ports 3000 or 8000.
-4. A reviewed rate-limit or gateway rule for `/api/v1/auth/register`, `/login`, and `/refresh`.
+4. A reviewed rate-limit or gateway rule for `/api/v1/auth/register`, `/login`,
+   `/request-password-reset`, `/reset-password`, and `/refresh`.
    Caddy provides TLS here, but this configuration is not a WAF or abuse limiter.
 5. An off-host backup destination and a tested recovery procedure.
 

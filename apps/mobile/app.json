@@ -35,7 +35,7 @@
       },
       "package": "ge.geofishing.association",
       "googleServicesFile": "../../google-services.json",
-      "versionCode": 14,
+      "versionCode": 16,
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "android.permission.CAMERA",

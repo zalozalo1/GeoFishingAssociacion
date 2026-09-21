@@ -110,6 +110,8 @@ def worker_module(monkeypatch):
         "https://api.example.com/api/v1/auth/login",
         "https://api.example.com/api/v1/auth/login?source=admin",
         "https://api.example.com/api/v1/auth/register",
+        "https://api.example.com/api/v1/auth/request-password-reset",
+        "https://api.example.com/api/v1/auth/reset-password",
         "https://api.example.com/api/v1/auth/%6cogin",
         "https://api.example.com/api%2fv1/auth/register",
         "https://api.example.com/api/v1/me",

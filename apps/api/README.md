@@ -159,12 +159,21 @@ Hardening:
 - Neither response carries a user record. Once a challenge is consumed a retry cannot be told
   apart from a guess, so returning the account's id, name, and role would hand them to anyone
   who knows the address.
+
 - `login` recognises a parked registration's password and answers 403 "not confirmed" rather than
   401, so the app can reopen the code screen. A wrong password against a parked registration is
   indistinguishable from an address nobody has used. Exactly one Argon2 verification runs on every
   path, whichever record supplied the hash.
 - Every send is best-effort: a mail outage is logged and never fails registration or turns a
   committed approval into an error the administrator would retry.
+
+Password recovery follows the same email-code model through
+`POST /api/v1/auth/request-password-reset` and `POST /api/v1/auth/reset-password`. Requests
+always return the same message whether the address exists, and repeated requests preserve the
+live code for `APP_PASSWORD_RESET_RESEND_SECONDS`. Codes expire after
+`APP_PASSWORD_RESET_TTL_MINUTES`, lock after `APP_PASSWORD_RESET_MAX_ATTEMPTS` wrong guesses,
+and are fingerprinted against the current password hash. A successful reset consumes the code
+and revokes every refresh-token session for that account.
 
 Transports:
 
@@ -405,8 +414,10 @@ Argon2.
 Two budgets guard login, because one attacker is not one shape: a per-address budget stops
 a single source working through a password list, and a per-account budget stops a
 distributed attempt on one member where every request arrives from somewhere new.
-Registration, resend, and code entry are bounded per address; comment creation is bounded
-per member, since it is authenticated and the account is the honest identity to count.
+Registration, resend, and code entry are bounded per address. Password-reset requests and
+confirmation attempts have both per-address and per-account budgets, so distributed attempts
+cannot escape the limit; comment creation is bounded per member, since it is authenticated and
+the account is the honest identity to count.
 
 The counter is a database row rather than process memory because there is no process to
 hold it: Workers spreads requests across isolates that share nothing, and Docker is a
@@ -483,7 +494,8 @@ they can fit the Free plan's 50-subrequest ceiling. The old bulk sync endpoint c
 that guarantee and is intentionally absent from the runtime API.
 
 Workers Free allows 10 ms of CPU per top-level HTTP invocation, while secure Argon2id exceeds that
-in a native benchmark. The Worker entry point therefore forwards login and registration to the
+in a native benchmark. The Worker entry point therefore forwards login, registration, and
+password-reset requests that perform password hashing to the
 configured private SQLite-backed `PasswordAuthDurableObject`, whose request CPU allowance is
 separate and large enough for the unchanged password profile. Binding/quota errors fail closed with
 503; password work never falls back to the top-level Worker.
@@ -600,7 +612,7 @@ hardening paths. See `../../docs/architecture.md` for the evaluated trade-off.
    Send a real notification to Android and iOS development builds before release; Expo Go is not
    the production push environment.
 8. Before exposing the API publicly, manually configure reviewed edge or gateway rate limits for
-   `POST /api/v1/auth/login`, `POST /api/v1/auth/register`, `POST /api/v1/auth/refresh`, photo
+   `POST /api/v1/auth/login`, registration/password-reset routes, `POST /api/v1/auth/refresh`, photo
    upload/content, and abusive general API traffic. Add measured per-member trip/storage quotas for
    the initial association and a scheduled expiry-indexed refresh-token pruning procedure before
    growth can exhaust D1/R2 or their daily allowances.

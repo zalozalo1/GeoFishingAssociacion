@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     email_verification_ttl_minutes: int = Field(default=15, ge=1, le=120)
     email_verification_max_attempts: int = Field(default=5, ge=1, le=20)
     email_verification_resend_seconds: int = Field(default=60, ge=0, le=3600)
+    password_reset_ttl_minutes: int = Field(default=15, ge=1, le=120)
+    password_reset_max_attempts: int = Field(default=5, ge=1, le=20)
+    password_reset_resend_seconds: int = Field(default=60, ge=0, le=3600)
 
     # Optional credential for projects that enable Expo's enhanced push security.
     expo_access_token: SecretStr | None = None

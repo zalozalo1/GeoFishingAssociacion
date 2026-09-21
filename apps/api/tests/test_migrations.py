@@ -8,6 +8,35 @@ import pytest
 from geofishing_api.db.sqlite import SQLiteDatabase
 
 
+def test_password_reset_migration_enforces_one_challenge_and_cascades_with_user():
+    migrations = Path(__file__).parents[1] / "migrations"
+    connection = sqlite3.connect(":memory:")
+    try:
+        for migration in sorted(migrations.glob("*.sql")):
+            connection.executescript(migration.read_text(encoding="utf-8"))
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute(
+            "INSERT INTO users(id,name,email,password_hash,status,role,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            ("user-1", "Angler", "angler@example.com", "hash", "active", "user", "now", "now"),
+        )
+        connection.execute(
+            "INSERT INTO password_resets(email,user_id,code_hash,expires_at,sent_at,created_at) "
+            "VALUES(?,?,?,?,?,?)",
+            ("angler@example.com", "user-1", "fingerprint", "later", "now", "now"),
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            connection.execute(
+                "INSERT INTO password_resets(email,user_id,code_hash,expires_at,sent_at,created_at) "
+                "VALUES(?,?,?,?,?,?)",
+                ("ANGLER@example.com", "user-1", "other", "later", "now", "now"),
+            )
+        connection.execute("DELETE FROM users WHERE id='user-1'")
+        assert connection.execute("SELECT COUNT(*) FROM password_resets").fetchone() == (0,)
+    finally:
+        connection.close()
+
+
 def test_shared_spot_migration_groups_only_conservative_matches_and_preserves_snapshots():
     migrations = Path(__file__).parents[1] / "migrations"
     connection = sqlite3.connect(":memory:")

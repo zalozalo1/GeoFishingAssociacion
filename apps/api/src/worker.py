@@ -93,6 +93,9 @@ def smtp_settings(env: Any) -> dict[str, Any]:
         ("email_verification_ttl_minutes", "APP_EMAIL_VERIFICATION_TTL_MINUTES", 15),
         ("email_verification_max_attempts", "APP_EMAIL_VERIFICATION_MAX_ATTEMPTS", 5),
         ("email_verification_resend_seconds", "APP_EMAIL_VERIFICATION_RESEND_SECONDS", 60),
+        ("password_reset_ttl_minutes", "APP_PASSWORD_RESET_TTL_MINUTES", 15),
+        ("password_reset_max_attempts", "APP_PASSWORD_RESET_MAX_ATTEMPTS", 5),
+        ("password_reset_resend_seconds", "APP_PASSWORD_RESET_RESEND_SECONDS", 60),
     ):
         values[key] = int(env_value(env, name, default))
     return values
@@ -104,6 +107,8 @@ _PASSWORD_AUTH_PATHS = frozenset(
     {
         "/api/v1/auth/login",
         "/api/v1/auth/register",
+        "/api/v1/auth/request-password-reset",
+        "/api/v1/auth/reset-password",
     }
 )
 _PASSWORD_AUTH_OBJECT_NAME = "password-auth-v1"

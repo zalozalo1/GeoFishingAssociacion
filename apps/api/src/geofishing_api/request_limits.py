@@ -29,6 +29,8 @@ _AUTH_BODY_PATHS = frozenset(
         "/api/v1/auth/logout",
         "/api/v1/auth/verify-email",
         "/api/v1/auth/resend-verification",
+        "/api/v1/auth/request-password-reset",
+        "/api/v1/auth/reset-password",
     }
 )
 

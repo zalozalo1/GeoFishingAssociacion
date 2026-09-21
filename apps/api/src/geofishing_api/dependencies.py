@@ -14,6 +14,7 @@ from geofishing_api.rate_limit import LocalBurstLimiter
 from geofishing_api.repositories import (
     JournalRepository,
     NotificationRepository,
+    PasswordResetRepository,
     PendingRegistrationRepository,
     RateLimitRepository,
     RefreshTokenRepository,
@@ -37,6 +38,7 @@ class Services:
     emails: EmailSender
     users: UserRepository
     refresh_tokens: RefreshTokenRepository
+    password_resets: PasswordResetRepository
     registrations: PendingRegistrationRepository
     journal: JournalRepository
     spots: SpotRepository
@@ -65,6 +67,7 @@ def build_services(
         emails=emails if emails is not None else build_email_sender(settings),
         users=UserRepository(db),
         refresh_tokens=RefreshTokenRepository(db),
+        password_resets=PasswordResetRepository(db),
         registrations=PendingRegistrationRepository(db),
         journal=JournalRepository(db),
         spots=SpotRepository(db),

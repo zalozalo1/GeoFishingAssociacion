@@ -251,6 +251,27 @@ export async function resendVerification(email: string, generation: number): Pro
   return data.message ?? 'If that address has an account awaiting confirmation, a new code is on its way.';
 }
 
+export async function requestPasswordReset(email: string, generation: number): Promise<string> {
+  const data = await publicApiFetch<{ message?: string }>('/api/v1/auth/request-password-reset', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  }, generation);
+  return data.message ?? 'If an account exists for that address, a password reset code is on its way.';
+}
+
+export async function resetPassword(
+  email: string,
+  code: string,
+  newPassword: string,
+  generation: number,
+): Promise<string> {
+  const data = await publicApiFetch<{ message?: string }>('/api/v1/auth/reset-password', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, code, new_password: newPassword }),
+  }, generation);
+  return data.message ?? 'Your password has been updated. Sign in with your new password.';
+}
+
 export async function login(email: string, password: string, generation: number): Promise<User> {
   const data = await publicApiFetch<AuthResponse>('/api/v1/auth/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }),

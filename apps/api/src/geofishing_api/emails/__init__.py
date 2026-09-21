@@ -10,6 +10,7 @@ from geofishing_api.emails.sender import (
 )
 from geofishing_api.emails.templates import (
     approval_email,
+    password_reset_email,
     rejection_email,
     verification_email,
 )
@@ -23,6 +24,7 @@ __all__ = [
     "EmailSender",
     "approval_email",
     "build_email_sender",
+    "password_reset_email",
     "rejection_email",
     "send_best_effort",
     "verification_email",

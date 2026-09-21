@@ -217,6 +217,28 @@ strong {
   line-height: 1.5;
   text-align: center;
 }
+.text-button {
+  width: fit-content;
+  padding: 0;
+  justify-self: end;
+  color: var(--green);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 800;
+}
+.text-button:hover {
+  color: var(--green-dark);
+  text-decoration: underline;
+}
+.text-button--back {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: center;
+}
 
 .button {
   min-height: 43px;

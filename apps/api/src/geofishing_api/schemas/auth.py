@@ -62,6 +62,24 @@ class ResendVerificationRequest(APIModel):
     email: EmailStr
 
 
+class RequestPasswordResetRequest(APIModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(APIModel):
+    email: EmailStr
+    code: str = Field(min_length=4, max_length=12)
+    new_password: str = Field(min_length=10, max_length=128)
+
+    @field_validator("code")
+    @classmethod
+    def normalize_code(cls, value: str) -> str:
+        digits = "".join(character for character in value if character.isdigit())
+        if not digits:
+            raise ValueError("Reset code must contain digits")
+        return digits
+
+
 MAX_BIO_LENGTH = 280
 
 
