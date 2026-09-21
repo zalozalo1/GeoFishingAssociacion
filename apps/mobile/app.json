@@ -2,12 +2,12 @@
   "expo": {
     "name": "GeoFishingAssociacion",
     "slug": "geofishing-associacion",
-    "version": "1.6.1",
+    "version": "1.0.0",
     "runtimeVersion": {
       "policy": "appVersion"
     },
     "updates": {
-      "url": "https://u.expo.dev/cb5ff88f-d1bf-490d-90ad-84240e9c254c",
+      "url": "https://u.expo.dev/7e4bf382-cef4-494f-b614-a74e403d823a",
       "checkAutomatically": "ON_LOAD",
       "fallbackToCacheTimeout": 5000
     },
@@ -17,7 +17,7 @@
     "userInterfaceStyle": "light",
     "ios": {
       "bundleIdentifier": "ge.geofishing.association",
-      "buildNumber": "6",
+      "buildNumber": "7",
       "infoPlist": {
         "CFBundleAllowMixedLocalizations": true,
         "NSLocationWhenInUseUsageDescription": "GeoFishing uses your location to save the fishing spot for a completed trip.",
@@ -35,7 +35,7 @@
       },
       "package": "ge.geofishing.association",
       "googleServicesFile": "../../google-services.json",
-      "versionCode": 16,
+      "versionCode": 17,
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "android.permission.CAMERA",
@@ -136,11 +136,11 @@
       "typedRoutes": true,
       "reactCompiler": true
     },
-    "owner": "chakapuli",
+    "owner": "chkheidze",
     "extra": {
       "router": {},
       "eas": {
-        "projectId": "cb5ff88f-d1bf-490d-90ad-84240e9c254c"
+        "projectId": "7e4bf382-cef4-494f-b614-a74e403d823a"
       }
     }
   }
