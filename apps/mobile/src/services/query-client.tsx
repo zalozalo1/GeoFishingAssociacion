@@ -1,4 +1,5 @@
 import NetInfo from '@react-native-community/netinfo';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   focusManager,
   MutationCache,
@@ -11,11 +12,13 @@ import type { ReactNode } from 'react';
 import { useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
 
-import { handleAuthoritativeForbidden, handleAuthoritativeUnauthorized } from '@/stores/auth-store';
+import { handleAuthoritativeForbidden, handleAuthoritativeUnauthorized, useAuthStore } from '@/stores/auth-store';
 
 import { ApiError } from './api';
 import { isSessionCancelled } from './session-coordinator';
 import { getSessionGeneration, subscribeToSessionIdentity } from './token-storage';
+import { createChatHistoryPersistence } from './chat-history';
+import { removeCachedChat } from './chat-cache';
 
 onlineManager.setEventListener((setOnline) => NetInfo.addEventListener((state) => {
   setOnline(Boolean(state.isConnected && state.isInternetReachable !== false));
@@ -35,7 +38,14 @@ async function handleAuthorizationError(error: unknown): Promise<void> {
 
 queryClient = new QueryClient({
   queryCache: new QueryCache({
-    onError: (error) => { void handleAuthorizationError(error).catch(() => undefined); },
+    onError: (error, query) => {
+      if (error instanceof ApiError && error.status === 404
+        && error.sessionGeneration === getSessionGeneration()
+        && query.queryKey[0] === 'chats' && typeof query.queryKey[2] === 'string') {
+        removeCachedChat(queryClient, query.queryKey[2]);
+      }
+      void handleAuthorizationError(error).catch(() => undefined);
+    },
   }),
   mutationCache: new MutationCache({
     onError: (error) => { void handleAuthorizationError(error).catch(() => undefined); },
@@ -55,13 +65,26 @@ queryClient = new QueryClient({
 });
 
 export { queryClient };
+const chatHistory = createChatHistoryPersistence(queryClient, AsyncStorage);
 
 export function ServerStateProvider({ children }: { children: ReactNode }) {
-  useEffect(() => subscribeToSessionIdentity(() => queryClient.clear()), []);
+  const ready = useAuthStore((state) => state.ready);
+  const accountId = useAuthStore((state) => state.user?.status === 'active' ? state.user.id : null);
+  useEffect(() => subscribeToSessionIdentity(() => {
+    // Stop pending saves immediately, before the auth-store rerender.
+    void chatHistory.setAccount(null).catch(() => undefined);
+    queryClient.clear();
+  }), []);
+  useEffect(() => {
+    if (ready) void chatHistory.setAccount(accountId).catch(() => undefined);
+  }, [accountId, ready]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
-    const updateFocus = (state: string) => focusManager.setFocused(state === 'active');
+    const updateFocus = (state: string) => {
+      focusManager.setFocused(state === 'active');
+      if (state !== 'active') void chatHistory.flush().catch(() => undefined);
+    };
     updateFocus(AppState.currentState);
     const subscription = AppState.addEventListener('change', updateFocus);
     return () => subscription.remove();

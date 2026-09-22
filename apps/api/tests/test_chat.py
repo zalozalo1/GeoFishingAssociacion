@@ -9,6 +9,7 @@ from pydantic import SecretStr
 
 from geofishing_api.chat_push import MAX_RECEIPT_ATTEMPTS, check_push_receipts, drain_push_outbox
 from geofishing_api.chat_repository import COMMUNITY_CHAT_ID, ChatError, ChatRepository
+from geofishing_api.db.base import QueryResult
 from geofishing_api.enums import UserRole, UserStatus
 from geofishing_api.time import isoformat, parse_datetime, utc_now
 
@@ -27,6 +28,167 @@ COMPETING_MESSAGE_ID = "20000000-0000-4000-8000-000000000041"
 SUSPENDED_EVENT_MESSAGE_ID = "20000000-0000-4000-8000-000000000042"
 MEDIA_MESSAGE_IDS = [f"50000000-0000-4000-8000-{index:012d}" for index in range(1, 5)]
 MEDIA_ATTACHMENT_IDS = [f"60000000-0000-4000-8000-{index:012d}" for index in range(1, 5)]
+
+
+async def test_image_preview_is_private_immutable_and_purged_with_original(chat_context):
+    client, services, admin, member, other = chat_context
+    await create_group(client, services, admin, member, other)
+    original = b"\xff\xd8\xff" + b"full-resolution" * 100
+    preview = b"\xff\xd8\xffsmall-preview"
+    upload_path = (
+        f"/api/v1/chats/{GROUP_ID}/messages/{MESSAGE_ID}/attachments/{MEDIA_ATTACHMENT_IDS[0]}"
+    )
+    content_path = f"/api/v1/chats/{GROUP_ID}/attachments/{MEDIA_ATTACHMENT_IDS[0]}/content"
+    form = {
+        "kind": "image",
+        "file_name": "photo.jpg",
+        "content_type": "image/jpeg",
+        "width": "1920",
+        "height": "1080",
+    }
+    files = {
+        "file": ("photo.jpg", original, "image/jpeg"),
+        "preview": ("preview.jpg", preview, "image/jpeg"),
+    }
+    headers = authorization(services, admin)
+    upload = await client.put(upload_path, headers=headers, data=form, files=files)
+    assert upload.status_code == 200, upload.text
+    assert upload.json()["preview_byte_size"] == len(preview)
+    retry = await client.put(upload_path, headers=headers, data=form, files=files)
+    assert retry.json() == upload.json()
+    conflict = await client.put(
+        upload_path,
+        headers=headers,
+        data=form,
+        files={
+            **files,
+            "preview": ("preview.jpg", preview + b"changed", "image/jpeg"),
+        },
+    )
+    assert conflict.status_code == 409
+    assert (await client.get(content_path + "?variant=preview", headers=headers)).status_code == 404
+    sent = await client.post(
+        f"/api/v1/chats/{GROUP_ID}/messages",
+        headers=headers,
+        json={
+            "id": MESSAGE_ID,
+            "body": None,
+            "attachment_ids": [MEDIA_ATTACHMENT_IDS[0]],
+        },
+    )
+    assert sent.status_code == 201, sent.text
+    assert sent.json()["attachments"][0]["preview_byte_size"] == len(preview)
+    full = await client.get(content_path, headers=authorization(services, member))
+    small = await client.get(
+        content_path + "?variant=preview", headers=authorization(services, member)
+    )
+    assert full.content == original
+    assert small.content == preview
+    assert small.headers["etag"] != full.headers["etag"]
+    assert small.headers["cache-control"].startswith("private")
+    assert (await client.head(content_path + "?variant=preview", headers=headers)).headers[
+        "content-length"
+    ] == str(len(preview))
+    assert (
+        await client.get(
+            content_path + "?variant=preview",
+            headers={**headers, "If-None-Match": small.headers["etag"]},
+        )
+    ).status_code == 304
+    outsider = await add_user(services, OUTSIDER_ID, "preview-outsider@example.com", "Outsider")
+    assert (
+        await client.get(
+            content_path + "?variant=preview", headers=authorization(services, outsider)
+        )
+    ).status_code == 404
+    unsent = await client.delete(
+        f"/api/v1/chats/{GROUP_ID}/messages/{MESSAGE_ID}?expected_version=1", headers=headers
+    )
+    assert unsent.status_code == 200, unsent.text
+    denied = await client.get(
+        content_path + "?variant=preview",
+        headers={**headers, "If-None-Match": small.headers["etag"]},
+    )
+    assert denied.status_code == 404
+    attachment = await services.chats.attachment_by_id(MEDIA_ATTACHMENT_IDS[0])
+    from geofishing_api.maintenance import purge_chat_retention
+
+    await services.db.execute(
+        "UPDATE chat_attachments SET retain_until=? WHERE id=?",
+        (isoformat(utc_now() - timedelta(days=1)), MEDIA_ATTACHMENT_IDS[0]),
+    )
+    await purge_chat_retention(services)
+    assert await services.photos.get(attachment["storage_key"]) is None
+    assert await services.photos.get(attachment["storage_key"] + ".preview") is None
+
+
+@pytest.mark.parametrize(
+    "preview,content_type",
+    [
+        (b"not a jpeg", "image/jpeg"),
+        (b"\xff\xd8\xff" + b"x" * 262144, "image/jpeg"),
+        (b"\xff\xd8\xff", "text/plain"),
+    ],
+    ids=["invalid-signature", "oversized-preview", "invalid-mime"],
+)
+async def test_invalid_preview_is_rejected_without_storing_an_attachment(
+    chat_context, preview, content_type
+):
+    client, services, admin, member, other = chat_context
+    await create_group(client, services, admin, member, other)
+    response = await client.put(
+        f"/api/v1/chats/{GROUP_ID}/messages/{MESSAGE_ID}/attachments/{MEDIA_ATTACHMENT_IDS[0]}",
+        headers=authorization(services, admin),
+        data={"kind": "image", "file_name": "photo.jpg", "content_type": "image/jpeg"},
+        files={
+            "file": ("photo.jpg", b"\xff\xd8\xfffull", "image/jpeg"),
+            "preview": ("preview.jpg", preview, content_type),
+        },
+    )
+    assert response.status_code in (415, 422)
+    assert await services.chats.attachment_by_id(MEDIA_ATTACHMENT_IDS[0]) is None
+
+
+async def test_message_enrichment_uses_one_database_round_trip(chat_context):
+    client, services, admin, member, other = chat_context
+    await create_group(client, services, admin, member, other)
+    headers = authorization(services, admin)
+    for message_id, body, reply_id in [
+        (MESSAGE_ID, "First", None),
+        (REPLY_ID, "Reply", MESSAGE_ID),
+    ]:
+        response = await client.post(
+            f"/api/v1/chats/{GROUP_ID}/messages",
+            headers=headers,
+            json={
+                "id": message_id,
+                "body": body,
+                "reply_to_message_id": reply_id,
+            },
+        )
+        assert response.status_code == 201, response.text
+    inner = services.chats.db
+    calls = []
+
+    class CountingDatabase:
+        async def fetch_one(self, sql, params=()):
+            calls.append("fetch_one")
+            return await inner.fetch_one(sql, params)
+
+        async def fetch_all(self, sql, params=()):
+            calls.append("fetch_all")
+            return await inner.fetch_all(sql, params)
+
+        async def batch(self, statements):
+            calls.append("batch")
+            return await inner.batch(statements)
+
+    items, _, _ = await ChatRepository(CountingDatabase()).messages(
+        GROUP_ID, member["id"], None, 40
+    )
+    assert calls == ["fetch_one", "fetch_all", "batch"]
+    assert items[0]["reply_to"]["body"] == "First"
+    assert items[0]["body"] == "Reply"
 
 
 async def add_user(services, user_id: str, email: str, name: str) -> dict:
@@ -1296,8 +1458,15 @@ async def test_racing_admin_redaction_does_not_resolve_without_redacting(chat_co
 
 async def test_full_message_page_never_exceeds_d1_parameter_limit():
     parameter_counts: list[int] = []
+    batches = []
 
     class ParameterCappedDatabase:
+        async def batch(self, statements):
+            batches.append(len(statements))
+            return [
+                QueryResult(rows=await self.fetch_all(sql, params)) for sql, params in statements
+            ]
+
         async def fetch_all(self, sql, params=()):
             parameter_counts.append(len(params))
             assert len(params) <= 100
@@ -1348,6 +1517,7 @@ async def test_full_message_page_never_exceeds_d1_parameter_limit():
     assert all(item["seen_by_user_ids"] == [MEMBER_ID] for item in hydrated)
     # Attachment hydration adds one 100-ID query before reactions and seen receipts.
     assert parameter_counts == [100, 100, 2, 100, 100]
+    assert batches == [5]  # Five statements, one network round trip.
 
 
 async def test_completed_and_terminal_push_history_is_purged_with_receipts(chat_context):

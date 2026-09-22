@@ -593,6 +593,8 @@ hardening paths. See `../../docs/architecture.md` for the evaluated trade-off.
    Migration `0017` creates the core chat schema and fixed virtual community room, and `0018` adds
    attachment metadata plus media-only message constraints; apply both before deploying code that
    exposes `/api/v1/chats` or the room Durable Object.
+   Migration `0023` adds optional chat-image preview metadata; apply it before deploying the chat
+   loading improvements. Old attachments retain a zero preview size and continue to serve originals.
    If a database predates the ledger, stop and perform an audited schema/data baseline; never mark
    files applied or replay them by guesswork.
 5. Register the first admin through the deployed API, then manually update that known user's

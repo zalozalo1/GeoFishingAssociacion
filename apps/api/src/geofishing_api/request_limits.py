@@ -12,7 +12,7 @@ DEFAULT_MAX_CHAT_VIDEO_BYTES = 25 * 1024 * 1024
 DEFAULT_MAX_CHAT_VOICE_BYTES = 10 * 1024 * 1024
 DEFAULT_MAX_CHAT_FILE_BYTES = 10 * 1024 * 1024
 # Multipart metadata is small in ordinary clients, but the pre-parser guard cannot inspect
-# it. One bounded MiB accommodates fields/headers without quietly granting another file.
+# it. One bounded MiB accommodates fields/headers and an optional <=256 KiB JPEG preview.
 CHAT_ATTACHMENT_MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 PROFILE_MEDIA_KINDS = frozenset({"avatar", "cover"})
 

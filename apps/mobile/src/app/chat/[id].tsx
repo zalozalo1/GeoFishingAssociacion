@@ -593,7 +593,9 @@ export default function ChatRoomScreen() {
   if (!chatId || !user) return null;
   if (
     (detailsQuery.isError && !details) ||
-    (messagesQuery.isError && !messagesQuery.data)
+    (messagesQuery.isError && !messagesQuery.data) ||
+    (detailsQuery.error && "status" in detailsQuery.error && detailsQuery.error.status === 404) ||
+    (messagesQuery.error && "status" in messagesQuery.error && messagesQuery.error.status === 404)
   ) {
     const error = detailsQuery.error ?? messagesQuery.error;
     return (

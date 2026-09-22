@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -11,37 +11,10 @@ import {
 } from "react-native";
 
 import { colors, type } from "@/constants/theme";
-import { authorizedFetch } from "@/services/api";
-import { chatAttachmentContentPath } from "@/services/chat-api";
-import { chatAttachmentDownloadDestination } from "@/services/chat-media-cache";
-
-async function cacheChatImage(chatId: string, attachmentId: string): Promise<string> {
-  const destination = chatAttachmentDownloadDestination({
-    id: attachmentId,
-    fileName: `${attachmentId}.jpg`,
-    contentType: "image/jpeg",
-  });
-  try {
-    const response = await authorizedFetch(
-      chatAttachmentContentPath(chatId, attachmentId),
-      {},
-      true,
-      120_000,
-    );
-    if (!response.ok) throw new Error(`Image request failed (${response.status})`);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (!bytes.byteLength) throw new Error("Image response was empty");
-    destination.write(bytes);
-    return destination.uri;
-  } catch (error) {
-    try {
-      if (destination.exists) destination.delete();
-    } catch {
-      // Partial cache cleanup is best effort.
-    }
-    throw error;
-  }
-}
+import { chatImageKey } from "@/services/chat-image-cache";
+import { chatImageLoader, invalidateChatImage } from "@/services/chat-image-loader";
+import { getSessionGeneration } from "@/services/token-storage";
+import { useAuthStore } from "@/stores/auth-store";
 
 /**
  * Downloads an authenticated chat photo into the app's private cache, then gives the
@@ -53,47 +26,59 @@ export function AuthenticatedChatImage({
   attachmentId,
   chatId,
   contentFit = "cover",
+  preview = false,
   style,
 }: {
   accessibilityLabel: string;
   attachmentId: string;
   chatId: string;
   contentFit?: "contain" | "cover";
+  preview?: boolean;
   style: StyleProp<ViewStyle>;
 }) {
-  const [localUri, setLocalUri] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const accountId = useAuthStore((state) => state.user?.id);
+  const generation = getSessionGeneration();
+  const request = useMemo(() => ({
+    accountId: accountId ?? "", chatId, attachmentId, generation, preview,
+  }), [accountId, chatId, attachmentId, generation, preview]);
+  const key = `${generation}:${chatImageKey(request)}`;
+  const [result, setResult] = useState<{ key: string; uri?: string; error?: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const current = result?.key === key ? result : null;
+  const localUri = accountId && !current?.error ? current?.uri ?? chatImageLoader.read(request) : null;
+  const error = current?.error;
 
   useEffect(() => {
     let active = true;
-    void cacheChatImage(chatId, attachmentId)
+    if (!accountId) return;
+    void chatImageLoader.load(request)
       .then((uri) => {
         if (!active) return;
-        setError(null);
-        setLocalUri(uri);
+        setResult({ key, uri });
       })
       .catch((reason: unknown) => {
         if (!active) return;
-        setError(
-          reason instanceof Error
+        setResult({ key, error: reason instanceof Error
             ? reason.message.slice(0, 120)
-            : "Image download failed",
-        );
+            : "Image download failed" });
       });
     return () => {
       active = false;
     };
-  }, [attachmentId, attempt, chatId]);
+  }, [accountId, attempt, key, request]);
 
   return (
     <View style={style}>
       {localUri ? (
         <Image
           accessibilityLabel={accessibilityLabel}
-          cachePolicy="memory-disk"
+          cachePolicy="memory"
           contentFit={contentFit}
-          recyclingKey={`chat:${chatId}:${attachmentId}`}
+          recyclingKey={key}
+          onError={() => {
+            invalidateChatImage(request);
+            setResult({ key, error: "Image could not be displayed" });
+          }}
           source={localUri}
           style={styles.image}
           transition={0}
@@ -103,7 +88,7 @@ export function AuthenticatedChatImage({
           accessibilityLabel={`${accessibilityLabel}. ${error}`}
           accessibilityRole="button"
           onPress={() => {
-            setError(null);
+            setResult(null);
             setAttempt((current) => current + 1);
           }}
           style={styles.status}

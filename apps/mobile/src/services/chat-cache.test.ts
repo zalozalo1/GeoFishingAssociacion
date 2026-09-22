@@ -6,6 +6,7 @@ import {
   catchUpChatEvents,
   chatKeys,
   patchCachedMessage,
+  removeCachedChat,
   seedChatEventCursor,
   type ChatMessageData,
 } from "./chat-cache";
@@ -62,6 +63,41 @@ function page(sequence: number, message: ChatMessage): ChatEventPage {
     resyncRequired: false,
   };
 }
+
+test("empty catch-up polls do not refetch the chat list", async (t) => {
+  const client = setup(t);
+  const invalidations: unknown[] = [];
+  const originalInvalidate = client.invalidateQueries.bind(client);
+  client.invalidateQueries = (...args) => { invalidations.push(args[0]); return originalInvalidate(...args); };
+  await catchUpChatEvents(client, "room", async () => ({ items: [], latestEventSequence: 5, nextAfter: null, resyncRequired: false }));
+  assert.deepEqual(invalidations, []);
+});
+
+test("revoked room access removes messages, details, cursor and list previews", (t) => {
+  const client = setup(t);
+  client.setQueryData(chatKeys.detail("room"), { id: "room" });
+  client.setQueryData(chatKeys.eventCursor("room"), 5);
+  client.setQueryData(chatKeys.lists, { pages: [{ items: [{ id: "room", unreadCount: 2 }, { id: "other", unreadCount: 1 }], totalUnread: 3, nextCursor: null }], pageParams: [null] });
+  removeCachedChat(client, "room");
+  assert.equal(client.getQueryData(chatKeys.messages("room")), undefined);
+  assert.equal(client.getQueryData(chatKeys.detail("room")), undefined);
+  assert.equal(client.getQueryData(chatKeys.eventCursor("room")), undefined);
+  assert.deepEqual(client.getQueryData(chatKeys.lists), { pages: [{ items: [{ id: "other", unreadCount: 1 }], totalUnread: 1, nextCursor: null }], pageParams: [null] });
+});
+
+test("revoked access clears observed history without recreating and retrying the failed query", (t) => {
+  const client = setup(t);
+  const observer = new QueryObserver(client, { queryKey: chatKeys.messages("room"), enabled: false });
+  const unsubscribe = observer.subscribe(() => undefined);
+  t.after(unsubscribe);
+  const query = client.getQueryCache().find({ queryKey: chatKeys.messages("room") })!;
+  const denied = new Error("Chat not found");
+  query.setState({ status: "error", error: denied });
+  removeCachedChat(client, "room");
+  assert.equal(client.getQueryCache().find({ queryKey: chatKeys.messages("room") }), query);
+  assert.equal(observer.getCurrentResult().data, undefined);
+  assert.equal(observer.getCurrentResult().error, denied);
+});
 
 test("acknowledged reactions and seen receipts replace equal-version cached messages", (t) => {
   const client = setup(t);

@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import json
@@ -6,7 +7,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
-from geofishing_api.db.base import Database
+from geofishing_api.db.base import Database, Params
 from geofishing_api.time import isoformat, parse_datetime, utc_now
 
 COMMUNITY_CHAT_ID = "00000000-0000-4000-8000-0000000000c1"
@@ -71,6 +72,7 @@ def _attachment(row: dict[str, Any]) -> dict[str, Any]:
         "file_name": row["file_name"],
         "content_type": row["content_type"],
         "byte_size": int(row["byte_size"]),
+        "preview_byte_size": int(row.get("preview_byte_size") or 0),
         "width": int(row["width"]) if row.get("width") is not None else None,
         "height": int(row["height"]) if row.get("height") is not None else None,
         "duration_ms": (int(row["duration_ms"]) if row.get("duration_ms") is not None else None),
@@ -169,7 +171,7 @@ class ChatRepository:
             rows = await self.db.fetch_all(
                 f"""
                 SELECT id,message_id,kind,file_name,content_type,byte_size,width,height,duration_ms,
-                       position,created_at
+                       position,created_at,preview_byte_size
                 FROM chat_attachments
                 WHERE message_id IN ({placeholders}) AND {status_sql}
                 ORDER BY message_id,COALESCE(position,4),created_at,id
@@ -203,14 +205,30 @@ class ChatRepository:
         if not rows:
             return []
         ids = [row["id"] for row in rows]
-        attachments = await self._attachments_for_messages(ids)
-        reaction_rows: list[dict[str, Any]] = []
+        # All enrichment reads depend only on this page's ids. Send them in one D1
+        # round trip, keeping each statement within the bound-parameter limit.
+        statements: list[tuple[str, Params]] = []
+        kinds: list[str] = []
+        for offset in range(0, len(ids), D1_MAX_BOUND_PARAMETERS):
+            chunk = ids[offset : offset + D1_MAX_BOUND_PARAMETERS]
+            placeholders = ",".join("?" for _ in chunk)
+            kinds.append("attachments")
+            statements.append(
+                (
+                    f"""SELECT id,message_id,kind,file_name,content_type,byte_size,width,height,duration_ms,preview_byte_size
+                    FROM chat_attachments
+                    WHERE message_id IN ({placeholders}) AND status='attached'
+                    ORDER BY message_id,COALESCE(position,4),created_at,id""",
+                    tuple(chunk),
+                )
+            )
         # D1 accepts at most 100 bound parameters. Leave one slot for viewer_id.
         for offset in range(0, len(ids), D1_MAX_BOUND_PARAMETERS - 1):
             chunk = ids[offset : offset + D1_MAX_BOUND_PARAMETERS - 1]
             placeholders = ",".join("?" for _ in chunk)
-            reaction_rows.extend(
-                await self.db.fetch_all(
+            kinds.append("reactions")
+            statements.append(
+                (
                     f"""
                     SELECT message_id,reaction,COUNT(*) AS count,
                            MAX(CASE WHEN user_id=? THEN 1 ELSE 0 END) AS viewer_has
@@ -220,13 +238,13 @@ class ChatRepository:
                     (viewer_id, *chunk),
                 )
             )
-        seen_rows: list[dict[str, Any]] = []
         # Each id is bound in both UNION branches, so use at most 50 per query.
         for offset in range(0, len(ids), D1_MAX_BOUND_PARAMETERS // 2):
             chunk = ids[offset : offset + D1_MAX_BOUND_PARAMETERS // 2]
             placeholders = ",".join("?" for _ in chunk)
-            seen_rows.extend(
-                await self.db.fetch_all(
+            kinds.append("seen")
+            statements.append(
+                (
                     f"""
                     SELECT m.id AS message_id,s.user_id
                     FROM chat_messages m JOIN chat_user_state s ON s.chat_id=m.chat_id
@@ -240,39 +258,52 @@ class ChatRepository:
                     (*chunk, *chunk),
                 )
             )
-        reactions: dict[str, list[dict[str, Any]]] = {message_id: [] for message_id in ids}
-        viewer_reactions: dict[str, str] = {}
-        for reaction in reaction_rows:
-            reactions[reaction["message_id"]].append(
-                {"reaction": reaction["reaction"], "count": int(reaction["count"])}
-            )
-            if int(reaction["viewer_has"] or 0):
-                viewer_reactions[reaction["message_id"]] = reaction["reaction"]
-        seen: dict[str, list[str]] = {message_id: [] for message_id in ids}
-        for item in seen_rows:
-            seen[item["message_id"]].append(item["user_id"])
-
-        hydrated: list[dict[str, Any]] = []
         reply_ids = list(
             dict.fromkeys(
                 row["reply_to_message_id"] for row in rows if row.get("reply_to_message_id")
             )
         )
-        reply_current: dict[str, dict[str, Any]] = {}
         for offset in range(0, len(reply_ids), D1_MAX_BOUND_PARAMETERS):
             chunk = reply_ids[offset : offset + D1_MAX_BOUND_PARAMETERS]
             reply_placeholders = ",".join("?" for _ in chunk)
-            current_rows = await self.db.fetch_all(
-                f"""
+            kinds.append("replies")
+            statements.append(
+                (
+                    f"""
                 SELECT m.id,m.deleted_at,u.id AS author_id,u.name AS author_name,u.status AS author_status,
                        u.avatar_media_id AS author_avatar_media_id,
                        u.avatar_updated_at AS author_avatar_updated_at
                 FROM chat_messages m JOIN users u ON u.id=m.author_user_id
                 WHERE m.id IN ({reply_placeholders})
                 """,
-                tuple(chunk),
+                    tuple(chunk),
+                )
             )
-            reply_current.update({item["id"]: item for item in current_rows})
+        results = await self.db.batch(statements)
+        grouped: dict[str, list[dict[str, Any]]] = {
+            "attachments": [],
+            "reactions": [],
+            "seen": [],
+            "replies": [],
+        }
+        for kind, result in zip(kinds, results, strict=True):
+            grouped[kind].extend(result.rows)
+        attachments: dict[str, list[dict[str, Any]]] = {message_id: [] for message_id in ids}
+        for item in grouped["attachments"]:
+            attachments[item["message_id"]].append(_attachment(item))
+        reactions: dict[str, list[dict[str, Any]]] = {message_id: [] for message_id in ids}
+        viewer_reactions: dict[str, str] = {}
+        for reaction in grouped["reactions"]:
+            reactions[reaction["message_id"]].append(
+                {"reaction": reaction["reaction"], "count": int(reaction["count"])}
+            )
+            if int(reaction["viewer_has"] or 0):
+                viewer_reactions[reaction["message_id"]] = reaction["reaction"]
+        seen: dict[str, list[str]] = {message_id: [] for message_id in ids}
+        for item in grouped["seen"]:
+            seen[item["message_id"]].append(item["user_id"])
+        reply_current = {item["id"]: item for item in grouped["replies"]}
+        hydrated: list[dict[str, Any]] = []
         for row in rows:
             reply_to = None
             if row.get("reply_snapshot_json"):
@@ -313,16 +344,17 @@ class ChatRepository:
         if not rows:
             return []
         ids = [row["id"] for row in rows]
-        members_by_chat = await self._members(ids)
-        latest_messages = await self._hydrate_messages(
-            await self._latest_message_rows(ids), viewer_id
+        members_by_chat, latest_rows, blocked = await asyncio.gather(
+            self._members(ids),
+            self._latest_message_rows(ids),
+            self.db.fetch_all(
+                "SELECT blocker_user_id,blocked_user_id FROM chat_blocks "
+                "WHERE blocker_user_id=? OR blocked_user_id=?",
+                (viewer_id, viewer_id),
+            ),
         )
+        latest_messages = await self._hydrate_messages(latest_rows, viewer_id)
         latest_by_chat = {message["chat_id"]: message for message in latest_messages}
-        blocked = await self.db.fetch_all(
-            "SELECT blocker_user_id,blocked_user_id FROM chat_blocks "
-            "WHERE blocker_user_id=? OR blocked_user_id=?",
-            (viewer_id, viewer_id),
-        )
         viewer_blocked_ids = {
             row["blocked_user_id"] for row in blocked if row["blocker_user_id"] == viewer_id
         }
@@ -621,6 +653,7 @@ class ChatRepository:
         height: int | None,
         duration_ms: int | None,
         create_payload_hash: str,
+        preview_byte_size: int = 0,
     ) -> tuple[str, dict[str, Any] | None]:
         """Persist one immutable upload as a private, short-lived message draft.
 
@@ -649,9 +682,9 @@ class ChatRepository:
             INSERT OR IGNORE INTO chat_attachments(
               id,chat_id,uploader_user_id,draft_message_id,message_id,position,kind,file_name,
               content_type,byte_size,sha256_hex,storage_key,width,height,duration_ms,
-              create_payload_hash,status,expires_at,attached_at,retain_until,created_at,updated_at
+              create_payload_hash,status,expires_at,attached_at,retain_until,created_at,updated_at,preview_byte_size
             )
-            SELECT ?,c.id,?,?,NULL,NULL,?,?,?,?,?,?,?,?,?,?,'ready',?,NULL,NULL,?,?
+            SELECT ?,c.id,?,?,NULL,NULL,?,?,?,?,?,?,?,?,?,?,'ready',?,NULL,NULL,?,?,?
             FROM chats c WHERE c.id=? AND (
               (c.kind='community' AND EXISTS(
                 SELECT 1 FROM users u WHERE u.id=? AND u.status='active'
@@ -692,6 +725,7 @@ class ChatRepository:
                 expires,
                 now,
                 now,
+                preview_byte_size,
                 chat_id,
                 user_id,
                 user_id,
@@ -739,7 +773,7 @@ class ChatRepository:
         """
         candidates = await self.db.fetch_all(
             """
-            SELECT id,storage_key,status FROM chat_attachments
+            SELECT id,storage_key,status,preview_byte_size FROM chat_attachments
             WHERE (status='ready' AND expires_at<=?)
                OR (status='retained' AND retain_until IS NOT NULL AND retain_until<=?)
             ORDER BY COALESCE(retain_until,expires_at),id LIMIT ?
@@ -760,9 +794,14 @@ class ChatRepository:
             ]
         )
         return [
-            row["storage_key"]
+            key
             for row, result in zip(candidates, results, strict=True)
             if result.rows_affected
+            for key in (
+                [row["storage_key"], row["storage_key"] + ".preview"]
+                if row["preview_byte_size"]
+                else [row["storage_key"]]
+            )
         ]
 
     async def send_message(

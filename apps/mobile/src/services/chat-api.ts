@@ -67,6 +67,11 @@ export async function uploadChatAttachment(
             : new Blob([blob], { type: draft.mimeType });
         })
       : null;
+  const webPreview = Platform.OS === "web" && draft.previewUri
+    ? await fetch(draft.previewUri).then((response) => {
+      if (!response.ok) throw new Error("The image preview could not be read");
+      return response.blob();
+    }) : null;
   const buildForm = () => {
     const form = new FormData();
     if (webFile) form.append("file", webFile, draft.fileName);
@@ -76,6 +81,10 @@ export async function uploadChatAttachment(
         name: draft.fileName,
         type: draft.mimeType,
       } as unknown as Blob);
+    if (webPreview) form.append("preview", webPreview, "preview.jpg");
+    else if (draft.previewUri) form.append("preview", {
+      uri: draft.previewUri, name: "preview.jpg", type: "image/jpeg",
+    } as unknown as Blob);
     form.append("kind", draft.kind);
     form.append("file_name", draft.fileName);
     form.append("content_type", draft.mimeType);

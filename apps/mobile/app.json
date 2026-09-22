@@ -2,10 +2,8 @@
   "expo": {
     "name": "GeoFishingAssociacion",
     "slug": "geofishing-associacion",
-    "version": "1.0.0",
-    "runtimeVersion": {
-      "policy": "appVersion"
-    },
+    "version": "1.1.0",
+    "runtimeVersion": "1.0.0",
     "updates": {
       "url": "https://u.expo.dev/7e4bf382-cef4-494f-b614-a74e403d823a",
       "checkAutomatically": "ON_LOAD",
@@ -35,7 +33,7 @@
       },
       "package": "ge.geofishing.association",
       "googleServicesFile": "../../google-services.json",
-      "versionCode": 17,
+      "versionCode": 18,
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "android.permission.CAMERA",

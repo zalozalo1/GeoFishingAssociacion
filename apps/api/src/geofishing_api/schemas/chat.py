@@ -40,6 +40,7 @@ class ChatAttachmentResponse(BaseModel):
     file_name: str
     content_type: str
     byte_size: int = Field(ge=1)
+    preview_byte_size: int = Field(default=0, ge=0, le=262144)
     width: int | None = Field(default=None, ge=1)
     height: int | None = Field(default=None, ge=1)
     duration_ms: int | None = Field(default=None, ge=1)

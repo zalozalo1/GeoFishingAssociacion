@@ -163,7 +163,11 @@ the meaning of public club discussions while meeting the need to stop private co
 ## Mobile behavior
 
 TanStack Query owns acknowledged remote chat state. Zustand/local component state owns typing and
-pending/failed bubbles only. Chat data and outbound commands are not persisted. On foreground,
+pending/failed bubbles only. A private AsyncStorage snapshot persists the first chat-list page and
+up to eight rooms with forty recent messages each, details, and their event cursors. The snapshot
+expires after 24 hours and is capped at 400,000 characters; rooms are dropped together when the
+cap is exceeded. It is restored only for the matching active account, immediately marked stale,
+and removed on logout/account change. Outbound commands are not persisted. On foreground,
 network restoration, socket signal, or sequence gap, the open room catches up from REST. Reconnect
 uses capped exponential backoff with jitter, ticket acquisition is single-flight, stale callbacks
 are ignored, and the app owns at most one room socket. A successful open always catches up because
@@ -189,6 +193,32 @@ acknowledgement/catch-up completes, so rapid taps remain visible and failed reac
 back newer text, other members' reactions, or seen receipts. Writes run in order. Catch-up is
 single-flight per QueryClient/room and discards responses after the room cache/session is cleared.
 A failed resync never advances the event cursor.
+Empty catch-up polls do not invalidate the chat list. An authoritative room 404 removes cached
+history and list previews, and the room renders an error instead of continuing to show stale data.
+
+Message enrichment (attachments, reactions, read receipts, reply targets) uses a single D1 batch.
+The SQL statements keep their existing parameter bounds. Membership, latest-message, and block
+reads for chat summaries run concurrently; authorization and event-watermark ordering remain intact.
+
+Chat images use account/room/attachment/variant-specific local files, a shared download per image,
+and at most three concurrent downloads. Files are reused before fetching; the image file cache is
+trimmed to 96 MiB. Session changes cancel queued work and prevent late response bodies from writing
+private files after logout. A decode failure removes the cached file so retry downloads clean bytes.
+
+New image uploads optionally include a JPEG preview (640px longest side, quality 0.65, at most
+256 KiB and smaller than the full image). Chat bubbles request `?variant=preview`; the fullscreen
+viewer continues to request the full image. Previews are stored under the original opaque R2 key
+plus `.preview`, share its authorization and retention lifecycle, and participate in the immutable
+upload hash. Older clients and attachments work without previews; this does not backfill old images.
+
+### Deploying the loading improvements
+
+Apply `0023_chat_image_previews.sql` before deploying this API; its reads require the new column.
+Then deploy the API and publish the mobile JavaScript through EAS Update to the installed APK's
+channel and compatible runtime, with the same public API environment used for that build.
+The app version, runtime policy, native dependencies and native updater configuration are unchanged.
+No new APK is needed for an existing compatible EAS-enabled installation. A local Expo export only
+validates the bundle; it does not publish an update or run remote migrations.
 
 Only a focused room owns the socket. Initial connection is quiet; a failed connection shows the
 reconnect status. A stalled socket handshake expires after 10 seconds, and a foreground open
@@ -255,6 +285,15 @@ records are retained for 30 days for diagnosis, then purged with their receipt r
 bookkeeping does not grow forever.
 
 ## Release checklist
+
+The Android 1.1.0 chat-loading release uses version code 18 and the existing `preview`
+EAS channel. Its explicit runtime version remains `1.0.0`: the changes use native modules
+already present in Android 1.0.0 (version code 17), allowing those installations to receive
+the update without reinstalling. Keep the app version and native runtime separate; change
+the runtime and build a new binary whenever native dependencies or native behavior become
+incompatible. Apply migration `0023_chat_image_previews.sql` and deploy the API before
+publishing the mobile update. EAS Update changes JavaScript and app configuration; the
+version shown in Android system settings changes only when a new APK is installed.
 
 - Run migrations and query-plan tests on both SQLite and D1-compatible paths.
 - Exercise direct uniqueness, two-way blocking, group ownership/limit, community access, and every

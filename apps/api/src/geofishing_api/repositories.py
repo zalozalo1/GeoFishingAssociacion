@@ -394,8 +394,11 @@ class UserRepository:
         )
         attachment_rows = await self.db.fetch_all(
             "SELECT storage_key FROM chat_attachments WHERE uploader_user_id=? OR message_id IN "
-            "(SELECT id FROM chat_messages WHERE author_user_id=?)",
-            (user_id, user_id),
+            "(SELECT id FROM chat_messages WHERE author_user_id=?) "
+            "UNION ALL SELECT storage_key || '.preview' AS storage_key FROM chat_attachments "
+            "WHERE preview_byte_size>0 AND (uploader_user_id=? OR message_id IN "
+            "(SELECT id FROM chat_messages WHERE author_user_id=?))",
+            (user_id, user_id, user_id, user_id),
         )
         participant_rows = await self.db.fetch_all(
             "SELECT DISTINCT trip.id,trip.participant_members_json FROM trips AS trip, "

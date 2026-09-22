@@ -121,6 +121,7 @@ function ChatImageGrid({
           <AuthenticatedChatImage
             accessibilityLabel={t("Photo")}
             attachmentId={attachment.id}
+            preview={Boolean(attachment.previewByteSize)}
             chatId={chatId}
             contentFit="cover"
             style={styles.image}

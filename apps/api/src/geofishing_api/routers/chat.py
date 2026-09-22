@@ -268,6 +268,7 @@ async def upload_attachment(
     user: CurrentUser,
     services: ServicesDep,
     file: UploadFile = File(...),
+    preview: UploadFile | None = File(default=None),
     kind: ChatAttachmentKind = Form(...),
     file_name: str = Form(..., min_length=1, max_length=255),
     content_type: str = Form(..., min_length=1, max_length=100),
@@ -324,6 +325,17 @@ async def upload_attachment(
     elif kind == "file":
         width = height = duration_ms = None
 
+    preview_bytes = b""
+    if preview is not None:
+        preview_bytes = await preview.read(262145)
+        if kind != "image" or not preview_bytes or len(preview_bytes) > 262144:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Invalid image preview")
+        if (
+            _normalized_mime(preview.content_type) != "image/jpeg"
+            or _canonical_content_type("image", preview_bytes, "preview.jpg") != "image/jpeg"
+        ):
+            raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Preview must be a JPEG")
+
     content_digest = hashlib.sha256(uploaded).hexdigest()
     create_payload_hash = hashlib.sha256(
         json.dumps(
@@ -336,7 +348,8 @@ async def upload_attachment(
                 width,
                 height,
                 duration_ms,
-            ],
+            ]
+            + ([hashlib.sha256(preview_bytes).hexdigest()] if preview_bytes else []),
             separators=(",", ":"),
         ).encode()
     ).hexdigest()
@@ -354,18 +367,21 @@ async def upload_attachment(
     # Ownership and authorization live in D1. The object name itself is deliberately opaque
     # so bucket listings and storage diagnostics do not disclose member identifiers.
     storage_key = f"chat-attachments/{uuid4()}"
+    storage_keys = [storage_key, storage_key + ".preview"] if preview_bytes else [storage_key]
     try:
         await services.photos.put(storage_key, uploaded, canonical_type)
+        if preview_bytes:
+            await services.photos.put(storage_key + ".preview", preview_bytes, "image/jpeg")
     except Exception:
         await delete_or_defer(
-            services, [storage_key], f"failed chat attachment upload {attachment_id_text}"
+            services, storage_keys, f"failed chat attachment upload {attachment_id_text}"
         )
         raise
 
     async def cleanup_attempt(reason: str) -> None:
         await delete_or_defer(
             services,
-            [storage_key],
+            storage_keys,
             f"{reason} chat attachment attempt {attachment_id_text}",
         )
 
@@ -385,6 +401,7 @@ async def upload_attachment(
             height=height,
             duration_ms=duration_ms,
             create_payload_hash=create_payload_hash,
+            preview_byte_size=len(preview_bytes),
         )
     except Exception:
         committed = await services.chats.attachment_by_id(attachment_id_text)
@@ -415,10 +432,18 @@ async def download_attachment(
     request: Request,
     user: CurrentUser,
     services: ServicesDep,
+    variant: Literal["full", "preview"] = Query(default="full"),
 ) -> Response:
     attachment = await chat_call(
         services.chats.attachment_content(str(chat_id), str(attachment_id), user["id"])
     )
+    if variant == "preview" and attachment.get("preview_byte_size"):
+        attachment = {
+            **attachment,
+            "storage_key": attachment["storage_key"] + ".preview",
+            "byte_size": attachment["preview_byte_size"],
+            "content_type": "image/jpeg",
+        }
     etag = content_etag(attachment["storage_key"])
     common_headers = {
         "Accept-Ranges": "bytes",

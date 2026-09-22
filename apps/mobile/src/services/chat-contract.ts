@@ -47,6 +47,7 @@ export interface ChatAttachment extends ChatAttachmentPreview {
   id: string;
   contentType: string;
   byteSize: number;
+  previewByteSize?: number;
   width: number | null;
   height: number | null;
   durationMs: number | null;
@@ -179,6 +180,7 @@ export interface ChatAttachmentDto {
   file_name: string;
   content_type: string;
   byte_size: number;
+  preview_byte_size?: number;
   width: number | null;
   height: number | null;
   duration_ms: number | null;
@@ -256,6 +258,7 @@ export function mapChatAttachmentDto(dto: ChatAttachmentDto): ChatAttachment {
     fileName: dto.file_name,
     contentType: dto.content_type,
     byteSize: dto.byte_size,
+    ...(dto.preview_byte_size ? { previewByteSize: dto.preview_byte_size } : {}),
     width: dto.width,
     height: dto.height,
     durationMs: dto.duration_ms,

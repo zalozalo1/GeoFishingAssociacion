@@ -27,6 +27,8 @@ export interface ChatAttachmentDraft extends ChatAttachmentMetadata {
   uri: string;
   /** Only app-owned cache copies are removed after acknowledgement or explicit discard. */
   ownedLocalFile: boolean;
+  /** Optional small JPEG used in conversation bubbles; the full image is preserved. */
+  previewUri?: string;
 }
 
 function readableSize(uri: string, reported?: number | null): number {
@@ -100,6 +102,20 @@ async function imageDraft(asset: ImagePicker.ImagePickerAsset): Promise<ChatAtta
   };
   try {
     validateChatAttachment(draft);
+    // Previews are optional: an encoder failure must not prevent sending the photo.
+    try {
+      const previewContext = ImageManipulator.manipulate(saved.uri);
+      if (Math.max(saved.width, saved.height) > 640) {
+        previewContext.resize(saved.width >= saved.height
+          ? { width: 640, height: null } : { width: null, height: 640 });
+      }
+      const previewImage = await previewContext.renderAsync();
+      const preview = await previewImage.saveAsync({ compress: 0.65, format: SaveFormat.JPEG });
+      const previewSize = readableSize(preview.uri);
+      if (previewSize > 0 && previewSize <= 256 * 1024 && previewSize < draft.byteSize) {
+        draft.previewUri = preview.uri;
+      } else cleanupChatOwnedUri(preview.uri);
+    } catch { /* Full-size attachment remains available. */ }
     return draft;
   } catch (error) {
     cleanupChatOwnedUri(saved.uri);
@@ -270,6 +286,7 @@ export async function createVoiceDraft(
 export function cleanupChatDraft(draft: ChatAttachmentDraft): void {
   if (!draft.ownedLocalFile) return;
   cleanupChatOwnedUri(draft.uri);
+  if (draft.previewUri) cleanupChatOwnedUri(draft.previewUri);
 }
 
 export function attachmentKindOfDraft(

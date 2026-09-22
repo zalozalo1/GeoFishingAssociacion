@@ -97,7 +97,7 @@ async def purge_chat_retention(services) -> dict[str, int]:
     # orphan ledger if R2/local disk is temporarily unavailable.
     await delete_or_defer(services, storage_keys, "expired chat attachments")
     removed = await services.chats.purge_retention(now, CHAT_RETENTION_BATCH)
-    removed["chat_attachments"] = len(storage_keys)
+    removed["chat_attachments"] = sum(not key.endswith(".preview") for key in storage_keys)
     return removed
 
 

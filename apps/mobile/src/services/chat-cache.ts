@@ -22,6 +22,26 @@ export const chatKeys = {
 type ChatListData = InfiniteData<ChatListPage, string | null>;
 export type ChatMessageData = InfiniteData<ChatMessagePage, number | null>;
 
+/** An authoritative 404 means room access ended; stale history must stop rendering. */
+export function removeCachedChat(client: QueryClient, chatId: string): void {
+  for (const query of client.getQueryCache().findAll({
+    predicate: (candidate) => candidate.queryKey[0] === "chats" && candidate.queryKey[2] === chatId,
+  })) {
+    // Keep an observed error query in place. Removing it would let the next render
+    // create a pending query and repeatedly retry the same authoritative denial.
+    if (query.getObserversCount()) query.setState({ data: undefined });
+    else client.removeQueries({ queryKey: query.queryKey, exact: true });
+  }
+  client.setQueryData<ChatListData>(chatKeys.lists, (data) => {
+    if (!data) return data;
+    const unread = data.pages.flatMap((page) => page.items).find((item) => item.id === chatId)?.unreadCount ?? 0;
+    return { ...data, pages: data.pages.map((page) => ({
+      ...page, items: page.items.filter((item) => item.id !== chatId),
+      totalUnread: Math.max(0, page.totalUnread - unread),
+    })) };
+  });
+}
+
 export function patchChatLists(
   client: QueryClient,
   details: ChatDetails,
@@ -176,6 +196,7 @@ export function catchUpChatEvents(
     isCurrent,
   };
   entry.promise = (async () => {
+    let changed = false;
     do {
       entry.requested = false;
       let after =
@@ -187,6 +208,7 @@ export function catchUpChatEvents(
         const page = await getChatEvents(chatId, after);
         // Logging out or clearing this room invalidates every in-flight catch-up.
         if (!isCurrent()) return;
+        changed ||= page.items.length > 0 || page.resyncRequired;
         if (page.resyncRequired) {
           await invalidateChatSnapshot(client, chatId);
           if (!isCurrent()) return;
@@ -233,7 +255,7 @@ export function catchUpChatEvents(
         if (pageNumber === 19) entry.requested = true;
       }
     } while (entry.requested && isCurrent());
-    await client.invalidateQueries({ queryKey: chatKeys.lists });
+    if (changed) await client.invalidateQueries({ queryKey: chatKeys.lists });
   })().finally(() => {
     if (catchups?.get(chatId) === entry) catchups.delete(chatId);
   });
